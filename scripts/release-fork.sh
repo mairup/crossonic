@@ -234,5 +234,9 @@ if [ "$NEED_WEB" -eq 1 ]; then
   fi
 fi
 
+# recompute after a tag created above so publish_app runs in the same run
+NEWEST_TAG=$(git tag -l 'v*' --merged origin/main | sort -V | tail -1)
+[ -n "$NEWEST_TAG" ] && [ "$NEWEST_TAG" != "$LAST_TAG" ] && NEED_APP=1
+
 [ "$NEED_APP" -eq 1 ] && { publish_app || exit 1; }
 log "run complete"
