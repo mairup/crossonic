@@ -10,6 +10,7 @@ import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/grid_cell.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
+import 'package:crossonic/utils/share_link.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -86,6 +87,11 @@ class _PlaylistGridCellState extends State<PlaylistGridCell> {
           icon: Icons.playlist_add,
           onSelected: widget.onAddToPlaylist,
         ),
+      ContextMenuOption(
+        title: "Share",
+        icon: Icons.share,
+        onSelected: () => shareItem(playlistShareLink(widget.id)),
+      ),
       if (widget.onToggleDownload != null && !kIsWeb)
         ContextMenuOption(
           title: widget.download ? "Remove Download" : "Download",
