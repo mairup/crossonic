@@ -6,8 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
 import 'dart:io';
 
+import 'package:app_links/app_links.dart';
 import 'package:audio_service_mpris/mpris.dart';
 import 'package:crossonic/app_shortcuts.dart';
 import 'package:crossonic/config/providers.dart';
@@ -139,16 +141,30 @@ void main() async {
       child: AppShortcuts(
         child: Builder(
           builder: (context) {
-            final routerConfig = AppRouter(authRepository: context.read())
-                .config(
-                  reevaluateListenable: context.read<AuthRepository>(),
-                  deepLinkBuilder: tabRootDeepLinkBuilder,
-                );
+            final router = AppRouter(authRepository: context.read());
+            final routerConfig = router.config(
+              reevaluateListenable: context.read<AuthRepository>(),
+              deepLinkBuilder: router.deepLink,
+            );
+            _registerShareLinkListener(router);
             return MainApp(routerConfig: routerConfig);
           },
         ),
       ),
     ),
+  );
+}
+
+StreamSubscription<Uri>? _shareLinkSubscription;
+
+/// Runtime share links on Android arrive as new intents; app_links exposes
+/// them as a stream. The cold-start link comes as the initial
+/// RouteInformation and is handled by the router's deep-link builder, so the
+/// stream covers the app-already-running case.
+void _registerShareLinkListener(AppRouter router) {
+  if (kIsWeb || !Platform.isAndroid) return;
+  _shareLinkSubscription ??= AppLinks().uriLinkStream.listen(
+    router.shareLinkDeepLink,
   );
 }
 

@@ -35,7 +35,10 @@ void main() {
     final matches = router.matcher.match('/home/artist/abc')!;
     final routes = rootedTabRoutes(matches);
 
-    final homeTab = routes.map((r) => _findByName(r, 'HomeTab')).nonNulls.single;
+    final homeTab = routes
+        .map((r) => _findByName(r, 'HomeTab'))
+        .nonNulls
+        .single;
     expect(homeTab.initialChildren!.first.routeName, HomeRoute.name);
     expect(homeTab.initialChildren!.last.routeName, ArtistRoute.name);
     expect(
@@ -48,11 +51,11 @@ void main() {
     final matches = router.matcher.match('/home')!;
     final routes = rootedTabRoutes(matches);
 
-    final homeTab = routes.map((r) => _findByName(r, 'HomeTab')).nonNulls.single;
-    expect(
-      homeTab.initialChildren!.map((c) => c.routeName),
-      [HomeRoute.name],
-    );
+    final homeTab = routes
+        .map((r) => _findByName(r, 'HomeTab'))
+        .nonNulls
+        .single;
+    expect(homeTab.initialChildren!.map((c) => c.routeName), [HomeRoute.name]);
   });
 
   test('rootedTabRoutes roots every tab shell independently', () {
@@ -73,5 +76,53 @@ void main() {
 
     expect(routes.single.routeName, SettingsRoute.name);
     expect(routes.single.hasChildren, isFalse);
+  });
+
+  test('share link paths map to the home tab routes', () {
+    expect(shareLinkTabPath('/release/abc'), '/home/release/abc');
+    expect(shareLinkTabPath('/artist/xyz'), '/home/artist/xyz');
+    expect(shareLinkTabPath('/song/12%2F34'), '/home/song/12%2F34');
+    expect(shareLinkTabPath('/playlist/42'), '/home/playlist/42');
+  });
+
+  test('non-share paths map to nothing', () {
+    expect(shareLinkTabPath(''), isNull);
+    expect(shareLinkTabPath('/release'), isNull);
+    expect(shareLinkTabPath('/release/'), isNull);
+    expect(shareLinkTabPath('/release/a/b'), isNull);
+    expect(shareLinkTabPath('/playlist/abc'), isNull);
+    expect(shareLinkTabPath('/playlist/create'), isNull);
+    expect(shareLinkTabPath('/playlist/update/5'), isNull);
+    expect(shareLinkTabPath('/foo/bar'), isNull);
+  });
+
+  test('a share link roots the home tab at its root route', () {
+    final routes = router.shareLinkRoutes('/release/abc')!;
+
+    final homeTab = routes
+        .map((r) => _findByName(r, 'HomeTab'))
+        .nonNulls
+        .single;
+    expect(homeTab.initialChildren!.first.routeName, HomeRoute.name);
+    expect(homeTab.initialChildren!.last.routeName, AlbumRoute.name);
+    expect(
+      homeTab.initialChildren!.last.rawPathParams,
+      containsPair('id', 'abc'),
+    );
+  });
+
+  test('a song share link keeps the decoded id as one segment', () {
+    final routes = router.shareLinkRoutes('/song/12%2F34')!;
+
+    final song = routes
+        .map((r) => _findByName(r, SongRoute.name))
+        .nonNulls
+        .single;
+    expect(song.rawPathParams, containsPair('id', '12/34'));
+  });
+
+  test('malformed share links match nothing', () {
+    expect(router.shareLinkRoutes('/playlist/abc'), isNull);
+    expect(router.shareLinkRoutes('/foo/bar'), isNull);
   });
 }
