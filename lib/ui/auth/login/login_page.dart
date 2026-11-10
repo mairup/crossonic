@@ -9,6 +9,7 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/integrate_appimage.dart';
+import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/auth/login/login_viewmodel.dart';
 import 'package:crossonic/ui/common/buttons.dart';
@@ -198,9 +199,11 @@ class _LoginPageState extends State<LoginPage> with RestorationMixin {
 
   void _onResult() {
     if (viewModel.login.completed) {
-      context.router.replaceAll([
-        const MainRoute(),
-      ], updateExistingRoutes: false);
+      final pending = (context.router as AppRouter).takePendingShareLink();
+      context.router.replaceAll(
+        pending ?? [const MainRoute()],
+        updateExistingRoutes: false,
+      );
       viewModel.login.clearResult();
       return;
     }

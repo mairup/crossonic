@@ -20,6 +20,7 @@ import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/song_list_item.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
+import 'package:crossonic/utils/share_link.dart';
 import 'package:crossonic/ui/main/layout_mode.dart';
 import 'package:crossonic/utils/fetch_status.dart';
 import 'package:crossonic/utils/result.dart';
@@ -167,6 +168,11 @@ class _AlbumPageState extends State<AlbumPage> {
                     if (artistId == null) return;
                     router.push(ArtistRoute(artistId: artistId));
                   },
+                ),
+                ContextMenuOption(
+                  title: "Share",
+                  icon: Icons.share,
+                  onSelected: () => shareItem(context, albumShareLink(_viewModel.album.id)),
                 ),
                 ContextMenuOption(
                   title: "Info",

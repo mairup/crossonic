@@ -17,6 +17,7 @@ import 'package:crossonic/ui/common/dialogs/chooser.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/utils/result_toast.dart';
+import 'package:crossonic/utils/share_link.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -180,6 +181,11 @@ class _AlbumListItemState extends State<AlbumListItem> {
                 }
                 AddToPlaylistDialog.show(context, a.name, viewModel.getSongs);
               },
+            ),
+            ContextMenuOption(
+              icon: Icons.share,
+              title: "Share",
+              onSelected: () => shareItem(context, albumShareLink(a.id)),
             ),
             if (!widget.disableGoToArtist && a.artists.isNotEmpty)
               ContextMenuOption(

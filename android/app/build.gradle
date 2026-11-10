@@ -27,6 +27,18 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
+// The canonical share/deep-link host is the SAME value the Dart side reads:
+// the build passes --dart-define-from-file config/app_host[.prod].json, which
+// defines APP_HOST for lib/utils/app_host.dart, and APP_HOST_FILE points at
+// that file. The intent filter in AndroidManifest.xml takes the host from this
+// placeholder, so the link builder and the filter can never disagree. A plain
+// build with no APP_HOST_FILE falls back to the dev config.
+def appHostConfigFile = new File(System.getenv('APP_HOST_FILE') ?: 'config/app_host.json')
+if (!appHostConfigFile.isAbsolute()) {
+    appHostConfigFile = new File(rootProject.projectDir.parentFile, appHostConfigFile.path)
+}
+def appHost = new groovy.json.JsonSlurper().parse(appHostConfigFile).APP_HOST
+
 android {
     namespace "org.crossonic.app"
     compileSdk 37
@@ -52,6 +64,7 @@ android {
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
         resValue "string", "app_name", "Crossonic"
+        manifestPlaceholders["appHost"] = appHost
     }
 
     signingConfigs {

@@ -6,14 +6,269 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
+import 'package:crossonic/data/repositories/audio/player_manager.dart';
+import 'package:crossonic/data/repositories/audio/playback_manager.dart';
+import 'package:crossonic/data/repositories/audio/queue/queue.dart';
+import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/auth/models/server_features.dart';
+import 'package:crossonic/data/repositories/cover/cover_repository.dart';
+import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/playlist/models/playlist.dart';
+import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
+import 'package:crossonic/data/repositories/settings/settings_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/models/album.dart';
+import 'package:crossonic/data/repositories/subsonic/models/album_info.dart';
+import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/server_support.dart';
+import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
+import 'package:crossonic/main.dart';
 import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/routing/router.gr.dart';
+import 'package:crossonic/ui/common/buttons.dart';
+import 'package:crossonic/utils/result.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_system_integration/flutter_system_integration.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:provider/provider.dart';
+import 'package:provider/single_child_widget.dart';
+import 'package:rxdart/rxdart.dart';
 
 class MockAuthRepository extends Mock implements AuthRepository {}
+
+class MockSettingsRepository extends Mock implements SettingsRepository {}
+
+class MockSubsonicRepository extends Mock implements SubsonicRepository {}
+
+class MockServerSupport extends Mock implements ServerSupport {}
+
+class MockMusicFoldersRepository extends Mock
+    implements MusicFoldersRepository {}
+
+class MockFavoritesRepository extends Mock implements FavoritesRepository {}
+
+class MockPlaylistRepository extends Mock implements PlaylistRepository {}
+
+class MockSongDownloader extends Mock implements SongDownloader {}
+
+class MockPlaybackManager extends Mock implements PlaybackManager {}
+
+class MockPlayerManager extends Mock implements PlayerManager {}
+
+class MockQueueManager extends Mock implements QueueManager {}
+
+class MockKeyValueRepository extends Mock implements KeyValueRepository {}
+
+class MockVersionRepository extends Mock implements VersionRepository {}
+
+class MockVersionCheckingSettings extends Mock
+    implements VersionCheckingSettings {}
+
+class MockCoverRepository extends Mock implements CoverRepository {}
+
+Song _song(String id) => Song(
+  id: id,
+  coverId: 'cover-$id',
+  title: 'Song $id',
+  displayArtist: 'Artist',
+  artists: const [],
+  album: (id: 'a1', name: 'Test Album'),
+  genres: const [],
+  duration: null,
+  bpm: null,
+  trackNr: null,
+  discNr: null,
+  trackGain: null,
+  albumGain: null,
+  fallbackGain: null,
+  originalDate: null,
+  releaseDate: null,
+  contentType: null,
+  sampleRate: null,
+  bitDepth: null,
+  bitRate: null,
+);
+
+Album _album(String id) => Album(
+  id: id,
+  name: 'Test Album',
+  coverId: 'cover',
+  releaseDate: null,
+  originalDate: null,
+  songs: [_song('s1')],
+  songCount: 1,
+  displayArtist: 'Artist',
+  artists: const [],
+  discTitles: const {},
+  releaseType: ReleaseType.album,
+  version: null,
+  musicBrainzId: null,
+);
+
+AuthRepository _auth({required bool authenticated, bool hasServer = true}) {
+  final auth = MockAuthRepository();
+  when(() => auth.hasServer).thenReturn(hasServer);
+  when(() => auth.isAuthenticated).thenReturn(authenticated);
+  when(() => auth.serverUri).thenReturn(Uri.parse('https://music.example.com'));
+  when(() => auth.serverFeatures).thenReturn(
+    ValueNotifier(
+      ServerFeatures(supportsPasswordAuth: true, supportsTokenAuth: true),
+    ),
+  );
+  return auth;
+}
+
+// the provider graph the app pages read, backed by mocks that return empty
+// results; the pages then render without touching the platform
+List<SingleChildWidget> _appProviders(
+  AuthRepository auth,
+  SubsonicRepository subsonic,
+) {
+  final kv = MockKeyValueRepository();
+  final settings = MockSettingsRepository();
+  when(() => settings.homeLayout)
+      .thenReturn(HomeLayoutSettings(keyValueRepository: kv));
+  when(() => settings.versionChecking)
+      .thenReturn(MockVersionCheckingSettings());
+
+  final supports = MockServerSupport();
+  when(() => subsonic.supports).thenReturn(supports);
+  when(() => supports.randomSeed).thenReturn(false);
+  when(() => supports.musicFolders).thenReturn(false);
+  when(() => supports.getSongs).thenReturn(false);
+  when(() => supports.getAlternateAlbumVersions).thenReturn(false);
+  when(() => subsonic.getAlbumInfo(any()))
+      .thenAnswer((_) async => Result.ok(AlbumInfo(description: null)));
+  when(() => subsonic.getAlbums(any(), any(), any(), any()))
+      .thenAnswer((_) async => const Result.ok(<Album>[]));
+  when(
+    () => subsonic.getRandomSongs(
+      count: any(named: 'count'),
+      seed: any(named: 'seed'),
+    ),
+  ).thenAnswer((_) async => const Result.ok(<Song>[]));
+  when(() => subsonic.getStarredSongs())
+      .thenAnswer((_) async => const Result.ok(<Song>[]));
+  when(() => subsonic.getAlbum(any()))
+      .thenAnswer((_) async => Result.ok(_album('a1')));
+  when(() => subsonic.getSong(any())).thenAnswer(
+    (inv) async => Result.ok(_song(inv.positionalArguments[0] as String)),
+  );
+
+  final musicFolders = MockMusicFoldersRepository();
+  final debounced = StreamController<void>.broadcast();
+  when(() => musicFolders.debounced).thenAnswer((_) => debounced.stream);
+
+  final favorites = MockFavoritesRepository();
+  when(() => favorites.isFavorite(any(), any())).thenReturn(false);
+  when(() => favorites.addListener(any())).thenReturn(null);
+  when(() => favorites.removeListener(any())).thenReturn(null);
+
+  final playlists = MockPlaylistRepository();
+  when(() => playlists.addListener(any())).thenReturn(null);
+  when(() => playlists.removeListener(any())).thenReturn(null);
+  when(() => playlists.getPlaylists())
+      .thenAnswer((_) async => const Result.ok(<Playlist>[]));
+
+  final downloader = MockSongDownloader();
+  when(() => downloader.addListener(any())).thenReturn(null);
+  when(() => downloader.removeListener(any())).thenReturn(null);
+
+  final player = MockPlayerManager();
+  when(() => player.playbackStatus)
+      .thenAnswer((_) => BehaviorSubject.seeded(PlaybackStatus.stopped).stream);
+  when(() => player.positionUpdateStream)
+      .thenAnswer((_) => BehaviorSubject.seeded(Duration.zero).stream);
+  when(() => player.position).thenReturn(Duration.zero);
+  when(() => player.bufferedPosition).thenAnswer((_) async => Duration.zero);
+
+  final queue = MockQueueManager();
+  _lastQueue = queue;
+  when(() => queue.current)
+      .thenAnswer((_) => BehaviorSubject<Song?>.seeded(null).stream);
+  when(() => queue.looping)
+      .thenAnswer((_) => BehaviorSubject.seeded(false).stream);
+  when(() => queue.addListener(any())).thenReturn(null);
+  when(() => queue.removeListener(any())).thenReturn(null);
+  when(() => queue.hasNamedQueues()).thenAnswer((_) async => false);
+  when(() => queue.getCurrentQueue()).thenAnswer(
+    (_) async => Queue(
+      id: 'default',
+      name: 'Default',
+      songCount: 0,
+      currentIndex: 0,
+      isDefault: true,
+    ),
+  );
+  when(() => queue.currentQueueId).thenReturn('default');
+  when(() => queue.replace(any(), any())).thenAnswer((_) async {});
+
+  final playback = MockPlaybackManager();
+  when(() => playback.player).thenReturn(player);
+  when(() => playback.queue).thenReturn(queue);
+
+  final versionSettings = MockVersionCheckingSettings();
+  when(() => versionSettings.externallyDisabled).thenReturn(false);
+  final versionVM = VersionCheckerViewModel(
+    keyValue: kv,
+    versionRepo: MockVersionRepository(),
+    settings: versionSettings,
+  );
+
+  return [
+    Provider<AuthRepository>.value(value: auth),
+    Provider<SettingsRepository>.value(value: settings),
+    Provider<SubsonicRepository>.value(value: subsonic),
+    Provider<MusicFoldersRepository>.value(value: musicFolders),
+    Provider<FavoritesRepository>.value(value: favorites),
+    Provider<PlaylistRepository>.value(value: playlists),
+    Provider<SongDownloader>.value(value: downloader),
+    Provider<PlaybackManager>.value(value: playback),
+    Provider<VersionCheckerViewModel>.value(value: versionVM),
+    Provider<CoverRepository>.value(value: MockCoverRepository()),
+  ];
+}
+
+Future<void> pumpApp(
+  WidgetTester tester,
+  AuthRepository auth,
+  AppRouter router, {
+  DeepLinkBuilder? deepLinkBuilder,
+  bool settle = true,
+}) async {
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+        const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+        (call) async => call.method == 'check' ? ['wifi'] : null,
+      );
+  final subsonic = MockSubsonicRepository();
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: _appProviders(auth, subsonic),
+      child: MaterialApp.router(
+        routerConfig: router.config(deepLinkBuilder: deepLinkBuilder),
+      ),
+    ),
+  );
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    // the album page keeps scheduling frames, so pumpAndSettle never
+    // returns once a deep link lands on it
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+}
 
 PageRouteInfo? _findByName(PageRouteInfo route, String name) {
   if (route.routeName == name) return route;
@@ -25,6 +280,14 @@ PageRouteInfo? _findByName(PageRouteInfo route, String name) {
 }
 
 void main() {
+  setUpAll(() {
+    registerFallbackValue(AlbumsSortMode.random);
+    registerFallbackValue(FavoriteType.song);
+    // the harness provides mock repositories that are ChangeNotifier
+    // subclasses; addListener is stubbed on each of them
+    Provider.debugCheckInvalidValueType = null;
+  });
+
   late AppRouter router;
 
   setUp(() {
@@ -35,7 +298,10 @@ void main() {
     final matches = router.matcher.match('/home/artist/abc')!;
     final routes = rootedTabRoutes(matches);
 
-    final homeTab = routes.map((r) => _findByName(r, 'HomeTab')).nonNulls.single;
+    final homeTab = routes
+        .map((r) => _findByName(r, 'HomeTab'))
+        .nonNulls
+        .single;
     expect(homeTab.initialChildren!.first.routeName, HomeRoute.name);
     expect(homeTab.initialChildren!.last.routeName, ArtistRoute.name);
     expect(
@@ -48,11 +314,11 @@ void main() {
     final matches = router.matcher.match('/home')!;
     final routes = rootedTabRoutes(matches);
 
-    final homeTab = routes.map((r) => _findByName(r, 'HomeTab')).nonNulls.single;
-    expect(
-      homeTab.initialChildren!.map((c) => c.routeName),
-      [HomeRoute.name],
-    );
+    final homeTab = routes
+        .map((r) => _findByName(r, 'HomeTab'))
+        .nonNulls
+        .single;
+    expect(homeTab.initialChildren!.map((c) => c.routeName), [HomeRoute.name]);
   });
 
   test('rootedTabRoutes roots every tab shell independently', () {
@@ -74,4 +340,447 @@ void main() {
     expect(routes.single.routeName, SettingsRoute.name);
     expect(routes.single.hasChildren, isFalse);
   });
+
+  test('share link paths map to the home tab routes', () {
+    expect(shareLinkTabPath('/release/abc'), '/home/release/abc');
+    expect(shareLinkTabPath('/artist/xyz'), '/home/artist/xyz');
+    expect(shareLinkTabPath('/song/12%2F34'), '/home/song/12%2F34');
+    expect(shareLinkTabPath('/playlist/42'), '/home/playlist/42');
+    // Navidrome playlist ids are alphanumeric strings, not numbers
+    expect(
+      shareLinkTabPath('/playlist/6QzMHMo3TU7RTxXDT7CYhG'),
+      '/home/playlist/6QzMHMo3TU7RTxXDT7CYhG',
+    );
+  });
+
+  test('non-share paths map to nothing', () {
+    expect(shareLinkTabPath(''), isNull);
+    expect(shareLinkTabPath('/release'), isNull);
+    expect(shareLinkTabPath('/release/'), isNull);
+    expect(shareLinkTabPath('/release/a/b'), isNull);
+    expect(shareLinkTabPath('/playlist/create'), isNull);
+    expect(shareLinkTabPath('/playlist/update/5'), isNull);
+    expect(shareLinkTabPath('/foo/bar'), isNull);
+  });
+
+  test('a share link roots the home tab at its root route', () {
+    final routes = router.shareLinkRoutes('/release/abc')!;
+
+    final homeTab = routes
+        .map((r) => _findByName(r, 'HomeTab'))
+        .nonNulls
+        .single;
+    expect(homeTab.initialChildren!.first.routeName, HomeRoute.name);
+    expect(homeTab.initialChildren!.last.routeName, AlbumRoute.name);
+    expect(
+      homeTab.initialChildren!.last.rawPathParams,
+      containsPair('id', 'abc'),
+    );
+  });
+
+  test('a song share link keeps the decoded id as one segment', () {
+    final routes = router.shareLinkRoutes('/song/12%2F34')!;
+
+    final song = routes
+        .map((r) => _findByName(r, SongRoute.name))
+        .nonNulls
+        .single;
+    expect(song.rawPathParams, containsPair('id', '12/34'));
+  });
+
+  test('malformed share links match nothing', () {
+    expect(router.shareLinkRoutes('/playlist/create'), isNull);
+    expect(router.shareLinkRoutes('/foo/bar'), isNull);
+  });
+
+  test('a share link while logged out is stored for after login', () {
+    final auth = MockAuthRepository();
+    when(() => auth.isAuthenticated).thenReturn(false);
+    final r = AppRouter(authRepository: auth);
+
+    r.resolveShareLink('/release/abc');
+
+    final pending = r.takePendingShareLink()!;
+    final album = pending
+        .map((x) => _findByName(x, AlbumRoute.name))
+        .nonNulls
+        .single;
+    expect(album.rawPathParams, containsPair('id', 'abc'));
+    expect(r.takePendingShareLink(), isNull);
+  });
+
+  test('a share link while logged in is not stored as pending', () {
+    final auth = MockAuthRepository();
+    when(() => auth.isAuthenticated).thenReturn(true);
+    final r = AppRouter(authRepository: auth);
+
+    expect(r.resolveShareLink('/release/abc'), isNotNull);
+
+    expect(r.takePendingShareLink(), isNull);
+  });
+
+  testWidgets('a cold-start share link routes to the item exactly once', (
+    tester,
+  ) async {
+    // the router handles the launch link as the initial RouteInformation;
+    // the page must be built once, not torn down and rebuilt by a second
+    // navigation
+    final routes = AppRouter(authRepository: _auth(authenticated: true))
+        .shareLinkRoutes('/release/abc')!;
+    _albumBuilds = 0;
+    final stub = ShareLinkStubRouter();
+    await tester.pumpWidget(
+      MaterialApp.router(
+        routerConfig: stub.config(deepLinkBuilder: (_) => DeepLink(routes)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Album page'), findsOneWidget);
+    expect(find.text('Home Screen'), findsNothing);
+    expect(_albumBuilds, 1);
+  });
+
+  testWidgets(
+    'a share link while logged out keeps the auth page and records the target',
+    (tester) async {
+      final auth = _auth(authenticated: false);
+      final router = AppRouter(authRepository: auth);
+      await pumpApp(tester, auth, router);
+
+      final usernameField = find.byKey(const ValueKey('username'));
+      expect(usernameField, findsOneWidget);
+      final form = tester.element(usernameField);
+
+      router.shareLinkDeepLink(
+        Uri.parse('https://crossonic.mairup.space/release/abc'),
+      );
+      await tester.pumpAndSettle();
+
+      // the login form is not torn down: the same field element is alive
+      expect(tester.element(usernameField), same(form));
+      expect(router.currentPath, '/auth/login');
+
+      final pending = router.takePendingShareLink()!;
+      final album = pending
+          .map((x) => _findByName(x, AlbumRoute.name))
+          .nonNulls
+          .single;
+      expect(album.rawPathParams, containsPair('id', 'abc'));
+      expect(router.takePendingShareLink(), isNull);
+    },
+  );
+
+  testWidgets('a cold-start share link is applied from the launch intent', (
+    tester,
+  ) async {
+    // Flutter reports '/' as the initial route on Android, so the launch
+    // link reaches the app only as the first event app_links emits when
+    // the stream is subscribed. The listener must navigate it.
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(authRepository: auth);
+    await pumpApp(tester, auth, router);
+
+    final launch = StreamController<Uri>();
+    listenShareLinks(launch.stream, router.shareLinkDeepLink);
+    launch.add(Uri.parse('https://crossonic.mairup.space/release/abc'));
+
+    // bounded settle: the album page keeps scheduling frames, so
+    // pumpAndSettle never returns
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(router.currentPath, '/home/release/abc');
+    await launch.close();
+  });
+
+  testWidgets(
+    'a cold-start share link while logged out lands on the item after login',
+    (tester) async {
+      final auth = _auth(authenticated: false);
+      final router = AppRouter(authRepository: auth);
+      await pumpApp(tester, auth, router);
+
+      final launch = StreamController<Uri>();
+      listenShareLinks(launch.stream, router.shareLinkDeepLink);
+      launch.add(Uri.parse('https://crossonic.mairup.space/release/abc'));
+      await tester.pump();
+
+      // the login form is not torn down: the target is recorded for login
+      final usernameField = find.byKey(const ValueKey('username'));
+      expect(usernameField, findsOneWidget);
+
+      when(() => auth.isAuthenticated).thenReturn(true);
+      when(() => auth.loginUsernamePassword(any(), any()))
+          .thenAnswer((_) async => const Result.ok(null));
+      await tester.enterText(usernameField, 'mai');
+      await tester.enterText(find.byKey(const ValueKey('password')), 'secret');
+      await tester.tap(find.widgetWithText(SubmitButton, 'Sign in'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(find.text('Test Album'), findsOneWidget);
+      expect(router.currentPath, '/home/release/abc');
+      expect(router.takePendingShareLink(), isNull);
+      await launch.close();
+    },
+  );
+
+  testWidgets(
+    'the pending share link is applied after login and consumed once',
+    (tester) async {
+      final auth = _auth(authenticated: false);
+      final router = AppRouter(authRepository: auth);
+      await pumpApp(tester, auth, router);
+
+      router.shareLinkDeepLink(
+        Uri.parse('https://crossonic.mairup.space/release/abc'),
+      );
+
+      when(() => auth.isAuthenticated).thenReturn(true);
+      when(() => auth.loginUsernamePassword(any(), any()))
+          .thenAnswer((_) async => const Result.ok(null));
+      await tester.enterText(find.byKey(const ValueKey('username')), 'mai');
+      await tester.enterText(find.byKey(const ValueKey('password')), 'secret');
+      await tester.tap(find.widgetWithText(SubmitButton, 'Sign in'));
+      // bounded settle: the album page keeps scheduling frames, so
+      // pumpAndSettle never returns
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // the login handler applied the recorded target, and the target is
+      // consumed: a second take finds nothing
+      expect(find.text('Test Album'), findsOneWidget);
+      expect(router.currentPath, '/home/release/abc');
+      expect(router.takePendingShareLink(), isNull);
+    },
+  );
+
+  testWidgets('an invalid share link opens home without throwing', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(authRepository: auth);
+    await pumpApp(tester, auth, router);
+
+    router.shareLinkDeepLink(
+      Uri.parse('https://crossonic.mairup.space/foo/bar'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Recently added releases'), findsOneWidget);
+  });
+
+  testWidgets('a link from a host the app does not claim routes by path', (
+    tester,
+  ) async {
+    // Android delivers only links for the host the intent filter declares,
+    // but a link reaches the app through other paths too (a browser tab,
+    // an in-app web view, a link typed into a share sheet). The app
+    // resolves links by path and never by host, so a link pointing at the
+    // other deployment must route the item, not crash.
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(authRepository: auth);
+    await pumpApp(tester, auth, router);
+
+    router.shareLinkDeepLink(
+      Uri.parse('https://music.mairup.space/release/abc'),
+    );
+    // bounded settle: the album page keeps scheduling frames
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(router.currentPath, '/home/release/abc');
+  });
+
+  testWidgets('a web page opened with a share link starts on the item', (
+    tester,
+  ) async {
+    // The web build serves hash URLs, so the initial platform link the
+    // router sees is the fragment alone. The address the page was opened
+    // with is what has to resolve, through the same deep-link builder the
+    // app wires in main(). Pumps the real boot: the router handles its
+    // initial route information exactly as it does in a browser.
+    const address = 'https://crossonic.mairup.space/release/abc';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(router.currentPath, '/home/release/abc');
+  });
+
+  testWidgets(
+    'a web page opened with a share link while logged out lands on the item',
+    (tester) async {
+      const address = 'https://crossonic.mairup.space/release/abc';
+      final auth = _auth(authenticated: false);
+      final router = AppRouter(
+        authRepository: auth,
+        browserLocation: () => Uri.parse(address),
+      );
+      await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+
+      // the guard shows the login form and the address target is recorded
+      final usernameField = find.byKey(const ValueKey('username'));
+      expect(usernameField, findsOneWidget);
+
+      when(() => auth.isAuthenticated).thenReturn(true);
+      when(() => auth.loginUsernamePassword(any(), any()))
+          .thenAnswer((_) async => const Result.ok(null));
+      await tester.enterText(usernameField, 'mai');
+      await tester.enterText(find.byKey(const ValueKey('password')), 'secret');
+      await tester.tap(find.widgetWithText(SubmitButton, 'Sign in'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(find.text('Test Album'), findsOneWidget);
+      expect(router.currentPath, '/home/release/abc');
+      expect(router.takePendingShareLink(), isNull);
+    },
+  );
+
+  testWidgets('a web page opened without a share link starts on home', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+    );
+    await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+
+    expect(router.currentPath, '/home');
+  });
+
+  testWidgets('a web page opened with a malformed share link starts on home', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () =>
+          Uri.parse('https://crossonic.mairup.space/playlist/create'),
+    );
+    await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+
+    expect(router.currentPath, '/home');
+  });
+
+  testWidgets('the web address is applied once, not on every later deep link', (
+    tester,
+  ) async {
+    // the address path stays in the URL while only the fragment changes
+    // with in-app navigation; re-reading it on a later link would make
+    // the shared item impossible to leave
+    const address = 'https://crossonic.mairup.space/release/abc';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+    expect(router.currentPath, '/home/release/abc');
+
+    // a non-initial platform link (browser back to home) ignores the
+    // address the page was opened with
+    router.navigatePath('/home');
+    await tester.pumpAndSettle();
+
+    expect(router.currentPath, '/home');
+  });
+
+  testWidgets('a song share link resolves to its album and queues the track', (
+    tester,
+  ) async {
+    // songs have no page of their own: the link resolves the song to its
+    // album, opens the album and replaces the queue with the album, the
+    // shared song current, so play continues from it
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(authRepository: auth);
+    await pumpApp(tester, auth, router);
+
+    router.shareLinkDeepLink(
+      Uri.parse('https://crossonic.mairup.space/song/s1'),
+    );
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(router.currentPath, '/home/release/a1');
+
+    final calls = verify(() => _lastQueue!.replace(captureAny(), captureAny()))
+        .captured;
+    expect((calls[0] as List).map((s) => (s as Song).id), ['s1']);
+    expect(calls[1], 0);
+  });
+}
+
+int _albumBuilds = 0;
+
+// the queue mock the last pumped app was built with, for call assertions
+MockQueueManager? _lastQueue;
+
+// a router mirroring the real tab tree with stub pages that count their
+// builds, so a double navigation is observable
+class ShareLinkStubRouter extends RootStackRouter {
+  @override
+  List<AutoRoute> get routes => [
+    AutoRoute(
+      path: '/',
+      page: PageInfo(MainRoute.name, builder: (d) => const AutoRouter()),
+      initial: true,
+      children: [
+        AutoRoute(
+          path: 'home',
+          page: PageInfo('HomeTab', builder: (d) => const AutoRouter()),
+          children: [
+            AutoRoute(
+              path: '',
+              page: PageInfo(
+                HomeRoute.name,
+                builder: (d) =>
+                    const Scaffold(body: Center(child: Text('Home Screen'))),
+              ),
+            ),
+            AutoRoute(
+              path: 'release/:id',
+              page: PageInfo(
+                AlbumRoute.name,
+                builder: (d) {
+                  _albumBuilds++;
+                  return const Scaffold(
+                    body: Center(child: Text('Album page')),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  ];
 }

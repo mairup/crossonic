@@ -6,8 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
 import 'dart:io';
 
+import 'package:app_links/app_links.dart';
 import 'package:audio_service_mpris/mpris.dart';
 import 'package:crossonic/app_shortcuts.dart';
 import 'package:crossonic/config/providers.dart';
@@ -139,17 +141,47 @@ void main() async {
       child: AppShortcuts(
         child: Builder(
           builder: (context) {
-            final routerConfig = AppRouter(authRepository: context.read())
-                .config(
-                  reevaluateListenable: context.read<AuthRepository>(),
-                  deepLinkBuilder: tabRootDeepLinkBuilder,
-                );
+            final router = AppRouter(
+              authRepository: context.read(),
+              // web: the opened address is where a share link lives; the
+              // fragment the router sees at boot carries no item
+              browserLocation: kIsWeb ? () => Uri.base : null,
+            );
+            final routerConfig = router.config(
+              reevaluateListenable: context.read<AuthRepository>(),
+              deepLinkBuilder: router.deepLink,
+            );
+            _registerShareLinkListener(router);
             return MainApp(routerConfig: routerConfig);
           },
         ),
       ),
     ),
   );
+}
+
+StreamSubscription<Uri>? _shareLinkSubscription;
+
+/// Share links on Android arrive as intents; app_links exposes them as a
+/// stream. Flutter reports '/' as the initial route on Android, so the
+/// launch link never reaches the router: app_links emits it when the stream
+/// is subscribed, which makes this the only consumer of a cold-start link.
+void _registerShareLinkListener(AppRouter router) {
+  if (kIsWeb || !Platform.isAndroid) return;
+  if (_shareLinkSubscription != null) return;
+  _shareLinkSubscription = listenShareLinks(
+    AppLinks().uriLinkStream,
+    router.shareLinkDeepLink,
+  );
+}
+
+/// Subscribes to share links and passes every link to [onLink], including
+/// the launch link app_links emits at subscription time.
+StreamSubscription<Uri> listenShareLinks(
+  Stream<Uri> stream,
+  void Function(Uri) onLink,
+) {
+  return stream.listen(onLink);
 }
 
 Stream<LicenseEntry> _mediaLibraryLicenses() async* {

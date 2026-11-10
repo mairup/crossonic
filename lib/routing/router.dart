@@ -12,12 +12,23 @@ import 'package:crossonic/routing/auth_guard.dart';
 import 'package:crossonic/routing/main_toplevel_guard.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/system_integration.dart';
+import 'package:path/path.dart' as p;
 
 @AutoRouterConfig(replaceInRouteName: 'Screen|Page,Route')
 class AppRouter extends RootStackRouter {
   final AuthRepository _authRepository;
 
-  AppRouter({required this._authRepository});
+  /// The address the web page was opened with, if the build can read one.
+  ///
+  /// Web builds serve hash URLs, so the platform deep link a page opened on
+  /// carries only the fragment: a path-shaped share link never reaches
+  /// [deepLink]'s platform link. The address itself is resolved once, when
+  /// the initial link is handled. Injected (rather than reading [Uri.base]
+  /// directly) so tests can drive the web entry point; null on native
+  /// platforms.
+  final Uri? Function()? browserLocation;
+
+  AppRouter({required this._authRepository, this.browserLocation});
 
   @override
   // TODO: implement defaultRouteType
@@ -60,6 +71,12 @@ class AppRouter extends RootStackRouter {
       path: "playlist/update/:id",
       page: UpdatePlaylistRoute.page,
       title: (context, data) => "Update Playlist",
+      restorationId: (match) => match.fullPath,
+    ),
+    AutoRoute(
+      path: "song/:id",
+      page: SongRoute.page,
+      title: (context, data) => "Song",
       restorationId: (match) => match.fullPath,
     ),
     AutoRoute(
@@ -275,6 +292,110 @@ class AppRouter extends RootStackRouter {
       restorationId: (match) => match.fullPath,
     ),
   ];
+
+  /// Share-link tree to apply after a login completes. Saved when a share
+  /// link arrives while the auth guard redirects to the login page; the
+  /// login success handler applies it via [takePendingShareLink].
+  List<PageRouteInfo>? _pendingShareLink;
+
+  List<PageRouteInfo>? takePendingShareLink() {
+    final pending = _pendingShareLink;
+    _pendingShareLink = null;
+    return pending;
+  }
+
+  /// Deep-link builder for platform links (web URLs, Android intents).
+  ///
+  /// Share links point at app routes without a tab prefix, so they don't
+  /// match the router tree — the detail routes are tab children, reachable
+  /// only under the home/browse/playlists prefixes. Matching them under the
+  /// home tab makes them resolve, and [rootedTabRoutes] keeps the tab's
+  /// root route in the stack, exactly as a tab-prefixed URL does. Links
+  /// that match no route are ignored: the app opens home.
+  ///
+  /// A web page opened with a share link reports only the fragment as its
+  /// initial platform link, so the address in the browser is resolved for
+  /// exactly that link. The builder's result IS the initial route, which is
+  /// the only place the opened address can take effect: a navigation started
+  /// after the first frame (e.g. in a post-frame callback) is replaced when
+  /// the router handles its own initial route.
+  DeepLink deepLink(PlatformDeepLink link) {
+    final location = link.initial ? browserLocation?.call() : null;
+    final fromLocation = location == null
+        ? null
+        : resolveShareLink(location.path);
+    if (fromLocation != null) return DeepLink(fromLocation);
+    if (link.matches.isEmpty) {
+      final routes = resolveShareLink(link.path);
+      if (routes == null) {
+        return const DeepLink.path('/');
+      }
+      return DeepLink(routes);
+    }
+    return DeepLink(rootedTabRoutes(link.matches));
+  }
+
+  /// Routes for a share link, recording the target for after login when the
+  /// user is not authenticated (the guard replaces the stack with login).
+  List<PageRouteInfo>? resolveShareLink(String path) {
+    final routes = shareLinkRoutes(path);
+    if (routes != null && !_authRepository.isAuthenticated) {
+      _pendingShareLink = routes;
+    }
+    return routes;
+  }
+
+  /// Navigates a share link that arrives while the app is running (Android
+  /// intent via app_links). Malformed links open home, as in the builder.
+  void shareLinkDeepLink(Uri uri) {
+    final routes = resolveShareLink(uri.path);
+    if (!_authRepository.isAuthenticated) {
+      // the guard is already showing login/connect-server and
+      // resolveShareLink has recorded the target for after login;
+      // navigating would rebuild the auth page and drop typed credentials
+      return;
+    }
+    if (routes == null) {
+      navigateAll(matcher.match('/home')!);
+      return;
+    }
+    navigateAll(routes.map((r) => matcher.matchByRoute(r)!).toList());
+  }
+
+  /// Route infos for a tabless share URL, tab-rooted, null if it is not a
+  /// share target.
+  List<PageRouteInfo>? shareLinkRoutes(String path) {
+    final tabPath = shareLinkTabPath(path);
+    if (tabPath == null) return null;
+    final segments = Uri.parse(path).path
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (segments.first == 'song') {
+      // Navidrome song ids contain a '/' encoded as %2F; the path matcher
+      // decodes it into two segments and can't capture it in one :id, so
+      // the route is built directly from the once-decoded segment
+      return [
+        PageRouteInfo(
+          MainRoute.name,
+          initialChildren: [
+            PageRouteInfo(
+              "HomeTab",
+              initialChildren: [
+                const PageRouteInfo(HomeRoute.name),
+                PageRouteInfo(
+                  SongRoute.name,
+                  rawPathParams: {'id': Uri.decodeComponent(segments[1])},
+                ),
+              ],
+            ),
+          ],
+        ),
+      ];
+    }
+    final matches = matcher.match(tabPath);
+    return matches == null ? null : rootedTabRoutes(matches);
+  }
 }
 
 /// Tab shell route name -> name of the route that roots the shell's stack.
@@ -284,14 +405,34 @@ const Map<String, String> _tabRootRouteNames = {
   "PlaylistTab": PlaylistsRoute.name,
 };
 
-/// Deep link builder that roots every tab shell at its root route.
+/// Maps a tabless share URL path to the home-tab router path.
 ///
-/// On web the URL is the source of truth on cold start and on every browser
-/// history event (popstate), and a deep URL like /home/artist/:id would
-/// otherwise rebuild the home tab stack with the artist page as its first
-/// entry, so the home button would no longer know where the tab root is.
-DeepLink tabRootDeepLinkBuilder(PlatformDeepLink link) =>
-    DeepLink(rootedTabRoutes(link.matches));
+/// Share links are /release, /artist, /song, /playlist with an opaque id; the
+/// matching routes are tab children, so the path is prefixed with the home
+/// tab. Anything else — extra segments, empty id, playlist/create,
+/// playlist/update — is not a share target and returns null. Song ids stay
+/// percent-encoded; the matcher decodes them once, so an encoded id stays a
+/// single segment.
+String? shareLinkTabPath(String path) {
+  // split the raw (encoded) path: %2F inside an id stays inside the segment
+  final segments = Uri.parse(path).path
+      .split('/')
+      .where((s) => s.isNotEmpty)
+      .toList();
+  if (segments.length != 2) return null;
+  final id = segments[1];
+  return switch (segments.first) {
+    "release" ||
+    "artist" ||
+    "song" when id.isNotEmpty => "/home/${p.joinAll(segments)}",
+    // playlist ids are opaque: numeric on crossonic-server, alphanumeric on
+    // Navidrome. playlist/create and playlist/update/:id are internal routes,
+    // not share targets, so those two literals stay excluded.
+    "playlist" when id != "create" && id != "update" =>
+      "/home/${p.joinAll(segments)}",
+    _ => null,
+  };
+}
 
 /// Returns [matches] as route infos with tab shells rooted at their root
 /// route (e.g. HomeTab[HomeRoute, ArtistRoute] instead of HomeTab[ArtistRoute]).

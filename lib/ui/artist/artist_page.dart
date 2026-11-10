@@ -22,6 +22,7 @@ import 'package:crossonic/ui/common/dialogs/chooser.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
+import 'package:crossonic/utils/share_link.dart';
 import 'package:crossonic/utils/fetch_status.dart';
 import 'package:crossonic/utils/result_toast.dart';
 import 'package:material_ui/material_ui.dart';
@@ -157,6 +158,11 @@ class _ArtistPageState extends State<ArtistPage> {
                       () => _viewModel.getArtistSongs(artist),
                     );
                   },
+                ),
+                ContextMenuOption(
+                  title: "Share",
+                  icon: Icons.share,
+                  onSelected: () => shareItem(context, artistShareLink(artist.id)),
                 ),
                 ContextMenuOption(
                   title: "Info",
