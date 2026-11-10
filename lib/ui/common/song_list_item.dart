@@ -22,6 +22,7 @@ import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/utils/format.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/result_toast.dart';
+import 'package:crossonic/utils/share_link.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -203,6 +204,11 @@ class _SongListItemState extends State<SongListItem> {
                         () async => Result.ok([s]),
                       );
                     },
+                  ),
+                  ContextMenuOption(
+                    icon: Icons.share,
+                    title: "Share",
+                    onSelected: () => shareItem(songShareLink(s.id)),
                   ),
                   if (!widget.disableGoToAlbum && s.album != null)
                     ContextMenuOption(
