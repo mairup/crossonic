@@ -330,7 +330,7 @@ class AppRouter extends RootStackRouter {
   void shareLinkDeepLink(Uri uri) {
     final routes = resolveShareLink(uri.path);
     // TEMP DEBUG (share link diagnosis, removed after)
-    print('SHAREDBG deep path=${uri.path} auth=${_authRepository.isAuthenticated} routes=${routes?.map((r) => r.name).toList()}');
+    print('SHAREDBG deep path=${uri.path} auth=${_authRepository.isAuthenticated} routes=${routes?.length}');
     if (!_authRepository.isAuthenticated) {
       // the guard is already showing login/connect-server and
       // resolveShareLink has recorded the target for after login;
