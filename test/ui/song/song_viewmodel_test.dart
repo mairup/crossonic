@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
@@ -155,5 +157,27 @@ void main() {
 
     expect(viewModel.status, FetchStatus.failure);
     verifyNever(() => queue.replace(any(), any()));
+  });
+
+  test('disposing mid-load does not notify a dead notifier', () async {
+    // the SongPage disposes its view model when the user backs out or when
+    // the stack is rebuilt under it; the in-flight fetch must then finish
+    // without writing to a disposed ChangeNotifier
+    final songCompleter = Completer<Result<Song>>();
+    when(() => subsonic.getSong('1/2')).thenAnswer((_) => songCompleter.future);
+    when(() => subsonic.getAlbum('a1')).thenAnswer(
+      (_) async =>
+          Result.ok(makeAlbum('a1', [makeSong('1/2', albumId: 'a1')])),
+    );
+
+    final viewModel = buildViewModel();
+    final load = viewModel.load('1/2');
+    viewModel.dispose();
+    songCompleter.complete(Result.ok(makeSong('1/2', albumId: 'a1')));
+
+    await load;
+
+    expect(viewModel.status, FetchStatus.success);
+    expect(viewModel.albumId, 'a1');
   });
 }

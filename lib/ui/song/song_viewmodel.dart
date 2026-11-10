@@ -27,10 +27,26 @@ class SongViewModel extends ChangeNotifier {
 
   String? get albumId => _albumId;
 
+  bool _disposed = false;
+
+  /// The page disposes this view model while a fetch is in flight (backing
+  /// out of a SongPage, a stack rebuild), so post-await notifications must
+  /// not write to a dead ChangeNotifier.
+  void _notify() {
+    if (_disposed) return;
+    notifyListeners();
+  }
+
   SongViewModel({
     required SubsonicRepository subsonicRepository,
     required this._playbackManager,
   }) : _subsonic = subsonicRepository;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   /// Same queue semantics as pressing Play on the album page
   /// ([AlbumViewModel.play] with an index): play-on-next-media-change and a
@@ -42,21 +58,21 @@ class SongViewModel extends ChangeNotifier {
     switch (songResult) {
       case Err():
         _status = FetchStatus.failure;
-        notifyListeners();
+        _notify();
         return;
       case Ok():
     }
     final albumId = songResult.value.album?.id;
     if (albumId == null) {
       _status = FetchStatus.failure;
-      notifyListeners();
+      _notify();
       return;
     }
     final albumResult = await _subsonic.getAlbum(albumId);
     switch (albumResult) {
       case Err():
         _status = FetchStatus.failure;
-        notifyListeners();
+        _notify();
         return;
       case Ok():
     }
@@ -66,13 +82,13 @@ class SongViewModel extends ChangeNotifier {
       // the song is not on this server's album — treat as missing, same as
       // any unresolvable share link
       _status = FetchStatus.failure;
-      notifyListeners();
+      _notify();
       return;
     }
     _playbackManager.player.playOnNextMediaChange();
     _playbackManager.queue.replace(songs, index);
     _albumId = albumId;
     _status = FetchStatus.success;
-    notifyListeners();
+    _notify();
   }
 }
