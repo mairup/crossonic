@@ -19,6 +19,7 @@ import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/song_list_item.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
+import 'package:crossonic/utils/share_link.dart';
 import 'package:crossonic/ui/playlist/playlist_viewmodel.dart';
 import 'package:crossonic/utils/format.dart';
 import 'package:crossonic/utils/result.dart';
@@ -250,6 +251,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         onSelected: () {
                           _viewModel.editMode = true;
                         },
+                      ),
+                      ContextMenuOption(
+                        title: "Share",
+                        icon: Icons.share,
+                        onSelected: () => shareItem(context, playlistShareLink(playlist.id)),
                       ),
                       ContextMenuOption(
                         title: "Info",
