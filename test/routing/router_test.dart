@@ -83,6 +83,11 @@ void main() {
     expect(shareLinkTabPath('/artist/xyz'), '/home/artist/xyz');
     expect(shareLinkTabPath('/song/12%2F34'), '/home/song/12%2F34');
     expect(shareLinkTabPath('/playlist/42'), '/home/playlist/42');
+    // Navidrome playlist ids are alphanumeric strings, not numbers
+    expect(
+      shareLinkTabPath('/playlist/6QzMHMo3TU7RTxXDT7CYhG'),
+      '/home/playlist/6QzMHMo3TU7RTxXDT7CYhG',
+    );
   });
 
   test('non-share paths map to nothing', () {
@@ -90,7 +95,6 @@ void main() {
     expect(shareLinkTabPath('/release'), isNull);
     expect(shareLinkTabPath('/release/'), isNull);
     expect(shareLinkTabPath('/release/a/b'), isNull);
-    expect(shareLinkTabPath('/playlist/abc'), isNull);
     expect(shareLinkTabPath('/playlist/create'), isNull);
     expect(shareLinkTabPath('/playlist/update/5'), isNull);
     expect(shareLinkTabPath('/foo/bar'), isNull);
@@ -122,7 +126,7 @@ void main() {
   });
 
   test('malformed share links match nothing', () {
-    expect(router.shareLinkRoutes('/playlist/abc'), isNull);
+    expect(router.shareLinkRoutes('/playlist/create'), isNull);
     expect(router.shareLinkRoutes('/foo/bar'), isNull);
   });
 

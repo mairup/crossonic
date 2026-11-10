@@ -379,12 +379,12 @@ const Map<String, String> _tabRootRouteNames = {
 
 /// Maps a tabless share URL path to the home-tab router path.
 ///
-/// Share links are /release, /artist, /song with an opaque id and
-/// /playlist with a numeric id; the matching routes are tab children, so the
-/// path is prefixed with the home tab. Anything else — extra segments, empty
-/// id, non-numeric playlist id, playlist/create, playlist/update — is not a
-/// share target and returns null. Song ids stay percent-encoded; the matcher
-/// decodes them once, so an encoded id stays a single segment.
+/// Share links are /release, /artist, /song, /playlist with an opaque id; the
+/// matching routes are tab children, so the path is prefixed with the home
+/// tab. Anything else — extra segments, empty id, playlist/create,
+/// playlist/update — is not a share target and returns null. Song ids stay
+/// percent-encoded; the matcher decodes them once, so an encoded id stays a
+/// single segment.
 String? shareLinkTabPath(String path) {
   // split the raw (encoded) path: %2F inside an id stays inside the segment
   final segments = Uri.parse(path).path
@@ -392,13 +392,15 @@ String? shareLinkTabPath(String path) {
       .where((s) => s.isNotEmpty)
       .toList();
   if (segments.length != 2) return null;
+  final id = segments[1];
   return switch (segments.first) {
     "release" ||
     "artist" ||
-    "song" when segments[1].isNotEmpty => "/home/${p.joinAll(segments)}",
-    // playlist shares are numeric ids only; playlist/create and
-    // playlist/update/:id are internal routes, not share targets
-    "playlist" when int.tryParse(segments[1]) != null =>
+    "song" when id.isNotEmpty => "/home/${p.joinAll(segments)}",
+    // playlist ids are opaque: numeric on crossonic-server, alphanumeric on
+    // Navidrome. playlist/create and playlist/update/:id are internal routes,
+    // not share targets, so those two literals stay excluded.
+    "playlist" when id != "create" && id != "update" =>
       "/home/${p.joinAll(segments)}",
     _ => null,
   };
