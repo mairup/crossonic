@@ -29,6 +29,7 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
+import 'package:crossonic/main.dart';
 import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/common/buttons.dart';
@@ -454,6 +455,66 @@ void main() {
           .single;
       expect(album.rawPathParams, containsPair('id', 'abc'));
       expect(router.takePendingShareLink(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a cold-start share link is applied from the launch intent',
+    (tester) async {
+      // Flutter reports '/' as the initial route on Android, so the launch
+      // link reaches the app only as the first event app_links emits when
+      // the stream is subscribed. The listener must navigate it.
+      final auth = _auth(authenticated: true);
+      final router = AppRouter(authRepository: auth);
+      await pumpApp(tester, auth, router);
+
+      final launch = StreamController<Uri>();
+      listenShareLinks(launch.stream, router.shareLinkDeepLink);
+      launch.add(Uri.parse('https://crossonic.mairup.space/release/abc'));
+
+      // bounded settle: the album page keeps scheduling frames, so
+      // pumpAndSettle never returns
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(find.text('Test Album'), findsOneWidget);
+      expect(router.currentPath, '/home/release/abc');
+      await launch.close();
+    },
+  );
+
+  testWidgets(
+    'a cold-start share link while logged out lands on the item after login',
+    (tester) async {
+      final auth = _auth(authenticated: false);
+      final router = AppRouter(authRepository: auth);
+      await pumpApp(tester, auth, router);
+
+      final launch = StreamController<Uri>();
+      listenShareLinks(launch.stream, router.shareLinkDeepLink);
+      launch.add(Uri.parse('https://crossonic.mairup.space/release/abc'));
+      await tester.pump();
+
+      // the login form is not torn down: the target is recorded for login
+      final usernameField = find.byKey(const ValueKey('username'));
+      expect(usernameField, findsOneWidget);
+
+      when(() => auth.isAuthenticated).thenReturn(true);
+      when(
+        () => auth.loginUsernamePassword(any(), any()),
+      ).thenAnswer((_) async => const Result.ok(null));
+      await tester.enterText(usernameField, 'mai');
+      await tester.enterText(find.byKey(const ValueKey('password')), 'secret');
+      await tester.tap(find.widgetWithText(SubmitButton, 'Sign in'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(find.text('Test Album'), findsOneWidget);
+      expect(router.currentPath, '/home/release/abc');
+      expect(router.takePendingShareLink(), isNull);
+      await launch.close();
     },
   );
 

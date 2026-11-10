@@ -157,40 +157,26 @@ void main() async {
 
 StreamSubscription<Uri>? _shareLinkSubscription;
 
-/// Runtime share links on Android arrive as new intents; app_links exposes
-/// them as a stream. The cold-start link comes as the initial
-/// RouteInformation and is handled by the router's deep-link builder, so the
-/// stream covers the app-already-running case.
+/// Share links on Android arrive as intents; app_links exposes them as a
+/// stream. Flutter reports '/' as the initial route on Android, so the
+/// launch link never reaches the router: app_links emits it when the stream
+/// is subscribed, which makes this the only consumer of a cold-start link.
 void _registerShareLinkListener(AppRouter router) {
   if (kIsWeb || !Platform.isAndroid) return;
   if (_shareLinkSubscription != null) return;
-  unawaited(_captureInitialAndListen(router));
-}
-
-Future<void> _captureInitialAndListen(AppRouter router) async {
-  // app_links' Android plugin pushes the launch intent into the stream when
-  // it is subscribed, so the cold-start link arrives twice: once as the
-  // initial RouteInformation (handled by the deep-link builder) and once in
-  // the stream. Capturing it here lets the listener skip that exact uri.
-  final initial = await AppLinks().getInitialLink();
   _shareLinkSubscription = listenShareLinks(
     AppLinks().uriLinkStream,
-    initial,
     router.shareLinkDeepLink,
   );
 }
 
-/// Subscribes to share links and skips the [initialLink] the router already
-/// handled as the initial RouteInformation.
+/// Subscribes to share links and passes every link to [onLink], including
+/// the launch link app_links emits at subscription time.
 StreamSubscription<Uri> listenShareLinks(
   Stream<Uri> stream,
-  Uri? initialLink,
   void Function(Uri) onLink,
 ) {
-  return stream.listen((uri) {
-    if (uri == initialLink) return;
-    onLink(uri);
-  });
+  return stream.listen(onLink);
 }
 
 Stream<LicenseEntry> _mediaLibraryLicenses() async* {
