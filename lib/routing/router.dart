@@ -18,7 +18,17 @@ import 'package:path/path.dart' as p;
 class AppRouter extends RootStackRouter {
   final AuthRepository _authRepository;
 
-  AppRouter({required this._authRepository});
+  /// The address the web page was opened with, if the build can read one.
+  ///
+  /// Web builds serve hash URLs, so the platform deep link a page opened on
+  /// carries only the fragment: a path-shaped share link never reaches
+  /// [deepLink]'s platform link. The address itself is resolved once, when
+  /// the initial link is handled. Injected (rather than reading [Uri.base]
+  /// directly) so tests can drive the web entry point; null on native
+  /// platforms.
+  final Uri? Function()? browserLocation;
+
+  AppRouter({required this._authRepository, this.browserLocation});
 
   @override
   // TODO: implement defaultRouteType
@@ -302,9 +312,19 @@ class AppRouter extends RootStackRouter {
   /// home tab makes them resolve, and [rootedTabRoutes] keeps the tab's
   /// root route in the stack, exactly as a tab-prefixed URL does. Links
   /// that match no route are ignored: the app opens home.
+  ///
+  /// A web page opened with a share link reports only the fragment as its
+  /// initial platform link, so the address in the browser is resolved for
+  /// exactly that link. The builder's result IS the initial route, which is
+  /// the only place the opened address can take effect: a navigation started
+  /// after the first frame (e.g. in a post-frame callback) is replaced when
+  /// the router handles its own initial route.
   DeepLink deepLink(PlatformDeepLink link) {
-    // TEMP DEBUG (share link diagnosis, removed after)
-    print('SHAREDBG builder path=${link.path} matches=${link.matches.map((m) => m.name).toList()}');
+    final location = link.initial ? browserLocation?.call() : null;
+    final fromLocation = location == null
+        ? null
+        : resolveShareLink(location.path);
+    if (fromLocation != null) return DeepLink(fromLocation);
     if (link.matches.isEmpty) {
       final routes = resolveShareLink(link.path);
       if (routes == null) {
@@ -329,8 +349,6 @@ class AppRouter extends RootStackRouter {
   /// intent via app_links). Malformed links open home, as in the builder.
   void shareLinkDeepLink(Uri uri) {
     final routes = resolveShareLink(uri.path);
-    // TEMP DEBUG (share link diagnosis, removed after)
-    print('SHAREDBG deep path=${uri.path} auth=${_authRepository.isAuthenticated} routes=${routes?.length}');
     if (!_authRepository.isAuthenticated) {
       // the guard is already showing login/connect-server and
       // resolveShareLink has recorded the target for after login;
@@ -348,8 +366,6 @@ class AppRouter extends RootStackRouter {
   /// share target.
   List<PageRouteInfo>? shareLinkRoutes(String path) {
     final tabPath = shareLinkTabPath(path);
-    // TEMP DEBUG (share link diagnosis, removed after)
-    print('SHAREDBG routes path=$path tabPath=$tabPath');
     if (tabPath == null) return null;
     final segments = Uri.parse(path).path
         .split('/')
@@ -417,15 +433,6 @@ String? shareLinkTabPath(String path) {
     _ => null,
   };
 }
-
-/// The share link a web page was opened with, if its address is one.
-///
-/// The web build serves hash URLs (#/home/...), so a path-shaped share link
-/// (`/release/<id>`) never reaches [AppRouter.deepLink]: the initial route is
-/// the fragment alone and the app opens on home. Resolving such an address
-/// explicitly hands it to the same code path an Android intent uses.
-Uri? shareLinkFromLocation(Uri base) =>
-    shareLinkTabPath(base.path) == null ? null : base;
 
 /// Returns [matches] as route infos with tab shells rooted at their root
 /// route (e.g. HomeTab[HomeRoute, ArtistRoute] instead of HomeTab[ArtistRoute]).

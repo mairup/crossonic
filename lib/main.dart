@@ -141,29 +141,17 @@ void main() async {
       child: AppShortcuts(
         child: Builder(
           builder: (context) {
-            final router = AppRouter(authRepository: context.read());
+            final router = AppRouter(
+              authRepository: context.read(),
+              // web: the opened address is where a share link lives; the
+              // fragment the router sees at boot carries no item
+              browserLocation: kIsWeb ? () => Uri.base : null,
+            );
             final routerConfig = router.config(
               reevaluateListenable: context.read<AuthRepository>(),
               deepLinkBuilder: router.deepLink,
             );
             _registerShareLinkListener(router);
-            if (kIsWeb) {
-              // A share link is a path URL while the web build runs on hash
-              // URLs, so the router's deep-link builder only ever sees the
-              // fragment; resolve the address the browser was opened with.
-              final shareLink = shareLinkFromLocation(Uri.base);
-              // TEMP DEBUG (share link diagnosis, removed after)
-              print('SHAREDBG base=${Uri.base} link=$shareLink');
-              if (shareLink != null) {
-                WidgetsBinding.instance.addPostFrameCallback(
-                  (_) => router.shareLinkDeepLink(shareLink),
-                );
-                // TEMP DEBUG (share link diagnosis, removed after)
-                WidgetsBinding.instance.addPostFrameCallback(
-                  (_) => print('SHAREDBG postFrame fired'),
-                );
-              }
-            }
             return MainApp(routerConfig: routerConfig);
           },
         ),
