@@ -327,7 +327,13 @@ class AppRouter extends RootStackRouter {
   /// intent via app_links). Malformed links open home, as in the builder.
   void shareLinkDeepLink(Uri uri) {
     final routes = resolveShareLink(uri.path);
-    if (routes == null || !_authRepository.isAuthenticated) {
+    if (!_authRepository.isAuthenticated) {
+      // the guard is already showing login/connect-server and
+      // resolveShareLink has recorded the target for after login;
+      // navigating would rebuild the auth page and drop typed credentials
+      return;
+    }
+    if (routes == null) {
       navigateAll(matcher.match('/home')!);
       return;
     }
