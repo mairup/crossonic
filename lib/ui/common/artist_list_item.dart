@@ -155,7 +155,7 @@ class _ArtistListItemState extends State<ArtistListItem> {
             ContextMenuOption(
               icon: Icons.share,
               title: "Share",
-              onSelected: () => shareItem(artistShareLink(a.id)),
+              onSelected: () => shareItem(context, artistShareLink(a.id)),
             ),
             ContextMenuOption(
               title: "Info",

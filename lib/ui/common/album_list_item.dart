@@ -185,7 +185,7 @@ class _AlbumListItemState extends State<AlbumListItem> {
             ContextMenuOption(
               icon: Icons.share,
               title: "Share",
-              onSelected: () => shareItem(albumShareLink(a.id)),
+              onSelected: () => shareItem(context, albumShareLink(a.id)),
             ),
             if (!widget.disableGoToArtist && a.artists.isNotEmpty)
               ContextMenuOption(

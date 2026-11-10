@@ -6,7 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/ui/common/toast.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 // Internal share links: plain https URLs that reuse the app's own router
@@ -25,9 +28,22 @@ String playlistShareLink(String playlistId) =>
 
 String songShareLink(String songId) => _routeLink("song", songId);
 
-/// Opens the system share sheet with the item's internal app link.
-Future<void> shareItem(String url) =>
-    SharePlus.instance.share(ShareParams(text: url));
+/// Shares the item's internal app link.
+///
+/// Native builds open the system share sheet. On web there is no reliable
+/// share sheet (navigator.share is gated per browser and per origin, and its
+/// dismissal is invisible to the user), so the link is copied to the clipboard
+/// and shown in a toast: the action always has a visible result on web.
+Future<void> shareItem(BuildContext context, String url) {
+  if (kIsWeb) {
+    return Clipboard.setData(ClipboardData(text: url)).then((_) {
+      if (context.mounted) {
+        Toast.show(context, "Link copied: $url");
+      }
+    });
+  }
+  return SharePlus.instance.share(ShareParams(text: url));
+}
 
 final _canonicalBase = Uri(scheme: "https", host: "crossonic.mairup.space");
 

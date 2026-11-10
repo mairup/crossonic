@@ -90,7 +90,7 @@ class _PlaylistGridCellState extends State<PlaylistGridCell> {
       ContextMenuOption(
         title: "Share",
         icon: Icons.share,
-        onSelected: () => shareItem(playlistShareLink(widget.id)),
+        onSelected: () => shareItem(context, playlistShareLink(widget.id)),
       ),
       if (widget.onToggleDownload != null && !kIsWeb)
         ContextMenuOption(

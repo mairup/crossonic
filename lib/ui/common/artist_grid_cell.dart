@@ -137,7 +137,7 @@ class _ArtistGridCellState extends State<ArtistGridCell> {
           ContextMenuOption(
             title: "Share",
             icon: Icons.share,
-            onSelected: () => shareItem(artistShareLink(a.id)),
+            onSelected: () => shareItem(context, artistShareLink(a.id)),
           ),
           ContextMenuOption(
             title: "Info",
