@@ -39,16 +39,20 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- share links: https://crossonic.mairup.space/<route>/<id>
-                 (assetlinks.json is served by the crossonic web container) -->
+            <!-- share links: https://<APP_HOST>/<route>/<id>. The host is the
+                 build-time app host config: android/app/build.gradle fills the
+                 placeholder from the same JSON file whose define feeds the
+                 Dart link builder, so the filter and the links can never
+                 disagree. assetlinks.json is served by the web deployment at
+                 that host. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="https" android:host="crossonic.mairup.space" android:pathPrefix="/release"/>
-                <data android:scheme="https" android:host="crossonic.mairup.space" android:pathPrefix="/artist"/>
-                <data android:scheme="https" android:host="crossonic.mairup.space" android:pathPrefix="/playlist"/>
-                <data android:scheme="https" android:host="crossonic.mairup.space" android:pathPrefix="/song"/>
+                <data android:scheme="https" android:host="${appHost}" android:pathPrefix="/release"/>
+                <data android:scheme="https" android:host="${appHost}" android:pathPrefix="/artist"/>
+                <data android:scheme="https" android:host="${appHost}" android:pathPrefix="/playlist"/>
+                <data android:scheme="https" android:host="${appHost}" android:pathPrefix="/song"/>
             </intent-filter>
         </activity>
 

@@ -565,6 +565,31 @@ void main() {
       expect(find.text('Recently added releases'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'a link from a host the app does not claim routes by path',
+    (tester) async {
+      // Android delivers only links for the host the intent filter declares,
+      // but a link reaches the app through other paths too (a browser tab,
+      // an in-app web view, a link typed into a share sheet). The app
+      // resolves links by path and never by host, so a link pointing at the
+      // other deployment must route the item, not crash.
+      final auth = _auth(authenticated: true);
+      final router = AppRouter(authRepository: auth);
+      await pumpApp(tester, auth, router);
+
+      router.shareLinkDeepLink(
+        Uri.parse('https://music.mairup.space/release/abc'),
+      );
+      // bounded settle: the album page keeps scheduling frames
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(find.text('Test Album'), findsOneWidget);
+      expect(router.currentPath, '/home/release/abc');
+    },
+  );
 }
 
 int _albumBuilds = 0;

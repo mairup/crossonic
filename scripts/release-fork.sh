@@ -24,6 +24,28 @@
 # the public flutter_bootstrap.js, and the host's assetlinks.json is asserted. An
 # HTTP 200 from a build that is not the deployed one is a FAIL and the state file
 # stays unwritten, so the next fire retries the deploy.
+#
+# APP HOST (single source of truth, 2026-11-10): the app's share/deep-link host
+# is build configuration, never a literal. Two files, one per target:
+#   config/app_host.json       -> dev   crossonic.mairup.space
+#   config/app_host.prod.json  -> prod  music.mairup.space
+# Every build reads ONE file on both sides: --dart-define-from-file defines
+# APP_HOST for lib/utils/app_host.dart (the link builder), APP_HOST_FILE is
+# parsed by android/app/build.gradle and fills the intent-filter host. A build
+# must be made with both, from the same file:
+#   dev  web : APP_HOST_FILE=config/app_host.json flutter build web --wasm \
+#            --dart-define-from-file config/app_host.json
+#   prod apk : APP_HOST_FILE=config/app_host.prod.json flutter build apk \
+#            --split-per-abi --dart-define-from-file config/app_host.prod.json
+# The web app shares from its own origin, so a web bundle carries no host: the
+# deploy step asserts the config file it builds with names the host it deploys
+# to, and every APK's manifest is asserted to claim that host. A plain build
+# with no APP_HOST_FILE gets the dev host in the manifest and no share link on
+# native (documented fallback, not a crash).
+# The host a build points at must serve /.well-known/assetlinks.json declaring
+# the fork signing cert (CN=Crossonic Fork, package org.crossonic.app). Dev has
+# it; music.mairup.space must get its own at the merge-to-main step, and the
+# deploy gate asserts the file for the host it deploys to.
 # Fails safe: the gate blocks every deploy/release; failures notify Mai via Talk DM.
 # Idempotent via state files under ~/.local/state/crossonic-release/, log release.log.
 set -uo pipefail
@@ -43,6 +65,14 @@ FORGEJO_ENV="$HOME/mind-core/.secrets/forgejo.env"
 PKG=org.crossonic.app
 KEYSTORE="$HOME/keystores/crossonic-fork.jks"
 KEYPASS="$HOME/keystores/crossonic-fork.password"
+# The app host is build configuration, not a literal: every build gets one of
+# these files via --dart-define-from-file (which defines APP_HOST for
+# lib/utils/app_host.dart) and the same file via APP_HOST_FILE, which
+# android/app/build.gradle parses to fill the intent-filter host. The two
+# sides can therefore never disagree. The deployment at the configured host
+# must serve /.well-known/assetlinks.json for the fork signing cert.
+APP_HOST_DEV=config/app_host.json
+APP_HOST_PROD=config/app_host.prod.json
 
 mkdir -p "$STATE"
 exec > >(tee -a "$LOG") 2>&1
@@ -91,7 +121,8 @@ if [ "$NEED_DEV" -eq 0 ] && [ "$NEED_WEB" -eq 0 ] && [ "$NEED_APP" -eq 0 ]; then
   exit 0
 fi
 
-gate() {
+gate() { # $1 = app host config the build and the tests are configured with
+  local hostfile=$1
   log "gate: pub get + build_runner"
   if ! { $FLUTTER pub get >/dev/null && dart run build_runner build --delete-conflicting-outputs >/dev/null; }; then
     log "FATAL: gate prep failed"; notify "⚠️ crossonic pipeline: gate prep failed"; return 1
@@ -104,8 +135,10 @@ gate() {
       return 1
     fi
   fi
+  # the share-link tests assert the host comes from the build config, so the
+  # suite is run with the same define the build gets
   log "gate: flutter test"
-  if ! $FLUTTER test 2>&1 | tee "$STATE/test.log" | grep -q "All tests passed!"; then
+  if ! $FLUTTER test --dart-define-from-file "$hostfile" 2>&1 | tee "$STATE/test.log" | grep -q "All tests passed!"; then
     log "FATAL: tests failed (see $STATE/test.log)"
     notify "⚠️ crossonic pipeline: tests failed on origin/main — release blocked"
     return 1
@@ -113,8 +146,13 @@ gate() {
   log "gate passed"
 }
 
-build_web_zip() {
-  $FLUTTER build web --wasm >/dev/null || { log "FATAL: web build failed"; notify "⚠️ crossonic pipeline: web build failed"; return 1; }
+build_web_zip() { # $1 = app host config file
+  local hostfile=$1
+  # APP_HOST_FILE is what android/app/build.gradle reads for the intent
+  # filter; --dart-define-from-file is what lib/utils/app_host.dart reads.
+  # One file, both sides.
+  export APP_HOST_FILE="$hostfile"
+  $FLUTTER build web --wasm --dart-define-from-file "$hostfile" >/dev/null || { log "FATAL: web build failed"; notify "⚠️ crossonic pipeline: web build failed"; return 1; }
   ( cd build/web && python3 -m zipfile -c "$STATE/Crossonic-$VER-web.zip" . )
   # checksum lines must carry the bare filename: the file is verified with
   # sha256sum -c on mai-ai, where the local absolute path does not exist
@@ -182,9 +220,21 @@ PY
   log "$label assetlinks.json ok: $PKG, cert ${FP:0:8}…, 200 with no redirect"
 }
 
-deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state file, $5 = label, $6 = pod unit, $7 = container port
-  local rdir=$1 sha=$2 url=$3 statef=$4 label=$5 unit=$6 port=$7
-  build_web_zip || return 1
+deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state file, $5 = label, $6 = pod unit, $7 = container port, $8 = app host config
+  local rdir=$1 sha=$2 url=$3 statef=$4 label=$5 unit=$6 port=$7 hostfile=$8
+  # the config the build is made with must name the host this function
+  # deploys to. A web bundle carries no host (the web app shares from its own
+  # origin), so this match is the web-side guarantee: the same file also
+  # fills the Android intent filter, and the deployment at that host is the
+  # one that must serve assetlinks.json.
+  local host
+  host=$(jq -r '.APP_HOST' "$hostfile")
+  if [ "$(printf '%s' "$url" | sed 's|https://||; s|/.*||')" != "$host" ]; then
+    log "FATAL: $label deploys to $url but $hostfile configures $host"
+    notify "⚠️ crossonic pipeline: $label deploy target does not match the app host config"
+    return 1
+  fi
+  build_web_zip "$hostfile" || return 1
   if [ "$DRY" -eq 1 ]; then log "DRY: $label web $VER built, not deployed"; return 0; fi
   scp -q "$STATE/Crossonic-$VER-web.zip" "$STATE/Crossonic-$VER-SHA256SUMS.txt" "$MAI_AI:$rdir/"
   # -n as in bust_bootstrap: keep ssh from eating the piped script on stdin
@@ -242,7 +292,7 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
 }
 
 deploy_web() { # prod: music.mairup.space (crossonic container :4534)
-  deploy_web_to "$DEPLOY" "$MAIN_SHA" "https://music.mairup.space/" last_main prod "podman-compose@crossonic.service" 4534 || return 1
+  deploy_web_to "$DEPLOY" "$MAIN_SHA" "https://music.mairup.space/" last_main prod "podman-compose@crossonic.service" 4534 "$APP_HOST_PROD" || return 1
   scp -q "$MAI_AI:$DEPLOY/README.md" "$STATE/README.md"
   python3 - "$STATE/README.md" "$VER" "$MAIN_SHA" "$(cut -d' ' -f1 "$STATE/Crossonic-$VER-SHA256SUMS.txt")" <<'PY'
 import re, sys
@@ -261,16 +311,22 @@ PY
 
 deploy_dev_web() { # dev: crossonic.mairup.space (crossonic-dev container :4535)
   git checkout -q dev && git reset -q --hard origin/dev || { log "FATAL: sync to origin/dev failed"; return 1; }
-  gate || return 1
+  gate "$APP_HOST_DEV" || return 1
   VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: //')
-  deploy_web_to "$DEV_DEPLOY" "$DEV_SHA" "https://crossonic.mairup.space/" last_dev dev "podman-compose@crossonic-dev.service" 4535
+  deploy_web_to "$DEV_DEPLOY" "$DEV_SHA" "https://crossonic.mairup.space/" last_dev dev "podman-compose@crossonic-dev.service" 4535 "$APP_HOST_DEV"
 }
 
 publish_app() {
   local tag=$NEWEST_TAG
   local ver=${NEWEST_TAG#v}
   local out="$STATE/$tag"
-  $FLUTTER build apk --split-per-abi >/dev/null || { log "FATAL: apk build failed"; notify "⚠️ crossonic pipeline: apk build failed"; return 1; }
+  # released APKs are the prod app: the prod host config drives both the link
+  # builder and the intent filter, and the release is only valid if the APK's
+  # manifest carries that host
+  local host
+  host=$(jq -r '.APP_HOST' "$APP_HOST_PROD")
+  export APP_HOST_FILE="$APP_HOST_PROD"
+  $FLUTTER build apk --split-per-abi --dart-define-from-file "$APP_HOST_PROD" >/dev/null || { log "FATAL: apk build failed"; notify "⚠️ crossonic pipeline: apk build failed"; return 1; }
   mkdir -p "$out"
   cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$out/Crossonic-$ver-android-arm64v8.apk"
   cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$out/Crossonic-$ver-android-arm32v7.apk"
@@ -280,10 +336,24 @@ publish_app() {
     apksigner verify --print-certs "$a" 2>/dev/null | grep -q "CN=Crossonic Fork" || {
       log "FATAL: $a not signed by CN=Crossonic Fork — aborting release";
       notify "⚠️ crossonic pipeline: APK signing check failed for $tag"; return 1; }
+    # the intent filter must claim the host the app links to; a manifest built
+    # from the other config opens the browser instead of the app. Android
+    # stores manifest strings as UTF-16 in the binary XML, so match both
+    # encodings and reject the other target's host.
+    if ! python3 - "$a" "$host" "$(jq -r '.APP_HOST' "$APP_HOST_DEV")" <<'PY'
+import sys, zipfile
+apk, want, other = sys.argv[1], sys.argv[2], sys.argv[3]
+m = zipfile.ZipFile(apk).read("AndroidManifest.xml")
+def has(h):
+    return any(h.encode(e) in m for e in ("utf-8", "utf-16-le", "utf-16-be"))
+sys.exit(0 if has(want) and not has(other) else 1)
+PY
+    then
+      log "FATAL: $a intent filter has no $host"; notify "⚠️ crossonic pipeline: APK host mismatch in $tag"; return 1; fi
   done
 
   log "building linux release bundle"
-  $FLUTTER build linux --release >/dev/null || { log "FATAL: linux build failed"; notify "⚠️ crossonic pipeline: linux build failed"; return 1; }
+  $FLUTTER build linux --release --dart-define-from-file "$APP_HOST_PROD" >/dev/null || { log "FATAL: linux build failed"; notify "⚠️ crossonic pipeline: linux build failed"; return 1; }
   local libmpv_dir=/tmp/crossonic-libmpv
   mkdir -p "$libmpv_dir/licenses"
   cp -a /usr/lib/libmpv.so* "$libmpv_dir/" 2>/dev/null || true
@@ -299,7 +369,7 @@ publish_app() {
     done
   fi
 
-  [ -f "$STATE/Crossonic-$VER-web.zip" ] || build_web_zip || return 1
+  [ -f "$STATE/Crossonic-$VER-web.zip" ] || build_web_zip "$APP_HOST_PROD" || return 1
   if [ "$DRY" -eq 1 ]; then log "DRY: release $tag not published"; return 0; fi
   source "$FORGEJO_ENV"
   local body="Release $tag from main $(git rev-parse --short origin/main)."$'\n\n'"$(git log --oneline "$LAST_TAG..origin/main" | sed 's/^/- /')"
@@ -329,7 +399,7 @@ git checkout -q main && git reset -q --hard origin/main || { log "FATAL: sync to
 VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: //')
 
 if [ "$NEED_WEB" -eq 1 ]; then
-  gate || exit 1
+  gate "$APP_HOST_PROD" || exit 1
   deploy_web || exit 1
   # rule: a main merge bumps the version tag -> create v<pubspec version> on the
   # merge commit if missing, then publish the app release for it
