@@ -147,6 +147,17 @@ void main() async {
               deepLinkBuilder: router.deepLink,
             );
             _registerShareLinkListener(router);
+            if (kIsWeb) {
+              // A share link is a path URL while the web build runs on hash
+              // URLs, so the router's deep-link builder only ever sees the
+              // fragment; resolve the address the browser was opened with.
+              final shareLink = shareLinkFromLocation(Uri.base);
+              if (shareLink != null) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => router.shareLinkDeepLink(shareLink),
+                );
+              }
+            }
             return MainApp(routerConfig: routerConfig);
           },
         ),

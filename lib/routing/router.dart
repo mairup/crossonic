@@ -412,6 +412,15 @@ String? shareLinkTabPath(String path) {
   };
 }
 
+/// The share link a web page was opened with, if its address is one.
+///
+/// The web build serves hash URLs (#/home/...), so a path-shaped share link
+/// (`/release/<id>`) never reaches [AppRouter.deepLink]: the initial route is
+/// the fragment alone and the app opens on home. Resolving such an address
+/// explicitly hands it to the same code path an Android intent uses.
+Uri? shareLinkFromLocation(Uri base) =>
+    shareLinkTabPath(base.path) == null ? null : base;
+
 /// Returns [matches] as route infos with tab shells rooted at their root
 /// route (e.g. HomeTab[HomeRoute, ArtistRoute] instead of HomeTab[ArtistRoute]).
 List<PageRouteInfo> rootedTabRoutes(List<RouteMatch> matches) {
