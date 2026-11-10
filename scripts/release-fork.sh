@@ -19,6 +19,11 @@
 #   create+push it, then publish the Forgejo release with the 3 APKs + web zip.
 #   Asset names Crossonic-<version>-android-<arch>.apk (arm64v8/arm32v7/x64) are
 #   matched EXACTLY by the in-app updater; every APK must verify CN=Crossonic Fork.
+# A deploy is DONE only when the public host serves the deployed build: the pod unit
+# is restarted, the served ?v= is read back from the container port and then from
+# the public flutter_bootstrap.js, and the host's assetlinks.json is asserted. An
+# HTTP 200 from a build that is not the deployed one is a FAIL and the state file
+# stays unwritten, so the next fire retries the deploy.
 # Fails safe: the gate blocks every deploy/release; failures notify Mai via Talk DM.
 # Idempotent via state files under ~/.local/state/crossonic-release/, log release.log.
 set -uo pipefail
@@ -31,6 +36,11 @@ MAI_AI=mai-ai
 DEPLOY=/home/mai/www/music-stack/crossonic
 DEV_DEPLOY=/home/mai/www/music-stack/crossonic-dev
 FORGEJO_ENV="$HOME/mind-core/.secrets/forgejo.env"
+# app-link verification: the assetlinks.json a host serves must name this package
+# and the signing cert the APKs are built with (android/key.properties -> these)
+PKG=org.crossonic.app
+KEYSTORE="$HOME/keystores/crossonic-fork.jks"
+KEYPASS="$HOME/keystores/crossonic-fork.password"
 
 mkdir -p "$STATE"
 exec > >(tee -a "$LOG") 2>&1
@@ -50,6 +60,10 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
   notify "⚠️ crossonic release pipeline aborted: dirty working tree in $REPO"
   exit 1
 fi
+
+# the fork signing cert in the colon-separated uppercase form Android and Google's
+# digital-asset-link verifier require
+FP=$(keytool -list -v -keystore "$KEYSTORE" -storepass "$(cat "$KEYPASS" 2>/dev/null)" 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: //p' | head -1)
 
 # explicit refspecs + --prune: tags deleted on the remote (e.g. mis-versioned
 # ones removed in a cleanup) must disappear locally too, otherwise NEWEST_TAG
@@ -112,8 +126,62 @@ bust_bootstrap() { # $1 = remote dir, $2 = sha to bake in; quote-free sed (remot
   ssh -n "$MAI_AI" "cd $1/web && sed -i -e 's|\?v=[a-zA-Z0-9]\{3,\}|?v=TMP|g' -e 's|main\.dart\.js\([^a-z]\)|main.dart.js?v=$2\1|g' -e 's|main\.dart\.mjs\([^a-z]\)|main.dart.mjs?v=$2\1|g' -e 's|main\.dart\.wasm\([^a-z]\)|main.dart.wasm?v=$2\1|g' -e 's|?v=TMP|?v=$2|g' flutter_bootstrap.js"
 }
 
-deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public check URL, $4 = state file, $5 = label
-  local rdir=$1 sha=$2 url=$3 statef=$4 label=$5
+served_sha() { # $1 = URL of flutter_bootstrap.js -> the entry ref that host is serving
+  curl -s --max-time 15 "$1" | grep -o 'main\.dart\.js?v=[0-9a-f]\{3,\}' | head -1
+}
+
+assert_assetlinks() { # $1 = public base URL, $2 = label
+  # A stale or malformed app-link file silently breaks every share link, so it is
+  # asserted like the served build. Android requires: HTTP 200, NO redirect (the
+  # Google verifier refuses redirects), a JSON list whose FIRST element has
+  # relation + target at TOP level (the wrapped asset_statements shape is
+  # invisible to Android), the fork package, and the fork signing cert in the
+  # colon-separated uppercase form.
+  local url=$1 label=$2
+  local out code redir reason body="$STATE/assetlinks-$label.json"
+  out=$(curl -s -o "$body" -w '%{http_code} %{redirect_url}' --max-time 15 "${url}.well-known/assetlinks.json")
+  code=${out% *}; redir=${out#* }
+  if [ "$code" != "200" ] || [ -n "$redir" ]; then
+    log "FATAL: $label assetlinks.json http=${code:-000} redirect=${redir:-none} at ${url}.well-known/assetlinks.json (Android requires 200 with no redirect)"
+    notify "⚠️ crossonic pipeline: $label assetlinks.json is not served at ${url} (http=${code:-000}, redirect=${redir:-none})"
+    return 1
+  fi
+  reason=$(python3 - "$body" "$PKG" "$FP" <<'PY'
+import json, sys
+path, pkg, fp = sys.argv[1:4]
+norm = lambda s: s.replace(":", "").replace(" ", "").upper()
+try:
+    d = json.load(open(path))
+except Exception as exc:
+    print("is not valid JSON (%s)" % exc); sys.exit(1)
+if not isinstance(d, list) or not d:
+    print("is not a JSON list"); sys.exit(1)
+e = d[0]
+if "relation" not in e or "target" not in e:
+    print("nests relation/target instead of putting them at top level (the asset_statements wrapper is invisible to Android)"); sys.exit(1)
+if e["target"].get("package_name") != pkg:
+    print("names package %r, expected %s" % (e["target"].get("package_name"), pkg)); sys.exit(1)
+fps = e["target"].get("sha256_cert_fingerprints") or []
+if not fps:
+    print("has no sha256_cert_fingerprints"); sys.exit(1)
+if fp:
+    if not any(norm(f) == norm(fp) for f in fps):
+        print("names cert %s, not the fork signing cert %s" % (fps, fp)); sys.exit(1)
+    if not any(f == fp for f in fps):
+        print("writes cert %s, which is not the colon-separated uppercase form Android requires" % fps); sys.exit(1)
+sys.exit(0)
+PY
+)
+  if [ -n "$reason" ]; then
+    log "FATAL: $label assetlinks.json $reason (expected package $PKG, cert ${FP:-keytool unavailable})"
+    notify "⚠️ crossonic pipeline: $label assetlinks.json invalid for $PKG: $reason"
+    return 1
+  fi
+  log "$label assetlinks.json ok: $PKG, cert ${FP:0:8}…, 200 with no redirect"
+}
+
+deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state file, $5 = label, $6 = pod unit, $7 = container port
+  local rdir=$1 sha=$2 url=$3 statef=$4 label=$5 unit=$6 port=$7
   build_web_zip || return 1
   if [ "$DRY" -eq 1 ]; then log "DRY: $label web $VER built, not deployed"; return 0; fi
   scp -q "$STATE/Crossonic-$VER-web.zip" "$STATE/Crossonic-$VER-SHA256SUMS.txt" "$MAI_AI:$rdir/"
@@ -126,13 +194,53 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public check URL, $4 = state
   else
     log "$label cache-busted entry files with v=$sha"
   fi
-  curl -s -o /dev/null -w "$label web check: %{http_code}\n" "$url"
+  # unzip replaces the entry files as new inodes, and the running pod can keep
+  # answering from the previous build (2026-11-10: two dev deploys logged
+  # "web check: 200" while the container served an 08:34 build). Restart the
+  # unit, then read the served build back from the container port and the public
+  # URL. The state file is written only once the public host answers with the
+  # deployed sha, so a deploy that did not reach the browser is retried next fire.
+  if ! ssh -n "$MAI_AI" "systemctl --user restart '$unit'"; then
+    log "FATAL: $label pod restart command failed ($unit)"; notify "⚠️ crossonic pipeline: $label pod restart failed ($unit)"; return 1
+  fi
+  local i active=0 served=""
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 5
+    if ssh -n "$MAI_AI" "systemctl --user is-active --quiet '$unit'"; then active=1; break; fi
+  done
+  if [ "$active" -eq 0 ]; then
+    log "FATAL: $label pod $unit is not active after restart"
+    notify "⚠️ crossonic pipeline: $label pod $unit did not come back after restart"
+    return 1
+  fi
+  log "$label pod $unit restarted (active)"
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    served=$(ssh -n "$MAI_AI" "curl -s --max-time 5 'http://127.0.0.1:$port/flutter_bootstrap.js'" | grep -o 'main\.dart\.js?v=[0-9a-f]\{3,\}' | head -1)
+    [ "$served" = "main.dart.js?v=$sha" ] && break
+    sleep 5
+  done
+  if [ "$served" != "main.dart.js?v=$sha" ]; then
+    log "FATAL: $label pod $unit serves ${served:-nothing} on :$port after restart, expected ?v=$sha"
+    log "$label state file $statef left unwritten — the next fire retries"
+    notify "⚠️ crossonic pipeline: $label pod serves ${served#*?v=} on :$port after restart, expected ${sha:0:7}"
+    return 1
+  fi
+  log "$label container :$port serves main.dart.js?v=$sha"
+  served=$(served_sha "${url}flutter_bootstrap.js")
+  if [ "$served" != "main.dart.js?v=$sha" ]; then
+    log "FATAL: $label deploy did not reach the browser — expected ?v=$sha, ${url} serves ${served:-nothing}"
+    log "$label state file $statef left unwritten — the next fire retries"
+    notify "⚠️ crossonic pipeline: $label deploy is not live at ${url} — expected ?v=${sha:0:7}, served ${served#*?v=}"
+    return 1
+  fi
+  log "$label content check: ${url} serves main.dart.js?v=$sha"
+  assert_assetlinks "$url" "$label" || return 1
   echo "$sha" > "$STATE/$statef"
   log "$label web $VER deployed from $label ${sha:0:7}"
 }
 
 deploy_web() { # prod: music.mairup.space (crossonic container :4534)
-  deploy_web_to "$DEPLOY" "$MAIN_SHA" "https://music.mairup.space/" last_main prod || return 1
+  deploy_web_to "$DEPLOY" "$MAIN_SHA" "https://music.mairup.space/" last_main prod "podman-compose@crossonic.service" 4534 || return 1
   scp -q "$MAI_AI:$DEPLOY/README.md" "$STATE/README.md"
   python3 - "$STATE/README.md" "$VER" "$MAIN_SHA" "$(cut -d' ' -f1 "$STATE/Crossonic-$VER-SHA256SUMS.txt")" <<'PY'
 import re, sys
@@ -153,7 +261,7 @@ deploy_dev_web() { # dev: crossonic.mairup.space (crossonic-dev container :4535)
   git checkout -q dev && git reset -q --hard origin/dev || { log "FATAL: sync to origin/dev failed"; return 1; }
   gate || return 1
   VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: //')
-  deploy_web_to "$DEV_DEPLOY" "$DEV_SHA" "https://crossonic.mairup.space/" last_dev dev
+  deploy_web_to "$DEV_DEPLOY" "$DEV_SHA" "https://crossonic.mairup.space/" last_dev dev "podman-compose@crossonic-dev.service" 4535
 }
 
 publish_app() {
@@ -194,7 +302,7 @@ publish_app() {
   source "$FORGEJO_ENV"
   local body="Release $tag from main $(git rev-parse --short origin/main)."$'\n\n'"$(git log --oneline "$LAST_TAG..origin/main" | sed 's/^/- /')"
   local id
-  id=$(curl -s -X POST -H "Authorization: token $FORGEJO_TOKEN" -H "Content-Type: application/json" \
+  id=$(curl -s -X POST -H "Authorization: token $FORGEJO_API_TOKEN" -H "Content-Type: application/json" \
     -d "$(jq -n --arg tag "$tag" --arg body "$body" '{tag_name:$tag, name:$tag, body:$body, draft:false, prerelease:false}')" \
     "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases" | jq '.id')
   if [ -z "$id" ] || [ "$id" = "null" ]; then
@@ -202,7 +310,7 @@ publish_app() {
   fi
   for a in "$out"/Crossonic-*-android-*.apk "$out"/Crossonic-*-linux-x86-64.AppImage "$STATE/Crossonic-$VER-web.zip"; do
     if [ -f "$a" ]; then
-      if ! curl -s -X POST -H "Authorization: token $FORGEJO_TOKEN" \
+      if ! curl -s -X POST -H "Authorization: token $FORGEJO_API_TOKEN" \
           -F "attachment=@$a" -F "name=$(basename "$a")" \
           "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases/$id/assets" | jq -e '.name' >/dev/null; then
         log "FATAL: asset upload failed for $a"; notify "⚠️ crossonic pipeline: asset upload failed for $tag"; return 1
