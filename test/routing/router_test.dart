@@ -160,6 +160,9 @@ List<SingleChildWidget> _appProviders(
       .thenAnswer((_) async => const Result.ok(<Song>[]));
   when(() => subsonic.getAlbum(any()))
       .thenAnswer((_) async => Result.ok(_album('a1')));
+  when(() => subsonic.getSong(any())).thenAnswer(
+    (inv) async => Result.ok(_song(inv.positionalArguments[0] as String)),
+  );
 
   final musicFolders = MockMusicFoldersRepository();
   final debounced = StreamController<void>.broadcast();
@@ -189,6 +192,7 @@ List<SingleChildWidget> _appProviders(
   when(() => player.bufferedPosition).thenAnswer((_) async => Duration.zero);
 
   final queue = MockQueueManager();
+  _lastQueue = queue;
   when(() => queue.current)
       .thenAnswer((_) => BehaviorSubject<Song?>.seeded(null).stream);
   when(() => queue.looping)
@@ -206,6 +210,7 @@ List<SingleChildWidget> _appProviders(
     ),
   );
   when(() => queue.currentQueueId).thenReturn('default');
+  when(() => queue.replace(any(), any())).thenAnswer((_) async {});
 
   final playback = MockPlaybackManager();
   when(() => playback.player).thenReturn(player);
@@ -706,9 +711,38 @@ void main() {
 
     expect(router.currentPath, '/home');
   });
+
+  testWidgets('a song share link resolves to its album and queues the track', (
+    tester,
+  ) async {
+    // songs have no page of their own: the link resolves the song to its
+    // album, opens the album and replaces the queue with the album, the
+    // shared song current, so play continues from it
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(authRepository: auth);
+    await pumpApp(tester, auth, router);
+
+    router.shareLinkDeepLink(
+      Uri.parse('https://crossonic.mairup.space/song/s1'),
+    );
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(router.currentPath, '/home/release/a1');
+
+    final calls = verify(() => _lastQueue!.replace(captureAny(), captureAny()))
+        .captured;
+    expect((calls[0] as List).map((s) => (s as Song).id), ['s1']);
+    expect(calls[1], 0);
+  });
 }
 
 int _albumBuilds = 0;
+
+// the queue mock the last pumped app was built with, for call assertions
+MockQueueManager? _lastQueue;
 
 // a router mirroring the real tab tree with stub pages that count their
 // builds, so a double navigation is observable
