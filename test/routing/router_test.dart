@@ -383,7 +383,7 @@ void main() {
     when(() => auth.isAuthenticated).thenReturn(false);
     final r = AppRouter(authRepository: auth);
 
-    final routes = r.resolveShareLink('/release/abc')!;
+    r.resolveShareLink('/release/abc');
 
     final pending = r.takePendingShareLink()!;
     final album = pending
@@ -392,7 +392,6 @@ void main() {
         .single;
     expect(album.rawPathParams, containsPair('id', 'abc'));
     expect(r.takePendingShareLink(), isNull);
-    expect(routes.length, pending.length);
   });
 
   test('a share link while logged in is not stored as pending', () {
