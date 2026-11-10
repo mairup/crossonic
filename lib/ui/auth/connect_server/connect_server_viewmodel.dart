@@ -33,10 +33,7 @@ class ConnectServerViewModel extends ChangeNotifier {
 
   Future<void> tryCurrentUrlOnWeb() async {
     if (!kIsWeb) return;
-    // The app is served from the server origin; only the origin is the
-    // server. Using the full location would fold a deep link's route
-    // (/release/<id>) into the server URL and break every API call.
-    final uri = Uri.base.origin;
+    final uri = serverUrlFromBase(Uri.base);
     try {
       final response = await http.get(Uri.parse("$uri/rest/ping"));
       if (response.body.contains("subsonic-response") &&
@@ -72,4 +69,27 @@ class ConnectServerViewModel extends ChangeNotifier {
     connect.dispose();
     super.dispose();
   }
+}
+
+/// The server URL of the deployment that served the app.
+///
+/// Using the full location would fold a deep link's route (a share path like
+/// `/release/` plus an id) into the server URL and break every API call, so
+/// the share-link tail is stripped. Only the origin is not enough either: a
+/// deployment under a subpath keeps its prefix, and every /rest call is made
+/// below it.
+String serverUrlFromBase(Uri base) {
+  const shareRoots = {'release', 'artist', 'playlist', 'song'};
+  final segments = base.pathSegments.where((s) => s.isNotEmpty).toList();
+  final cut = segments.length >= 2 && shareRoots.contains(segments[segments.length - 2])
+      ? segments.length - 2
+      : segments.length;
+  final path = '/${segments.take(cut).join('/')}';
+  return Uri(
+    scheme: base.scheme,
+    userInfo: base.userInfo,
+    host: base.host,
+    port: base.port,
+    path: path.endsWith('/') ? path.substring(0, path.length - 1) : path,
+  ).toString();
 }
