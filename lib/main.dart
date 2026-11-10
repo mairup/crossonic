@@ -163,9 +163,34 @@ StreamSubscription<Uri>? _shareLinkSubscription;
 /// stream covers the app-already-running case.
 void _registerShareLinkListener(AppRouter router) {
   if (kIsWeb || !Platform.isAndroid) return;
-  _shareLinkSubscription ??= AppLinks().uriLinkStream.listen(
+  if (_shareLinkSubscription != null) return;
+  unawaited(_captureInitialAndListen(router));
+}
+
+Future<void> _captureInitialAndListen(AppRouter router) async {
+  // app_links' Android plugin pushes the launch intent into the stream when
+  // it is subscribed, so the cold-start link arrives twice: once as the
+  // initial RouteInformation (handled by the deep-link builder) and once in
+  // the stream. Capturing it here lets the listener skip that exact uri.
+  final initial = await AppLinks().getInitialLink();
+  _shareLinkSubscription = listenShareLinks(
+    AppLinks().uriLinkStream,
+    initial,
     router.shareLinkDeepLink,
   );
+}
+
+/// Subscribes to share links and skips the [initialLink] the router already
+/// handled as the initial RouteInformation.
+StreamSubscription<Uri> listenShareLinks(
+  Stream<Uri> stream,
+  Uri? initialLink,
+  void Function(Uri) onLink,
+) {
+  return stream.listen((uri) {
+    if (uri == initialLink) return;
+    onLink(uri);
+  });
 }
 
 Stream<LicenseEntry> _mediaLibraryLicenses() async* {
