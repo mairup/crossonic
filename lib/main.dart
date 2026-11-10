@@ -152,9 +152,15 @@ void main() async {
               // URLs, so the router's deep-link builder only ever sees the
               // fragment; resolve the address the browser was opened with.
               final shareLink = shareLinkFromLocation(Uri.base);
+              // TEMP DEBUG (share link diagnosis, removed after)
+              print('SHAREDBG base=${Uri.base} link=$shareLink');
               if (shareLink != null) {
                 WidgetsBinding.instance.addPostFrameCallback(
                   (_) => router.shareLinkDeepLink(shareLink),
+                );
+                // TEMP DEBUG (share link diagnosis, removed after)
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => print('SHAREDBG postFrame fired'),
                 );
               }
             }

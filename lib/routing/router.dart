@@ -303,6 +303,8 @@ class AppRouter extends RootStackRouter {
   /// root route in the stack, exactly as a tab-prefixed URL does. Links
   /// that match no route are ignored: the app opens home.
   DeepLink deepLink(PlatformDeepLink link) {
+    // TEMP DEBUG (share link diagnosis, removed after)
+    print('SHAREDBG builder path=${link.path} matches=${link.matches.map((m) => m.name).toList()}');
     if (link.matches.isEmpty) {
       final routes = resolveShareLink(link.path);
       if (routes == null) {
@@ -327,6 +329,8 @@ class AppRouter extends RootStackRouter {
   /// intent via app_links). Malformed links open home, as in the builder.
   void shareLinkDeepLink(Uri uri) {
     final routes = resolveShareLink(uri.path);
+    // TEMP DEBUG (share link diagnosis, removed after)
+    print('SHAREDBG deep path=${uri.path} auth=${_authRepository.isAuthenticated} routes=${routes?.map((r) => r.name).toList()}');
     if (!_authRepository.isAuthenticated) {
       // the guard is already showing login/connect-server and
       // resolveShareLink has recorded the target for after login;
@@ -344,6 +348,8 @@ class AppRouter extends RootStackRouter {
   /// share target.
   List<PageRouteInfo>? shareLinkRoutes(String path) {
     final tabPath = shareLinkTabPath(path);
+    // TEMP DEBUG (share link diagnosis, removed after)
+    print('SHAREDBG routes path=$path tabPath=$tabPath');
     if (tabPath == null) return null;
     final segments = Uri.parse(path).path
         .split('/')
