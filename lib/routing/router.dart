@@ -283,6 +283,17 @@ class AppRouter extends RootStackRouter {
     ),
   ];
 
+  /// Share-link tree to apply after a login completes. Saved when a share
+  /// link arrives while the auth guard redirects to the login page; the
+  /// login success handler applies it via [takePendingShareLink].
+  List<PageRouteInfo>? _pendingShareLink;
+
+  List<PageRouteInfo>? takePendingShareLink() {
+    final pending = _pendingShareLink;
+    _pendingShareLink = null;
+    return pending;
+  }
+
   /// Deep-link builder for platform links (web URLs, Android intents).
   ///
   /// Share links point at app routes without a tab prefix, so they don't
@@ -293,7 +304,7 @@ class AppRouter extends RootStackRouter {
   /// that match no route are ignored: the app opens home.
   DeepLink deepLink(PlatformDeepLink link) {
     if (link.matches.isEmpty) {
-      final routes = shareLinkRoutes(link.path);
+      final routes = resolveShareLink(link.path);
       if (routes == null) {
         return const DeepLink.path('/');
       }
@@ -302,14 +313,25 @@ class AppRouter extends RootStackRouter {
     return DeepLink(rootedTabRoutes(link.matches));
   }
 
+  /// Routes for a share link, recording the target for after login when the
+  /// user is not authenticated (the guard replaces the stack with login).
+  List<PageRouteInfo>? resolveShareLink(String path) {
+    final routes = shareLinkRoutes(path);
+    if (routes != null && !_authRepository.isAuthenticated) {
+      _pendingShareLink = routes;
+    }
+    return routes;
+  }
+
   /// Navigates a share link that arrives while the app is running (Android
   /// intent via app_links). Malformed links open home, as in the builder.
   void shareLinkDeepLink(Uri uri) {
-    final routes = shareLinkRoutes(uri.path);
-    final matches = routes == null
-        ? matcher.match('/home')!
-        : routes.map((r) => matcher.matchByRoute(r)!).toList();
-    navigateAll(matches);
+    final routes = resolveShareLink(uri.path);
+    if (routes == null || !_authRepository.isAuthenticated) {
+      navigateAll(matcher.match('/home')!);
+      return;
+    }
+    navigateAll(routes.map((r) => matcher.matchByRoute(r)!).toList());
   }
 
   /// Route infos for a tabless share URL, tab-rooted, null if it is not a

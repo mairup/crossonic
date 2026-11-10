@@ -125,4 +125,31 @@ void main() {
     expect(router.shareLinkRoutes('/playlist/abc'), isNull);
     expect(router.shareLinkRoutes('/foo/bar'), isNull);
   });
+
+  test('a share link while logged out is stored for after login', () {
+    final auth = MockAuthRepository();
+    when(() => auth.isAuthenticated).thenReturn(false);
+    final r = AppRouter(authRepository: auth);
+
+    final routes = r.resolveShareLink('/release/abc')!;
+
+    final pending = r.takePendingShareLink()!;
+    final album = pending
+        .map((x) => _findByName(x, AlbumRoute.name))
+        .nonNulls
+        .single;
+    expect(album.rawPathParams, containsPair('id', 'abc'));
+    expect(r.takePendingShareLink(), isNull);
+    expect(routes.length, pending.length);
+  });
+
+  test('a share link while logged in is not stored as pending', () {
+    final auth = MockAuthRepository();
+    when(() => auth.isAuthenticated).thenReturn(true);
+    final r = AppRouter(authRepository: auth);
+
+    expect(r.resolveShareLink('/release/abc'), isNotNull);
+
+    expect(r.takePendingShareLink(), isNull);
+  });
 }
