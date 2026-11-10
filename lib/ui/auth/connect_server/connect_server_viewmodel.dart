@@ -33,16 +33,10 @@ class ConnectServerViewModel extends ChangeNotifier {
 
   Future<void> tryCurrentUrlOnWeb() async {
     if (!kIsWeb) return;
-    final u = Uri.base;
-    final uri = Uri(
-      scheme: u.scheme,
-      userInfo: u.userInfo,
-      host: u.host,
-      port: u.port,
-      path: u.path.endsWith("/")
-          ? u.path.substring(0, u.path.length - 1)
-          : u.path,
-    ).toString();
+    // The app is served from the server origin; only the origin is the
+    // server. Using the full location would fold a deep link's route
+    // (/release/<id>) into the server URL and break every API call.
+    final uri = Uri.base.origin;
     try {
       final response = await http.get(Uri.parse("$uri/rest/ping"));
       if (response.body.contains("subsonic-response") &&
