@@ -18,13 +18,28 @@ class VersionRepository {
   static Version? _currentVersion;
   static Future<Version?>? _previousVersion;
 
+  /// The fork's build number out of Android's version code.
+  ///
+  /// `flutter build apk --split-per-abi` prefixes the ABI to the version code
+  /// (armeabi-v7a 1, arm64-v8a 2, x86 3, x86_64 4 => abi * 1000 + build), so a
+  /// +20 install reports 2020 on arm64 and 4020 on x86_64. Recombining that
+  /// value yields 0.5.3+2020, which no release tag (0.5.3+21) is ever newer
+  /// than: every device concluded "You have the latest version" and never
+  /// updated. A universal APK (build < 1000) is passed through unchanged.
+  @visibleForTesting
+  static int? buildNumberFromVersionCode(String? versionCode) {
+    final raw = int.tryParse(versionCode ?? "");
+    if (raw == null) return null;
+    return raw >= 1000 ? raw % 1000 : raw;
+  }
+
   static Future<Version> getCurrentVersion() async {
     if (_currentVersion != null) return _currentVersion!;
     final info = await PackageInfo.fromPlatform();
     // Android's versionName is the pubspec version without the +build part,
     // so recombine it: the fork counts its own releases in the build number
     // (0.5.3+19) and Version compares it as the revision
-    final build = int.tryParse(info.buildNumber);
+    final build = buildNumberFromVersionCode(info.buildNumber);
     final version = build == null || info.version.contains("+")
         ? info.version
         : "${info.version}+$build";
