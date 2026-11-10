@@ -36,14 +36,36 @@ void main() {
     expect(Version.parse("0.5.3+abc").revision, 0);
   });
 
+  test("split-per-abi version codes reduce to the fork build number", () {
+    // flutter build apk --split-per-abi prefixes the ABI to the version code:
+    // armeabi-v7a 1xxx, arm64-v8a 2xxx, x86 3xxx, x86_64 4xxx
+    expect(VersionRepository.buildNumberFromVersionCode("2021"), 21);
+    expect(VersionRepository.buildNumberFromVersionCode("1021"), 21);
+    expect(VersionRepository.buildNumberFromVersionCode("4021"), 21);
+    // a universal APK (and anything below the ABI range) is unchanged
+    expect(VersionRepository.buildNumberFromVersionCode("21"), 21);
+    expect(VersionRepository.buildNumberFromVersionCode(""), isNull);
+    expect(VersionRepository.buildNumberFromVersionCode(null), isNull);
+
+    // what getCurrentVersion builds for a +20 arm64 install, against the tag
+    // that has to be offered to it
+    final installed = Version.parse(
+      "0.5.3+${VersionRepository.buildNumberFromVersionCode("2020")}",
+    );
+    expect(installed.toString(), "0.5.3+20");
+    expect(Version.parse("v0.5.3+21"), greaterThan(installed));
+    // and the ABI-inflated value it used to compute is what broke it
+    expect(
+      Version.parse("0.5.3+2020"),
+      greaterThan(Version.parse("v0.5.3+21")),
+    );
+  });
+
   test("version checking and auto updates target the fork forge", () {
     expect(systemIntegrationConfig.githubOwner, "mai");
     expect(systemIntegrationConfig.githubRepo, "crossonic");
     expect(systemIntegrationConfig.githubApiBaseUri.host, "git.mairup.space");
-    expect(
-      systemIntegrationConfig.githubApiBaseUri.path,
-      "/api/v1/",
-    );
+    expect(systemIntegrationConfig.githubApiBaseUri.path, "/api/v1/");
     expect(systemIntegrationConfig.githubWebBaseUri.host, "git.mairup.space");
     expect(
       systemIntegrationConfig.releasesUrl.toString(),

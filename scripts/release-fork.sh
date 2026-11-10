@@ -84,6 +84,10 @@ MAI_AI=mai-ai
 DEPLOY=/home/mai/www/music-stack/crossonic
 DEV_DEPLOY=/home/mai/www/music-stack/crossonic-dev
 FORGEJO_ENV="$HOME/mind-core/.secrets/forgejo.env"
+# The API endpoint is configurable but defaults to the Forgejo the clone is
+# published to; a host without it in the environment must not abort the
+# publish step (set -u made the missing value a hard error once).
+FORGEJO_API_URL="${FORGEJO_API_URL:-https://git.mairup.space}"
 # app-link verification: the assetlinks.json a host serves must name this package
 # and the signing cert the APKs are built with (android/key.properties -> these)
 PKG=org.crossonic.app
@@ -405,27 +409,49 @@ PY
 
   log "building linux release bundle"
   $FLUTTER build linux --release --dart-define-from-file "$APP_HOST_PROD" >/dev/null || { log "FATAL: linux build failed"; notify "⚠️ crossonic pipeline: linux build failed"; return 1; }
-  local libmpv_dir=/tmp/crossonic-libmpv
-  mkdir -p "$libmpv_dir/licenses"
-  cp -a /usr/lib/libmpv.so* "$libmpv_dir/" 2>/dev/null || true
-  touch "$libmpv_dir/licenses/mpv.txt"
-  ./scripts/appimage/build.sh "$ver" "$libmpv_dir"
+  # The AppImage bundles an audio-only LGPL libmpv built from source
+  # (scripts/libmpv/build.sh). A host's own libmpv is a different soname/ABI,
+  # and /tmp does not survive a reboot, so the build is cached in $STATE and
+  # made once per host. Without it the AppImage step failed and the release
+  # was never published.
+  local libmpv_dir="$STATE/libmpv"
+  if [ ! -f "$libmpv_dir/libmpv.so.2" ]; then
+    rm -rf "$libmpv_dir"
+    log "building libmpv for the AppImage (one-off per host, cached in $libmpv_dir)"
+    ./scripts/libmpv/build.sh "$libmpv_dir" >/dev/null 2>&1 || {
+      log "FATAL: libmpv build failed - no AppImage, release not published"
+      notify "libmpv build failed for $tag"; return 1; }
+  fi
+  ./scripts/appimage/build.sh "$ver" "$libmpv_dir" || {
+    log "FATAL: AppImage build failed - release not published"
+    notify "AppImage build failed for $tag"; return 1; }
   mv "Crossonic-$ver-linux-x86-64.AppImage" "$out/Crossonic-$ver-linux-x86-64.AppImage"
 
   local ver_base="${ver%%+*}"
   if [ "$ver_base" != "$ver" ]; then
     cp "$out/Crossonic-$ver-linux-x86-64.AppImage" "$out/Crossonic-$ver_base-linux-x86-64.AppImage"
     for a in "$out"/Crossonic-$ver-android-*.apk; do
-      cp "$a" "${a/$ver/$ver_base}"
+      # rewrite only the FILE name: ${a/$ver/$ver_base} also mangles the
+      # directory ($STATE/v0.5.3+21 -> $STATE/v0.5.3), which does not exist
+      cp "$a" "$out/$(basename "${a/$ver/$ver_base}")"
     done
   fi
 
   [ -f "$STATE/Crossonic-$VER-web.zip" ] || build_web_zip "$APP_HOST_PROD" || return 1
   if [ "$DRY" -eq 1 ]; then log "DRY: release $tag not published"; return 0; fi
   source "$FORGEJO_ENV"
+  # forgejo.env exports FORGEJO_TOKEN. An earlier revision of this script read
+  # FORGEJO_API_TOKEN, which nothing sets, so the publish died under set -u
+  # after the APKs were already built. Accept either name, fail with a reason.
+  local tok="${FORGEJO_API_TOKEN:-${FORGEJO_TOKEN:-}}"
+  if [ -z "$tok" ]; then
+    log "FATAL: no Forgejo token in $FORGEJO_ENV (expected FORGEJO_TOKEN)"
+    notify "no Forgejo token - release $tag not published"
+    return 1
+  fi
   local body="Release $tag from main $(git rev-parse --short origin/main)."$'\n\n'"$(git log --oneline "$LAST_TAG..origin/main" | sed 's/^/- /')"
   local id
-  id=$(curl -s -X POST -H "Authorization: token $FORGEJO_API_TOKEN" -H "Content-Type: application/json" \
+  id=$(curl -s -X POST -H "Authorization: token $tok" -H "Content-Type: application/json" \
     -d "$(jq -n --arg tag "$tag" --arg body "$body" '{tag_name:$tag, name:$tag, body:$body, draft:false, prerelease:false}')" \
     "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases" | jq '.id')
   if [ -z "$id" ] || [ "$id" = "null" ]; then
@@ -433,7 +459,7 @@ PY
   fi
   for a in "$out"/Crossonic-*-android-*.apk "$out"/Crossonic-*-linux-x86-64.AppImage "$STATE/Crossonic-$VER-web.zip"; do
     if [ -f "$a" ]; then
-      if ! curl -s -X POST -H "Authorization: token $FORGEJO_API_TOKEN" \
+      if ! curl -s -X POST -H "Authorization: token $tok" \
           -F "attachment=@$a" -F "name=$(basename "$a")" \
           "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases/$id/assets" | jq -e '.name' >/dev/null; then
         log "FATAL: asset upload failed for $a"; notify "⚠️ crossonic pipeline: asset upload failed for $tag"; return 1
