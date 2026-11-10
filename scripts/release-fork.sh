@@ -2,9 +2,10 @@
 # Crossonic fork release pipeline. DEPLOYMENTS ARE NOT AUTOMATED (user rule
 # 2026-11-10): there is no timer on any host. An agent runs
 #   bash scripts/release-fork.sh [--dry-run]
-# on command, from an agent host (nab9; g14 only while it is up). The script is
-# still the single deploy path and resolves its own toolchain, so it does not
-# hardcode one host's SDK layout.
+# on command, from an agent host (nab9; g14 only while it is up), with `dev`
+# checked out in the clone (the release service runs the script from dev HEAD).
+# The script is still the single deploy path and resolves its own toolchain, so
+# it does not hardcode one host's SDK layout.
 #
 # RULES (user-mandated, 2026-11-06):
 # - Development happens on the dev branch; agents test on the DEV web deployment
@@ -131,6 +132,12 @@ preflight() {
 preflight
 
 cd "$REPO" || { log "FATAL: no $REPO"; exit 1; }
+# The script is read from whatever copy is on disk and it checks out dev then
+# main while it runs, so leave the clone on the branch the operator started
+# from: otherwise the next `bash scripts/release-fork.sh` from this clone runs
+# main's older copy (no toolchain resolution) and dies in the gate.
+START_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+trap 'git -C "$REPO" checkout -q "$START_BRANCH" 2>/dev/null || true' EXIT
 if ! git diff --quiet || ! git diff --cached --quiet; then
   log "FATAL: dirty working tree — aborting"
   notify "⚠️ crossonic release pipeline aborted: dirty working tree in $REPO"
