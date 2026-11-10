@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Crossonic fork release pipeline (g14, user systemd timer every 30 min).
+# Crossonic fork release pipeline. DEPLOYMENTS ARE NOT AUTOMATED (user rule
+# 2026-11-10): there is no timer on any host. An agent runs
+#   bash scripts/release-fork.sh [--dry-run]
+# on command, from an agent host (nab9; g14 only while it is up). The script is
+# still the single deploy path and resolves its own toolchain, so it does not
+# hardcode one host's SDK layout.
 #
 # RULES (user-mandated, 2026-11-06):
 # - Development happens on the dev branch; agents test on the DEV web deployment
@@ -50,10 +55,28 @@
 # Idempotent via state files under ~/.local/state/crossonic-release/, log release.log.
 set -uo pipefail
 
-REPO=/home/mai/Documents/Projects/crossonic
-# the pipeline runs on the agent host it is invoked from: g14 has /opt/flutter,
-# nab9 has ~/flutter. An env override keeps both working with no root symlink.
-FLUTTER="${FLUTTER:-/opt/flutter/bin/flutter}"
+# Run from any agent host. ~/bin/crossonic-dev-env.sh exports JAVA_HOME, PATH
+# (flutter, dart, keytool), ANDROID_HOME and FLUTTER; an explicit FLUTTER,
+# CROSSONIC_ENV or CROSSONIC_REPO in the environment still wins. Nothing below
+# may assume one host's layout: g14 keeps Flutter in /opt/flutter, nab9 in
+# ~/flutter with JDK 21 + Android SDK 36, and apksigner lives in
+# build-tools/<ver>/, which is on no host's default PATH.
+ENV_FILE="${CROSSONIC_ENV:-$HOME/bin/crossonic-dev-env.sh}"
+[ -f "$ENV_FILE" ] && . "$ENV_FILE"
+REPO="${CROSSONIC_REPO:-$HOME/Documents/Projects/crossonic}"
+resolve_bin() { # $1 = name, rest = fallback paths -> absolute path, else nothing
+  local name=$1 path found; shift
+  if found=$(command -v "$name" 2>/dev/null); then printf '%s' "$found"; return 0; fi
+  for path in "$@"; do
+    [ -n "$path" ] && [ -x "$path" ] && { printf '%s' "$path"; return 0; }
+  done
+  return 1
+}
+BUILD_TOOLS=$(ls -1d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"/build-tools/*/ 2>/dev/null | sort -V | tail -1)
+FLUTTER=$(resolve_bin flutter "${FLUTTER:-}" "$HOME/flutter/bin/flutter" /opt/flutter/bin/flutter) || true
+DART=""
+[ -n "$FLUTTER" ] && { DART=$(resolve_bin dart "$(dirname "$(dirname "$FLUTTER")")/bin/dart") || true; }
+APKSIGNER=$(resolve_bin apksigner "${BUILD_TOOLS:+${BUILD_TOOLS}apksigner}" "$HOME/Android/Sdk/build-tools/36.0.0/apksigner") || true
 STATE="$HOME/.local/state/crossonic-release"
 LOG="$STATE/release.log"
 MAI_AI=mai-ai
@@ -85,6 +108,27 @@ notify() { # best-effort Talk DM to Mai via nab9's Nextcloud; never fatal
 
 DRY=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
+
+# A host without the toolchain must fail here, loudly, and not minutes later as
+# "gate prep failed" inside the pipeline (that is how the g14-only FLUTTER path
+# surfaced on nab9).
+preflight() {
+  local bad="" t
+  [ -n "$FLUTTER" ] && [ -x "$FLUTTER" ] || bad="$bad flutter"
+  [ -n "$DART" ] && [ -x "$DART" ] || bad="$bad dart"
+  [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ] || bad="$bad apksigner"
+  for t in keytool jq curl unzip python3 ssh scp; do
+    command -v "$t" >/dev/null 2>&1 || bad="$bad $t"
+  done
+  if [ -n "$bad" ]; then
+    log "FATAL: toolchain incomplete on $(hostname): missing$bad"
+    log "       ENV_FILE=$ENV_FILE FLUTTER=${FLUTTER:-unset} ANDROID_HOME=${ANDROID_HOME:-unset}"
+    notify "⚠️ crossonic pipeline: cannot run on $(hostname) — missing$bad"
+    exit 1
+  fi
+  log "toolchain: flutter=$FLUTTER dart=$DART apksigner=$APKSIGNER jdk=${JAVA_HOME:-system}"
+}
+preflight
 
 cd "$REPO" || { log "FATAL: no $REPO"; exit 1; }
 if ! git diff --quiet || ! git diff --cached --quiet; then
@@ -124,7 +168,7 @@ fi
 gate() { # $1 = app host config the build and the tests are configured with
   local hostfile=$1
   log "gate: pub get + build_runner"
-  if ! { $FLUTTER pub get >/dev/null && dart run build_runner build --delete-conflicting-outputs >/dev/null; }; then
+  if ! { $FLUTTER pub get >/dev/null && "$DART" run build_runner build --delete-conflicting-outputs >/dev/null; }; then
     log "FATAL: gate prep failed"; notify "⚠️ crossonic pipeline: gate prep failed"; return 1
   fi
   log "gate: flutter analyze"
@@ -333,7 +377,7 @@ publish_app() {
   cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$out/Crossonic-$ver-android-x64.apk"
   # signing provenance: every APK must carry the fork key, never strip/replace
   for a in "$out"/*.apk; do
-    apksigner verify --print-certs "$a" 2>/dev/null | grep -q "CN=Crossonic Fork" || {
+    "$APKSIGNER" verify --print-certs "$a" 2>/dev/null | grep -q "CN=Crossonic Fork" || {
       log "FATAL: $a not signed by CN=Crossonic Fork — aborting release";
       notify "⚠️ crossonic pipeline: APK signing check failed for $tag"; return 1; }
     # the intent filter must claim the host the app links to; a manifest built
