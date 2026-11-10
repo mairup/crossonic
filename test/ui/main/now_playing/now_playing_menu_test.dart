@@ -15,6 +15,7 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_menu_options.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
+import 'package:crossonic/utils/app_host.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -185,7 +186,10 @@ void main() {
 
     expect(
       sharePlatform.shared?.text,
-      'https://crossonic.mairup.space/song/s09',
+      // the link host is build configuration (config/app_host*.json); a build
+      // with no APP_HOST produces no link, so sharing is a no-op and nothing
+      // is handed to the platform
+      appShareHost.isEmpty ? null : 'https://$appShareHost/song/s09',
     );
   });
 
