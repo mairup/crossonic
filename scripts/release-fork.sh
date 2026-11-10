@@ -29,7 +29,9 @@
 set -uo pipefail
 
 REPO=/home/mai/Documents/Projects/crossonic
-FLUTTER=/opt/flutter/bin/flutter
+# the pipeline runs on the agent host it is invoked from: g14 has /opt/flutter,
+# nab9 has ~/flutter. An env override keeps both working with no root symlink.
+FLUTTER="${FLUTTER:-/opt/flutter/bin/flutter}"
 STATE="$HOME/.local/state/crossonic-release"
 LOG="$STATE/release.log"
 MAI_AI=mai-ai
