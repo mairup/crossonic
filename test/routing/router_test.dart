@@ -901,6 +901,9 @@ void main() {
     final provider =
         router.config().routeInformationProvider!
             as AutoRouteInformationProvider;
+    // the first report passes: it writes the history serialCount on the
+    // entry the app opened on, which is what makes a later pop recognisable
+    expect(provider.neglectIf!('/home/release/x'), isFalse);
     expect(provider.neglectIf!('/home/release/x'), isTrue);
     expect(provider.neglectIf!('/home'), isFalse);
   });

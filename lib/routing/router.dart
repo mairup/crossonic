@@ -86,10 +86,21 @@ class AppRouter extends RootStackRouter {
   /// entry is already correct, and Flutter's popstate serialCount check reads a
   /// report on it as not-a-pop, which is what breaks browser forward.
   bool _neglectCanonicalReport(String? location) {
+    if (location == null) return false;
+    // the first report must run: it is what writes the engine's history
+    // serialCount on the entry the app opened on, and a pop to an entry
+    // without one is ignored, which breaks browser back after the first
+    // in-app navigation
+    if (!_initialReportPassed) {
+      _initialReportPassed = true;
+      return false;
+    }
     final engine = (browserPath ?? currentBrowserPath)();
-    if (engine == null || location == null) return false;
+    if (engine == null) return false;
     return canonicalReportIsEngineUrl(location, engine);
   }
+
+  bool _initialReportPassed = false;
 
   @override
   RouterConfig<UrlState> config({
