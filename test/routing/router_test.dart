@@ -235,6 +235,7 @@ List<SingleChildWidget> _appProviders(
     Provider<SongDownloader>.value(value: downloader),
     Provider<PlaybackManager>.value(value: playback),
     Provider<VersionCheckerViewModel>.value(value: versionVM),
+    Provider<VersionRepository>.value(value: MockVersionRepository()),
     Provider<CoverRepository>.value(value: MockCoverRepository()),
   ];
 }
@@ -825,6 +826,65 @@ void main() {
         .captured;
     expect((calls[0] as List).map((s) => (s as Song).id), ['s1']);
     expect(calls[1], 0);
+  });
+
+  testWidgets('a canonical tab URL cold start lands on that tab', (
+    tester,
+  ) async {
+    // the app reports '/settings' for the settings page; opening the reported
+    // URL must resolve to that page, not to home
+    const address = 'https://crossonic.mairup.space/settings';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+
+    expect(router.currentPath, '/settings');
+  });
+
+  testWidgets('a canonical tab URL arriving at runtime lands on that tab', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+    );
+    await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+
+    router.shareLinkDeepLink(
+      Uri.parse('https://crossonic.mairup.space/settings'),
+    );
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(router.currentPath, '/settings');
+  });
+
+  test('config keeps a caller neglectWhen rule on top of its own', () {
+    // the app's canonical-report suppression must not replace the rule its
+    // caller gives it
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+    );
+    final config = router.config(
+      neglectWhen: (location) => location == '/sentinel',
+    );
+    final provider = config.routeInformationProvider!
+        as AutoRouteInformationProvider;
+    expect(provider.neglectIf!('/sentinel'), isTrue);
+    expect(provider.neglectIf!('/other'), isFalse);
   });
 }
 

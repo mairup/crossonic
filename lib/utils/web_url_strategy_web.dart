@@ -6,8 +6,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import 'dart:ui_web' as ui_web;
-
 import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 
@@ -29,5 +27,6 @@ class CanonicalPathUrlStrategy extends PathUrlStrategy {
   }
 }
 
-/// The path the browser currently shows, for the report-suppression check.
-String currentBrowserPath() => const ui_web.BrowserPlatformLocation().pathname;
+/// The path the installed URL strategy parses for the current location (the
+/// deployment's base href is stripped), for the report-suppression check.
+String? currentBrowserPath() => urlStrategy?.getPath();

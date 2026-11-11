@@ -104,7 +104,11 @@ class AppRouter extends RootStackRouter {
       placeholder: placeholder,
       navigatorObservers: navigatorObservers,
       includePrefixMatches: includePrefixMatches,
-      neglectWhen: _neglectCanonicalReport,
+      // compose: the caller's rule stays in force, the canonical report rule
+      // is added on top
+      neglectWhen: (location) =>
+          _neglectCanonicalReport(location) ||
+          (neglectWhen?.call(location) ?? false),
       rebuildStackOnDeepLink: rebuildStackOnDeepLink,
       reevaluateListenable: reevaluateListenable,
       clipBehavior: clipBehavior,
@@ -382,11 +386,11 @@ class AppRouter extends RootStackRouter {
   /// root route in the stack, exactly as a tab-prefixed URL does. Links
   /// that match no route are ignored: the app opens home.
   ///
-  /// On web the parser runs with includePrefixMatches: a canonical share URL
-  /// the tree does not match at all arrives with no segments and is routed by
-  /// [_CanonicalUrlDelegate]; a path that matches nothing below the root
-  /// arrives as a root-only match, resolved here as a share link, not as a
-  /// tab route. The builder's result IS the initial route, which is
+  /// On web a canonical share URL the tree does not match arrives with no
+  /// segments (the matcher discards partial matches) and is routed by
+  /// [_CanonicalUrlDelegate]; this branch resolves the links that reach the
+  /// builder with nothing matched, i.e. the native app_links entry. The
+  /// builder's result IS the initial route, which is
   /// the only place the opened address can take effect: a navigation started
   /// after the first frame (e.g. in a post-frame callback) is replaced when
   /// the router handles its own initial route.
@@ -396,11 +400,22 @@ class AppRouter extends RootStackRouter {
         ? null
         : resolveShareLink(location.path);
     if (fromLocation != null) return DeepLink(fromLocation);
-    // on web the parser prefix-matches the root route for any path the tree
-    // does not consume, so a root-only match is a share URL, not a tab route
-    if (link.matches.length < 2) {
+    // a canonical tab URL opened in the browser is an internal tree path
+    // reported without the tab prefix; the prefix-less parse resolves it
+    if (location != null && matcher.match(location.path) != null) {
+      return DeepLink.path(location.path, includePrefixMatches: false);
+    }
+    // a link the tree cannot match at all is a share URL (or a malformed
+    // one); resolving it keeps the app on home when it is not a share target
+    if (link.matches.isEmpty) {
       final routes = resolveShareLink(link.path);
       if (routes == null) {
+        // a canonical tab URL is an internal tree path reported without the
+        // tab prefix, so the prefix-less parse resolves it; a path the tree
+        // cannot match at all is not a target and opens home
+        if (matcher.match(link.path) != null) {
+          return DeepLink.path(link.path, includePrefixMatches: false);
+        }
         return const DeepLink.path('/');
       }
       return DeepLink(routes);
@@ -429,6 +444,15 @@ class AppRouter extends RootStackRouter {
       return;
     }
     if (routes == null) {
+      // a canonical tab URL is an internal path (the URL strategy only
+      // strips the tab prefix on report), so the tree matches it prefix-less;
+      // a path the tree cannot match at all is not a link target and opens
+      // home, as the spec requires
+      final matches = matcher.match(uri.path);
+      if (matches != null) {
+        navigateAll(matches);
+        return;
+      }
       navigateAll(matcher.match('/home')!);
       return;
     }
@@ -555,6 +579,9 @@ class _CanonicalUrlDelegate extends AutoRouterDelegate {
   @override
   Future<void> setNewRoutePath(UrlState configuration) async {
     if (!configuration.hasSegments) {
+      // the early return is deliberate: super.setNewRoutePath parses the
+      // canonical URL against the tree, finds nothing, and builds the initial
+      // route (home); the share resolver does the routing
       onUnmatched(configuration.uri);
       return;
     }
