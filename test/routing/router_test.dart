@@ -185,6 +185,7 @@ List<SingleChildWidget> _appProviders(
   when(() => downloader.removeListener(any())).thenReturn(null);
 
   final player = MockPlayerManager();
+  _lastPlayer = player;
   when(() => player.playbackStatus)
       .thenAnswer((_) => BehaviorSubject.seeded(PlaybackStatus.stopped).stream);
   when(() => player.positionUpdateStream)
@@ -826,6 +827,9 @@ void main() {
         .captured;
     expect((calls[0] as List).map((s) => (s as Song).id), ['s1']);
     expect(calls[1], 0);
+    // the queue is readied, not started: the spec's rule is that a share
+    // link never autoplays, the user presses play
+    verifyNever(() => _lastPlayer!.playOnNextMediaChange());
   });
 
   testWidgets('a canonical tab URL cold start lands on that tab', (
@@ -892,6 +896,9 @@ int _albumBuilds = 0;
 
 // the queue mock the last pumped app was built with, for call assertions
 MockQueueManager? _lastQueue;
+
+// the player mock the last pumped app was built with, for call assertions
+MockPlayerManager? _lastPlayer;
 
 // a router mirroring the real tab tree with stub pages that count their
 // builds, so a double navigation is observable

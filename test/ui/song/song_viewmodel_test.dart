@@ -136,7 +136,8 @@ void main() {
 
       expect(viewModel.status, FetchStatus.success);
       expect(viewModel.albumId, 'a1');
-      verify(() => player.playOnNextMediaChange()).called(1);
+      // the queue is readied, not started: a share link never autoplays
+      verifyNever(() => player.playOnNextMediaChange());
       verify(
         () => queue.replace(
           any(that: predicate((songs) => (songs as List).length == 2)),
