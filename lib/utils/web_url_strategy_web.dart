@@ -14,12 +14,14 @@ export 'package:flutter_web_plugins/url_strategy.dart' show setUrlStrategy;
 /// Flutter's path URL strategy with the tab prefix stripped from the URL
 /// the router writes, so the address bar carries only the canonical path.
 ///
-/// The default construction uses the browser location and no hash, which is
-/// exactly the canonical form: `includeHash: false` keeps the address free
-/// of the `#` Flutter's default hash strategy appends. Everything else,
-/// including history handling, is inherited.
+/// The base default construction uses the browser location with
+/// `includeHash: false`, which is exactly the canonical form: the address
+/// stays free of the `#` Flutter's default hash strategy appends. Everything
+/// else, including history handling, is inherited.
 class CanonicalPathUrlStrategy extends PathUrlStrategy {
-  CanonicalPathUrlStrategy() : super();
+  /// Optional platform location, forwarded to the base for tests; the default
+  /// construction uses the browser location.
+  CanonicalPathUrlStrategy([super.platformLocation]);
 
   @override
   String prepareExternalUrl(String internalUrl) {

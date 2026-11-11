@@ -31,7 +31,15 @@ class AppRouter extends RootStackRouter {
   /// platforms.
   final Uri? Function()? browserLocation;
 
-  AppRouter({required this._authRepository, this.browserLocation});
+  /// The engine address (pathname + search), injected like [browserLocation]
+  /// so the report-suppression rule is testable off web.
+  final String? Function()? browserPath;
+
+  AppRouter({
+    required this._authRepository,
+    this.browserLocation,
+    this.browserPath,
+  });
 
   @override
   // TODO: implement defaultRouteType
@@ -78,7 +86,7 @@ class AppRouter extends RootStackRouter {
   /// entry is already correct, and Flutter's popstate serialCount check reads a
   /// report on it as not-a-pop, which is what breaks browser forward.
   bool _neglectCanonicalReport(String? location) {
-    final engine = currentBrowserPath();
+    final engine = (browserPath ?? currentBrowserPath)();
     if (engine == null || location == null) return false;
     return canonicalReportIsEngineUrl(location, engine);
   }
@@ -396,6 +404,15 @@ class AppRouter extends RootStackRouter {
   /// the router handles its own initial route.
   DeepLink deepLink(PlatformDeepLink link) {
     final location = link.initial ? browserLocation?.call() : null;
+    // a URL copied from the pre-canonical (hash) release carries its target in
+    // the fragment; resolve it before the path, which is '/' for such a URL
+    if (location != null && location.fragment.startsWith('/')) {
+      final legacy = resolveShareLink(location.fragment);
+      if (legacy != null) return DeepLink(legacy);
+      if (matcher.match(location.fragment) != null) {
+        return DeepLink.path(location.fragment, includePrefixMatches: false);
+      }
+    }
     final fromLocation = location == null
         ? null
         : resolveShareLink(location.path);

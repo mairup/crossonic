@@ -48,9 +48,9 @@ class SongViewModel extends ChangeNotifier {
     super.dispose();
   }
 
-  /// Same queue semantics as pressing Play on the album page
-  /// ([AlbumViewModel.play] with an index): play-on-next-media-change and a
-  /// full queue replacement, never autoplay.
+  /// Same queue semantics as the album page (full queue replacement with the
+  /// current index at [songId]), except playback is not armed: a share link
+  /// readies the queue and the user presses play.
   Future<void> load(String songId) async {
     _status = FetchStatus.loading;
     notifyListeners();

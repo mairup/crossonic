@@ -885,10 +885,48 @@ void main() {
     final config = router.config(
       neglectWhen: (location) => location == '/sentinel',
     );
-    final provider = config.routeInformationProvider!
-        as AutoRouteInformationProvider;
+    final provider =
+        config.routeInformationProvider! as AutoRouteInformationProvider;
     expect(provider.neglectIf!('/sentinel'), isTrue);
     expect(provider.neglectIf!('/other'), isFalse);
+  });
+
+  test('a canonical report of the engine URL is suppressed', () {
+    // the engine address is injected like browserLocation so the report
+    // suppression rule is testable off web
+    final router = AppRouter(
+      authRepository: _auth(authenticated: true),
+      browserPath: () => '/release/x',
+    );
+    final provider =
+        router.config().routeInformationProvider!
+            as AutoRouteInformationProvider;
+    expect(provider.neglectIf!('/home/release/x'), isTrue);
+    expect(provider.neglectIf!('/home'), isFalse);
+  });
+
+  testWidgets('a hash URL from the pre-canonical release resolves', (
+    tester,
+  ) async {
+    // URLs shared before the canonical deploy carry the target in the
+    // fragment (/#/release/abc); the address path is '/', so the fragment
+    // must be read first
+    const address = 'https://crossonic.mairup.space/#/release/abc';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(router.currentPath, '/home/release/abc');
   });
 }
 

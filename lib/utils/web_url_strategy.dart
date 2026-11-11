@@ -46,6 +46,11 @@ String canonicalWebPath(String internalPath) {
   final rest = path.substring(tabEnd + 1);
   final detailEnd = rest.indexOf('/');
   final detail = detailEnd == -1 ? rest : rest.substring(0, detailEnd);
+  // create/update have no tabless route in the tree: the tab prefix is what
+  // makes their URL reopenable, so they keep it
+  if (rest == 'playlist/create' || rest.startsWith('playlist/update/')) {
+    return internalPath;
+  }
   return _detailPrefixes.contains(detail) ? '/$rest$suffix' : internalPath;
 }
 
@@ -64,5 +69,16 @@ int _suffixBoundary(String url) {
 /// whose canonical form equals the engine URL only overwrites the entry the
 /// app is already on, which is what breaks browser forward. Suppressed.
 bool canonicalReportIsEngineUrl(String location, String enginePath) {
-  return canonicalWebPath(Uri.parse(location).path) == enginePath;
+  // getPath() is pathname + search; the report location may carry a
+  // scheme/host. Compare paths only, and treat a trailing slash as the same
+  // location: a mismatch here pushes a duplicate entry for the current page.
+  final engine = Uri.parse(enginePath).path;
+  var canonical = canonicalWebPath(Uri.parse(location).path);
+  if (canonical.length > 1 && canonical.endsWith('/')) {
+    canonical = canonical.substring(0, canonical.length - 1);
+  }
+  final base = engine.length > 1 && engine.endsWith('/')
+      ? engine.substring(0, engine.length - 1)
+      : engine;
+  return canonical == base;
 }

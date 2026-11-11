@@ -34,13 +34,19 @@ void main() {
       expect(canonicalWebPath('/home/song/mx1kQv9p%2F3'), '/song/mx1kQv9p%2F3');
     });
 
-    test('internal playlist routes lose the tab prefix too', () {
-      expect(canonicalWebPath('/home/playlist/create'), '/playlist/create');
-      expect(canonicalWebPath('/home/playlist'), '/playlist');
+    test('create/update keep the tab prefix, detail ids lose it', () {
+      // playlist/create and playlist/update/:id have no tabless route in the
+      // tree, so their tab prefix is what makes the URL reopenable
+      expect(
+        canonicalWebPath('/home/playlist/create'),
+        '/home/playlist/create',
+      );
       expect(
         canonicalWebPath('/playlists/playlist/update/5'),
-        '/playlist/update/5',
+        '/playlists/playlist/update/5',
       );
+      expect(canonicalWebPath('/home/playlist'), '/playlist');
+      expect(canonicalWebPath('/playlists/playlist/42'), '/playlist/42');
     });
 
     test('top-level routes pass through unchanged', () {
@@ -134,6 +140,23 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    test('an engine URL with a query parameter is compared by its path', () {
+      // messenger apps append tracking params to shared URLs; the path match
+      // is what suppresses the duplicate entry
+      expect(
+        canonicalReportIsEngineUrl('/home/release/x', '/release/x?utm=1'),
+        isTrue,
+      );
+    });
+
+    test('a trailing slash is the same location', () {
+      expect(
+        canonicalReportIsEngineUrl('/home/release/x', '/release/x/'),
+        isTrue,
+      );
+      expect(canonicalReportIsEngineUrl('/home', '/'), isTrue);
     });
   });
 }

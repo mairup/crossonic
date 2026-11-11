@@ -7,6 +7,9 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    # the browser-only tests import dart:ui_web, which the VM analysis
+    # cannot resolve; they are verified by flutter test --platform chrome
+    - test/web/**
 include: package:flutter_lints/flutter.yaml
 
 linter:
