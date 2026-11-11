@@ -12,6 +12,9 @@ import 'package:crossonic/routing/auth_guard.dart';
 import 'package:crossonic/routing/main_toplevel_guard.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/system_integration.dart';
+import 'package:crossonic/utils/web_url_strategy.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 
 @AutoRouterConfig(replaceInRouteName: 'Screen|Page,Route')
@@ -28,7 +31,15 @@ class AppRouter extends RootStackRouter {
   /// platforms.
   final Uri? Function()? browserLocation;
 
-  AppRouter({required this._authRepository, this.browserLocation});
+  /// The engine address (pathname + search), injected like [browserLocation]
+  /// so the report-suppression rule is testable off web.
+  final String? Function()? browserPath;
+
+  AppRouter({
+    required this._authRepository,
+    this.browserLocation,
+    this.browserPath,
+  });
 
   @override
   // TODO: implement defaultRouteType
@@ -41,6 +52,76 @@ class AppRouter extends RootStackRouter {
   List<AutoRouteGuard> get guards => [
     AuthGuard(authRepository: _authRepository),
   ];
+
+  AutoRouterDelegate? _canonicalDelegate;
+
+  /// Builds the delegate once, mirroring the base lazy cache, but returns the
+  /// canonical-URL subclass so a tabless share URL the tree does not match
+  /// is routed through [shareLinkDeepLink] instead of being dropped.
+  @override
+  AutoRouterDelegate delegate({
+    String? navRestorationScopeId,
+    WidgetBuilder? placeholder,
+    NavigatorObserversBuilder navigatorObservers =
+        AutoRouterDelegate.defaultNavigatorObserversBuilder,
+    DeepLinkBuilder? deepLinkBuilder,
+    bool rebuildStackOnDeepLink = false,
+    Listenable? reevaluateListenable,
+    Clip clipBehavior = Clip.hardEdge,
+  }) {
+    return _canonicalDelegate ??= _CanonicalUrlDelegate(
+      this,
+      navRestorationScopeId: navRestorationScopeId,
+      navigatorObservers: navigatorObservers,
+      placeholder: placeholder,
+      rebuildStackOnDeepLink: rebuildStackOnDeepLink,
+      deepLinkBuilder: deepLinkBuilder,
+      reevaluateListenable: reevaluateListenable,
+      clipBehavior: clipBehavior,
+      onUnmatched: shareLinkDeepLink,
+    );
+  }
+
+  /// Suppresses a report whose canonical form is already the engine URL: the
+  /// entry is already correct, and Flutter's popstate serialCount check reads a
+  /// report on it as not-a-pop, which is what breaks browser forward.
+  bool _neglectCanonicalReport(String? location) {
+    final engine = (browserPath ?? currentBrowserPath)();
+    if (engine == null || location == null) return false;
+    return canonicalReportIsEngineUrl(location, engine);
+  }
+
+  @override
+  RouterConfig<UrlState> config({
+    DeepLinkTransformer? deepLinkTransformer,
+    DeepLinkBuilder? deepLinkBuilder,
+    String? navRestorationScopeId,
+    WidgetBuilder? placeholder,
+    NavigatorObserversBuilder navigatorObservers =
+        AutoRouterDelegate.defaultNavigatorObserversBuilder,
+    bool includePrefixMatches = !kIsWeb,
+    bool Function(String? location)? neglectWhen,
+    bool rebuildStackOnDeepLink = false,
+    Listenable? reevaluateListenable,
+    Clip clipBehavior = Clip.hardEdge,
+  }) {
+    return super.config(
+      deepLinkTransformer: deepLinkTransformer,
+      deepLinkBuilder: deepLinkBuilder,
+      navRestorationScopeId: navRestorationScopeId,
+      placeholder: placeholder,
+      navigatorObservers: navigatorObservers,
+      includePrefixMatches: includePrefixMatches,
+      // compose: the caller's rule stays in force, the canonical report rule
+      // is added on top
+      neglectWhen: (location) =>
+          _neglectCanonicalReport(location) ||
+          (neglectWhen?.call(location) ?? false),
+      rebuildStackOnDeepLink: rebuildStackOnDeepLink,
+      reevaluateListenable: reevaluateListenable,
+      clipBehavior: clipBehavior,
+    );
+  }
 
   final List<AutoRoute> _childRoutes = [
     AutoRoute(
@@ -313,21 +394,45 @@ class AppRouter extends RootStackRouter {
   /// root route in the stack, exactly as a tab-prefixed URL does. Links
   /// that match no route are ignored: the app opens home.
   ///
-  /// A web page opened with a share link reports only the fragment as its
-  /// initial platform link, so the address in the browser is resolved for
-  /// exactly that link. The builder's result IS the initial route, which is
+  /// On web a canonical share URL the tree does not match arrives with no
+  /// segments (the matcher discards partial matches) and is routed by
+  /// [_CanonicalUrlDelegate]; this branch resolves the links that reach the
+  /// builder with nothing matched, i.e. the native app_links entry. The
+  /// builder's result IS the initial route, which is
   /// the only place the opened address can take effect: a navigation started
   /// after the first frame (e.g. in a post-frame callback) is replaced when
   /// the router handles its own initial route.
   DeepLink deepLink(PlatformDeepLink link) {
     final location = link.initial ? browserLocation?.call() : null;
+    // a URL copied from the pre-canonical (hash) release carries its target in
+    // the fragment; resolve it before the path, which is '/' for such a URL
+    if (location != null && location.fragment.startsWith('/')) {
+      final legacy = resolveShareLink(location.fragment);
+      if (legacy != null) return DeepLink(legacy);
+      if (matcher.match(location.fragment) != null) {
+        return DeepLink.path(location.fragment, includePrefixMatches: false);
+      }
+    }
     final fromLocation = location == null
         ? null
         : resolveShareLink(location.path);
     if (fromLocation != null) return DeepLink(fromLocation);
+    // a canonical tab URL opened in the browser is an internal tree path
+    // reported without the tab prefix; the prefix-less parse resolves it
+    if (location != null && matcher.match(location.path) != null) {
+      return DeepLink.path(location.path, includePrefixMatches: false);
+    }
+    // a link the tree cannot match at all is a share URL (or a malformed
+    // one); resolving it keeps the app on home when it is not a share target
     if (link.matches.isEmpty) {
       final routes = resolveShareLink(link.path);
       if (routes == null) {
+        // a canonical tab URL is an internal tree path reported without the
+        // tab prefix, so the prefix-less parse resolves it; a path the tree
+        // cannot match at all is not a target and opens home
+        if (matcher.match(link.path) != null) {
+          return DeepLink.path(link.path, includePrefixMatches: false);
+        }
         return const DeepLink.path('/');
       }
       return DeepLink(routes);
@@ -356,6 +461,15 @@ class AppRouter extends RootStackRouter {
       return;
     }
     if (routes == null) {
+      // a canonical tab URL is an internal path (the URL strategy only
+      // strips the tab prefix on report), so the tree matches it prefix-less;
+      // a path the tree cannot match at all is not a link target and opens
+      // home, as the spec requires
+      final matches = matcher.match(uri.path);
+      if (matches != null) {
+        navigateAll(matches);
+        return;
+      }
       navigateAll(matcher.match('/home')!);
       return;
     }
@@ -459,4 +573,35 @@ PageRouteInfo _rootedTabMatch(RouteMatch match) {
     args: match.args,
     initialChildren: children,
   );
+}
+
+/// Delegate for canonical web URLs: the route tree does not match a
+/// tabless share URL, so the platform reports it with no segments and the
+/// base delegate ignores it. The app's share-link entry point resolves it.
+class _CanonicalUrlDelegate extends AutoRouterDelegate {
+  _CanonicalUrlDelegate(
+    super.controller, {
+    super.placeholder,
+    super.navRestorationScopeId,
+    super.navigatorObservers,
+    super.deepLinkBuilder,
+    super.rebuildStackOnDeepLink,
+    super.reevaluateListenable,
+    super.clipBehavior,
+    required this.onUnmatched,
+  });
+
+  final void Function(Uri) onUnmatched;
+
+  @override
+  Future<void> setNewRoutePath(UrlState configuration) async {
+    if (!configuration.hasSegments) {
+      // the early return is deliberate: super.setNewRoutePath parses the
+      // canonical URL against the tree, finds nothing, and builds the initial
+      // route (home); the share resolver does the routing
+      onUnmatched(configuration.uri);
+      return;
+    }
+    return super.setNewRoutePath(configuration);
+  }
 }

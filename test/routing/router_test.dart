@@ -34,6 +34,7 @@ import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/common/buttons.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -184,6 +185,7 @@ List<SingleChildWidget> _appProviders(
   when(() => downloader.removeListener(any())).thenReturn(null);
 
   final player = MockPlayerManager();
+  _lastPlayer = player;
   when(() => player.playbackStatus)
       .thenAnswer((_) => BehaviorSubject.seeded(PlaybackStatus.stopped).stream);
   when(() => player.positionUpdateStream)
@@ -234,11 +236,12 @@ List<SingleChildWidget> _appProviders(
     Provider<SongDownloader>.value(value: downloader),
     Provider<PlaybackManager>.value(value: playback),
     Provider<VersionCheckerViewModel>.value(value: versionVM),
+    Provider<VersionRepository>.value(value: MockVersionRepository()),
     Provider<CoverRepository>.value(value: MockCoverRepository()),
   ];
 }
 
-Future<void> pumpApp(
+Future<RouterConfig> pumpApp(
   WidgetTester tester,
   AuthRepository auth,
   AppRouter router, {
@@ -251,12 +254,11 @@ Future<void> pumpApp(
         (call) async => call.method == 'check' ? ['wifi'] : null,
       );
   final subsonic = MockSubsonicRepository();
+  final config = router.config(deepLinkBuilder: deepLinkBuilder);
   await tester.pumpWidget(
     MultiProvider(
       providers: _appProviders(auth, subsonic),
-      child: MaterialApp.router(
-        routerConfig: router.config(deepLinkBuilder: deepLinkBuilder),
-      ),
+      child: MaterialApp.router(routerConfig: config),
     ),
   );
   if (settle) {
@@ -268,6 +270,7 @@ Future<void> pumpApp(
       await tester.pump(const Duration(milliseconds: 100));
     }
   }
+  return config;
 }
 
 PageRouteInfo? _findByName(PageRouteInfo route, String name) {
@@ -623,6 +626,10 @@ void main() {
 
     expect(find.text('Test Album'), findsOneWidget);
     expect(router.currentPath, '/home/release/abc');
+    // the address stays exactly as opened: the URL the app writes for the
+    // resulting stack is the canonical path, tab prefix stripped, nothing
+    // appended
+    expect(canonicalWebPath(router.currentPath), '/release/abc');
   });
 
   testWidgets(
@@ -712,6 +719,90 @@ void main() {
     expect(router.currentPath, '/home');
   });
 
+  testWidgets('a cold-start canonical song address lands on its album', (
+    tester,
+  ) async {
+    // the canonical song address round-trips through the same deep-link
+    // path as a share link; the app shows the album and writes the
+    // canonical URL of the location it displays
+    const address = 'https://crossonic.mairup.space/song/s1';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/release/a1');
+  });
+
+  testWidgets('in-app navigation from a tab writes the canonical URL', (
+    tester,
+  ) async {
+    // opening an album from the home grid must put the canonical address
+    // in the browser, not the tab-prefixed internal path
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+    );
+    await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+
+    router.navigatePath('/home/release/abc');
+    // bounded settle: the album page keeps scheduling frames
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/release/abc');
+  });
+
+  testWidgets('browser back and forward move between canonical URLs', (
+    tester,
+  ) async {
+    const host = 'https://crossonic.mairup.space';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('$host/release/abc'),
+    );
+    final config = await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+    expect(find.text('Test Album'), findsOneWidget);
+
+    // back: leaving the item writes the canonical home address
+    router.navigatePath('/home');
+    await tester.pumpAndSettle();
+    expect(find.text('Recently added releases'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/');
+
+    // forward: the browser reports the canonical address as the platform
+    // location; drive the parse -> delegate path Flutter's Router itself uses
+    final parsed = await config.routeInformationParser!.parseRouteInformation(
+      RouteInformation(uri: Uri.parse('$host/release/abc')),
+    );
+    await config.routerDelegate.setNewRoutePath(parsed);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/release/abc');
+  });
+
   testWidgets('a song share link resolves to its album and queues the track', (
     tester,
   ) async {
@@ -736,6 +827,106 @@ void main() {
         .captured;
     expect((calls[0] as List).map((s) => (s as Song).id), ['s1']);
     expect(calls[1], 0);
+    // the queue is readied, not started: the spec's rule is that a share
+    // link never autoplays, the user presses play
+    verifyNever(() => _lastPlayer!.playOnNextMediaChange());
+  });
+
+  testWidgets('a canonical tab URL cold start lands on that tab', (
+    tester,
+  ) async {
+    // the app reports '/settings' for the settings page; opening the reported
+    // URL must resolve to that page, not to home
+    const address = 'https://crossonic.mairup.space/settings';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+
+    expect(router.currentPath, '/settings');
+  });
+
+  testWidgets('a canonical tab URL arriving at runtime lands on that tab', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+    );
+    await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+
+    router.shareLinkDeepLink(
+      Uri.parse('https://crossonic.mairup.space/settings'),
+    );
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(router.currentPath, '/settings');
+  });
+
+  test('config keeps a caller neglectWhen rule on top of its own', () {
+    // the app's canonical-report suppression must not replace the rule its
+    // caller gives it
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+    );
+    final config = router.config(
+      neglectWhen: (location) => location == '/sentinel',
+    );
+    final provider =
+        config.routeInformationProvider! as AutoRouteInformationProvider;
+    expect(provider.neglectIf!('/sentinel'), isTrue);
+    expect(provider.neglectIf!('/other'), isFalse);
+  });
+
+  test('a canonical report of the engine URL is suppressed', () {
+    // the engine address is injected like browserLocation so the report
+    // suppression rule is testable off web
+    final router = AppRouter(
+      authRepository: _auth(authenticated: true),
+      browserPath: () => '/release/x',
+    );
+    final provider =
+        router.config().routeInformationProvider!
+            as AutoRouteInformationProvider;
+    expect(provider.neglectIf!('/home/release/x'), isTrue);
+    expect(provider.neglectIf!('/home'), isFalse);
+  });
+
+  testWidgets('a hash URL from the pre-canonical release resolves', (
+    tester,
+  ) async {
+    // URLs shared before the canonical deploy carry the target in the
+    // fragment (/#/release/abc); the address path is '/', so the fragment
+    // must be read first
+    const address = 'https://crossonic.mairup.space/#/release/abc';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(router.currentPath, '/home/release/abc');
   });
 }
 
@@ -743,6 +934,9 @@ int _albumBuilds = 0;
 
 // the queue mock the last pumped app was built with, for call assertions
 MockQueueManager? _lastQueue;
+
+// the player mock the last pumped app was built with, for call assertions
+MockPlayerManager? _lastPlayer;
 
 // a router mirroring the real tab tree with stub pages that count their
 // builds, so a double navigation is observable

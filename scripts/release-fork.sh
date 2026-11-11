@@ -431,9 +431,12 @@ PY
   if [ "$ver_base" != "$ver" ]; then
     cp "$out/Crossonic-$ver-linux-x86-64.AppImage" "$out/Crossonic-$ver_base-linux-x86-64.AppImage"
     for a in "$out"/Crossonic-$ver-android-*.apk; do
-      # rewrite only the FILE name: ${a/$ver/$ver_base} also mangles the
-      # directory ($STATE/v0.5.3+21 -> $STATE/v0.5.3), which does not exist
-      cp "$a" "$out/$(basename "${a/$ver/$ver_base}")"
+      # rewrite only the FILE name: substituting on the whole path hits the
+      # directory first ($STATE/v0.5.3+21 -> $STATE/v0.5.3), which either does
+      # not exist or makes the copy its own source
+      local n
+      n=$(basename "$a")
+      cp "$a" "$out/${n/$ver/$ver_base}"
     done
   fi
 

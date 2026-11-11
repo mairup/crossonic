@@ -13,8 +13,8 @@ import 'package:crossonic/utils/result.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Resolves a song share link to its album and queues the album with the
-/// current index at the shared song, so play continues from that track
-/// through the album.
+/// current index at the shared song: the queue is readied so that pressing
+/// play continues from that track through the album. No autoplay.
 class SongViewModel extends ChangeNotifier {
   final SubsonicRepository _subsonic;
   final PlaybackManager _playbackManager;
@@ -48,9 +48,9 @@ class SongViewModel extends ChangeNotifier {
     super.dispose();
   }
 
-  /// Same queue semantics as pressing Play on the album page
-  /// ([AlbumViewModel.play] with an index): play-on-next-media-change and a
-  /// full queue replacement, never autoplay.
+  /// Same queue semantics as the album page (full queue replacement with the
+  /// current index at [songId]), except playback is not armed: a share link
+  /// readies the queue and the user presses play.
   Future<void> load(String songId) async {
     _status = FetchStatus.loading;
     notifyListeners();
@@ -85,8 +85,9 @@ class SongViewModel extends ChangeNotifier {
       _notify();
       return;
     }
-    _playbackManager.player.playOnNextMediaChange();
     _playbackManager.queue.replace(songs, index);
+    // no playOnNextMediaChange: the queue is readied with the shared song
+    // current, playback starts when the user presses play
     _albumId = albumId;
     _status = FetchStatus.success;
     _notify();
