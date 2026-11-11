@@ -21,6 +21,7 @@ import 'package:crossonic/data/services/methodchannel/method_channel_service.dar
 import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/ui/common/volume_hud.dart';
 import 'package:crossonic/utils/exit.dart';
+import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:crossonic/window_listener.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
@@ -130,6 +131,13 @@ void main() async {
     } catch (e, st) {
       Log.warn("Failed to enable high refresh rate", e: e, st: st);
     }
+  }
+
+  if (kIsWeb) {
+    // hash URLs and the tab prefix must never reach the address bar: the
+    // browser shows one canonical path per location, so the strategy
+    // canonicalizes every URL the router writes (see web_url_strategy.dart)
+    setUrlStrategy(CanonicalPathUrlStrategy());
   }
 
   runApp(

@@ -34,6 +34,7 @@ import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/common/buttons.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -238,7 +239,7 @@ List<SingleChildWidget> _appProviders(
   ];
 }
 
-Future<void> pumpApp(
+Future<RouterConfig> pumpApp(
   WidgetTester tester,
   AuthRepository auth,
   AppRouter router, {
@@ -251,12 +252,11 @@ Future<void> pumpApp(
         (call) async => call.method == 'check' ? ['wifi'] : null,
       );
   final subsonic = MockSubsonicRepository();
+  final config = router.config(deepLinkBuilder: deepLinkBuilder);
   await tester.pumpWidget(
     MultiProvider(
       providers: _appProviders(auth, subsonic),
-      child: MaterialApp.router(
-        routerConfig: router.config(deepLinkBuilder: deepLinkBuilder),
-      ),
+      child: MaterialApp.router(routerConfig: config),
     ),
   );
   if (settle) {
@@ -268,6 +268,7 @@ Future<void> pumpApp(
       await tester.pump(const Duration(milliseconds: 100));
     }
   }
+  return config;
 }
 
 PageRouteInfo? _findByName(PageRouteInfo route, String name) {
@@ -623,6 +624,10 @@ void main() {
 
     expect(find.text('Test Album'), findsOneWidget);
     expect(router.currentPath, '/home/release/abc');
+    // the address stays exactly as opened: the URL the app writes for the
+    // resulting stack is the canonical path, tab prefix stripped, nothing
+    // appended
+    expect(canonicalWebPath(router.currentPath), '/release/abc');
   });
 
   testWidgets(
@@ -710,6 +715,90 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(router.currentPath, '/home');
+  });
+
+  testWidgets('a cold-start canonical song address lands on its album', (
+    tester,
+  ) async {
+    // the canonical song address round-trips through the same deep-link
+    // path as a share link; the app shows the album and writes the
+    // canonical URL of the location it displays
+    const address = 'https://crossonic.mairup.space/song/s1';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/release/a1');
+  });
+
+  testWidgets('in-app navigation from a tab writes the canonical URL', (
+    tester,
+  ) async {
+    // opening an album from the home grid must put the canonical address
+    // in the browser, not the tab-prefixed internal path
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+    );
+    await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+
+    router.navigatePath('/home/release/abc');
+    // bounded settle: the album page keeps scheduling frames
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/release/abc');
+  });
+
+  testWidgets('browser back and forward move between canonical URLs', (
+    tester,
+  ) async {
+    const host = 'https://crossonic.mairup.space';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('$host/release/abc'),
+    );
+    final config = await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+    expect(find.text('Test Album'), findsOneWidget);
+
+    // back: leaving the item writes the canonical home address
+    router.navigatePath('/home');
+    await tester.pumpAndSettle();
+    expect(find.text('Recently added releases'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/');
+
+    // forward: the browser reports the canonical address as the platform
+    // location; drive the parse -> delegate path Flutter's Router itself uses
+    final parsed = await config.routeInformationParser!.parseRouteInformation(
+      RouteInformation(uri: Uri.parse('$host/release/abc')),
+    );
+    await config.routerDelegate.setNewRoutePath(parsed);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Test Album'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/release/abc');
   });
 
   testWidgets('a song share link resolves to its album and queues the track', (

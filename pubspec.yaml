@@ -8,6 +8,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # justified: PathUrlStrategy for canonical web URLs (web-only, guarded by
+  # kIsWeb in main.dart)
+  flutter_web_plugins:
+    sdk: flutter
   provider: ^6.1.5+1
   auto_route: ^11.1.0
   flutter_secure_storage: ^11.0.0

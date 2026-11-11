@@ -12,6 +12,7 @@ import 'package:crossonic/routing/auth_guard.dart';
 import 'package:crossonic/routing/main_toplevel_guard.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/system_integration.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 
 @AutoRouterConfig(replaceInRouteName: 'Screen|Page,Route')
@@ -41,6 +42,35 @@ class AppRouter extends RootStackRouter {
   List<AutoRouteGuard> get guards => [
     AuthGuard(authRepository: _authRepository),
   ];
+
+  AutoRouterDelegate? _canonicalDelegate;
+
+  /// Builds the delegate once, mirroring the base lazy cache, but returns the
+  /// canonical-URL subclass so a tabless share URL the tree does not match
+  /// is routed through [shareLinkDeepLink] instead of being dropped.
+  @override
+  AutoRouterDelegate delegate({
+    String? navRestorationScopeId,
+    WidgetBuilder? placeholder,
+    NavigatorObserversBuilder navigatorObservers =
+        AutoRouterDelegate.defaultNavigatorObserversBuilder,
+    DeepLinkBuilder? deepLinkBuilder,
+    bool rebuildStackOnDeepLink = false,
+    Listenable? reevaluateListenable,
+    Clip clipBehavior = Clip.hardEdge,
+  }) {
+    return _canonicalDelegate ??= _CanonicalUrlDelegate(
+      this,
+      navRestorationScopeId: navRestorationScopeId,
+      navigatorObservers: navigatorObservers,
+      placeholder: placeholder,
+      rebuildStackOnDeepLink: rebuildStackOnDeepLink,
+      deepLinkBuilder: deepLinkBuilder,
+      reevaluateListenable: reevaluateListenable,
+      clipBehavior: clipBehavior,
+      onUnmatched: shareLinkDeepLink,
+    );
+  }
 
   final List<AutoRoute> _childRoutes = [
     AutoRoute(
@@ -313,9 +343,11 @@ class AppRouter extends RootStackRouter {
   /// root route in the stack, exactly as a tab-prefixed URL does. Links
   /// that match no route are ignored: the app opens home.
   ///
-  /// A web page opened with a share link reports only the fragment as its
-  /// initial platform link, so the address in the browser is resolved for
-  /// exactly that link. The builder's result IS the initial route, which is
+  /// On web the parser runs with includePrefixMatches: a canonical share URL
+  /// the tree does not match at all arrives with no segments and is routed by
+  /// [_CanonicalUrlDelegate]; a path that matches nothing below the root
+  /// arrives as a root-only match, resolved here as a share link, not as a
+  /// tab route. The builder's result IS the initial route, which is
   /// the only place the opened address can take effect: a navigation started
   /// after the first frame (e.g. in a post-frame callback) is replaced when
   /// the router handles its own initial route.
@@ -325,7 +357,9 @@ class AppRouter extends RootStackRouter {
         ? null
         : resolveShareLink(location.path);
     if (fromLocation != null) return DeepLink(fromLocation);
-    if (link.matches.isEmpty) {
+    // on web the parser prefix-matches the root route for any path the tree
+    // does not consume, so a root-only match is a share URL, not a tab route
+    if (link.matches.length < 2) {
       final routes = resolveShareLink(link.path);
       if (routes == null) {
         return const DeepLink.path('/');
@@ -459,4 +493,32 @@ PageRouteInfo _rootedTabMatch(RouteMatch match) {
     args: match.args,
     initialChildren: children,
   );
+}
+
+/// Delegate for canonical web URLs: the route tree does not match a
+/// tabless share URL, so the platform reports it with no segments and the
+/// base delegate ignores it. The app's share-link entry point resolves it.
+class _CanonicalUrlDelegate extends AutoRouterDelegate {
+  _CanonicalUrlDelegate(
+    super.controller, {
+    super.placeholder,
+    super.navRestorationScopeId,
+    super.navigatorObservers,
+    super.deepLinkBuilder,
+    super.rebuildStackOnDeepLink,
+    super.reevaluateListenable,
+    super.clipBehavior,
+    required this.onUnmatched,
+  });
+
+  final void Function(Uri) onUnmatched;
+
+  @override
+  Future<void> setNewRoutePath(UrlState configuration) async {
+    if (!configuration.hasSegments) {
+      onUnmatched(configuration.uri);
+      return;
+    }
+    return super.setNewRoutePath(configuration);
+  }
 }
