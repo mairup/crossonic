@@ -12,6 +12,8 @@ import 'package:crossonic/routing/auth_guard.dart';
 import 'package:crossonic/routing/main_toplevel_guard.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/system_integration.dart';
+import 'package:crossonic/utils/web_url_strategy.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 
@@ -69,6 +71,43 @@ class AppRouter extends RootStackRouter {
       reevaluateListenable: reevaluateListenable,
       clipBehavior: clipBehavior,
       onUnmatched: shareLinkDeepLink,
+    );
+  }
+
+  /// Suppresses a report whose canonical form is already the engine URL: the
+  /// entry is already correct, and Flutter's popstate serialCount check reads a
+  /// report on it as not-a-pop, which is what breaks browser forward.
+  bool _neglectCanonicalReport(String? location) {
+    final engine = currentBrowserPath();
+    if (engine == null || location == null) return false;
+    return canonicalReportIsEngineUrl(location, engine);
+  }
+
+  @override
+  RouterConfig<UrlState> config({
+    DeepLinkTransformer? deepLinkTransformer,
+    DeepLinkBuilder? deepLinkBuilder,
+    String? navRestorationScopeId,
+    WidgetBuilder? placeholder,
+    NavigatorObserversBuilder navigatorObservers =
+        AutoRouterDelegate.defaultNavigatorObserversBuilder,
+    bool includePrefixMatches = !kIsWeb,
+    bool Function(String? location)? neglectWhen,
+    bool rebuildStackOnDeepLink = false,
+    Listenable? reevaluateListenable,
+    Clip clipBehavior = Clip.hardEdge,
+  }) {
+    return super.config(
+      deepLinkTransformer: deepLinkTransformer,
+      deepLinkBuilder: deepLinkBuilder,
+      navRestorationScopeId: navRestorationScopeId,
+      placeholder: placeholder,
+      navigatorObservers: navigatorObservers,
+      includePrefixMatches: includePrefixMatches,
+      neglectWhen: _neglectCanonicalReport,
+      rebuildStackOnDeepLink: rebuildStackOnDeepLink,
+      reevaluateListenable: reevaluateListenable,
+      clipBehavior: clipBehavior,
     );
   }
 

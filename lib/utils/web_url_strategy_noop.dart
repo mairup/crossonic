@@ -12,3 +12,6 @@
 class CanonicalPathUrlStrategy {}
 
 void setUrlStrategy(CanonicalPathUrlStrategy strategy) {}
+
+// no browser on native platforms: the engine path accessor is null
+String? currentBrowserPath() => null;

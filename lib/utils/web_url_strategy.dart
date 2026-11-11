@@ -17,7 +17,7 @@
 
 export 'web_url_strategy_noop.dart'
     if (dart.library.ui_web) 'web_url_strategy_web.dart'
-    show CanonicalPathUrlStrategy, setUrlStrategy;
+    show CanonicalPathUrlStrategy, currentBrowserPath, setUrlStrategy;
 
 const Set<String> _tabs = {'home', 'browse', 'playlists'};
 
@@ -57,4 +57,12 @@ int _suffixBoundary(String url) {
   if (fragment == -1) return query;
   if (query == -1) return fragment;
   return query < fragment ? query : fragment;
+}
+
+/// Whether a report of [location] would write the canonical path the engine
+/// already shows. Reporting is what pushes/replaces a history entry; a report
+/// whose canonical form equals the engine URL only overwrites the entry the
+/// app is already on, which is what breaks browser forward. Suppressed.
+bool canonicalReportIsEngineUrl(String location, String enginePath) {
+  return canonicalWebPath(Uri.parse(location).path) == enginePath;
 }

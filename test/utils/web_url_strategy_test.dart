@@ -84,4 +84,56 @@ void main() {
       }
     });
   });
+
+  group('canonicalReportIsEngineUrl', () {
+    test('a home report is suppressed when the engine shows the root', () {
+      // the app is on the home tab, the browser already shows '/':
+      // reporting would replace the entry the app is already on
+      expect(canonicalReportIsEngineUrl('/home', '/'), isTrue);
+    });
+
+    test(
+      'a detail report is suppressed when the engine shows its canonical',
+      () {
+        expect(
+          canonicalReportIsEngineUrl('/home/release/x', '/release/x'),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'a detail report is not suppressed when the engine shows the root',
+      () {
+        // the engine is at home, the app navigates to the item: the report
+        // must proceed, this is the in-app navigation to a new destination
+        expect(canonicalReportIsEngineUrl('/home/release/x', '/'), isFalse);
+      },
+    );
+
+    test('a top-level report is suppressed when the engine matches it', () {
+      expect(canonicalReportIsEngineUrl('/settings', '/settings'), isTrue);
+    });
+
+    test('a percent-encoded song id is compared verbatim', () {
+      expect(
+        canonicalReportIsEngineUrl('/home/song/12%2F34', '/song/12%2F34'),
+        isTrue,
+      );
+      expect(
+        canonicalReportIsEngineUrl('/home/song/12%2F34', '/song/12/34'),
+        isFalse,
+      );
+    });
+
+    test('a full report URL is judged by its path', () {
+      expect(
+        canonicalReportIsEngineUrl(
+          'https://crossonic.mairup.space/home/release/x',
+          '/release/x',
+        ),
+        isTrue,
+      );
+    });
+  });
 }
