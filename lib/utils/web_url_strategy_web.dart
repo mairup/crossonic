@@ -8,6 +8,10 @@
 
 import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
+// web ships with flutter_web_plugins as a transitive dependency; reading
+// window.location needs the browser binding it exposes
+// ignore: depend_on_referenced_packages
+import 'package:web/web.dart' as web;
 
 export 'package:flutter_web_plugins/url_strategy.dart' show setUrlStrategy;
 
@@ -32,3 +36,10 @@ class CanonicalPathUrlStrategy extends PathUrlStrategy {
 /// The path the installed URL strategy parses for the current location (the
 /// deployment's base href is stripped), for the report-suppression check.
 String? currentBrowserPath() => urlStrategy?.getPath();
+
+/// The address the page was opened with, read before the URL strategy is
+/// installed: [CanonicalPathUrlStrategy] is a [PathUrlStrategy], which strips
+/// the hash from the location at construction, so a legacy `/#/release/<id>`
+/// shared URL loses its target. Capturing the raw location first keeps the
+/// fragment for the deep-link builder's legacy branch.
+Uri? initialBrowserLocation() => Uri.parse(web.window.location.href);

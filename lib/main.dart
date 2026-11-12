@@ -133,7 +133,12 @@ void main() async {
     }
   }
 
+  Uri? rawLocation;
   if (kIsWeb) {
+    // capture the opened address before the strategy strips the hash: a
+    // legacy hash share URL carries its target in the fragment, and the
+    // deep-link builder can only resolve it from the raw location
+    rawLocation = initialBrowserLocation();
     // hash URLs and the tab prefix must never reach the address bar: the
     // browser shows one canonical path per location, so the strategy
     // canonicalizes every URL the router writes (see web_url_strategy.dart)
@@ -153,7 +158,7 @@ void main() async {
               authRepository: context.read(),
               // web: the opened address is where a share link lives; the
               // fragment the router sees at boot carries no item
-              browserLocation: kIsWeb ? () => Uri.base : null,
+              browserLocation: kIsWeb ? () => rawLocation : null,
             );
             final routerConfig = router.config(
               reevaluateListenable: context.read<AuthRepository>(),

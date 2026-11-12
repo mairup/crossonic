@@ -16,7 +16,11 @@
 
 export 'web_url_strategy_noop.dart'
     if (dart.library.ui_web) 'web_url_strategy_web.dart'
-    show CanonicalPathUrlStrategy, currentBrowserPath, setUrlStrategy;
+    show
+        CanonicalPathUrlStrategy,
+        currentBrowserPath,
+        initialBrowserLocation,
+        setUrlStrategy;
 
 const Set<String> _tabs = {'home', 'browse', 'playlists'};
 

@@ -13,6 +13,10 @@ import 'dart:ui_web' as ui_web;
 
 import 'package:crossonic/utils/web_url_strategy_web.dart';
 import 'package:flutter_test/flutter_test.dart';
+// web ships with flutter_web_plugins as a transitive dependency; the reader
+// test drives the real window.location through it
+// ignore: depend_on_referenced_packages
+import 'package:web/web.dart' as web;
 
 /// A browser location with a root base href: the address-bar write is the
 /// web entry point, and a wrong conditional-export selector compiles clean
@@ -71,6 +75,42 @@ void main() {
         strategy.prepareExternalUrl('/home/song/12%2F34'),
         '/song/12%2F34',
       );
+    });
+  });
+
+  group('initialBrowserLocation', () {
+    // the reader is not injectable: it reads the live window.location, so the
+    // tests drive the real location and restore it afterwards
+    test('the legacy hash fragment survives the raw read', () {
+      // the path strategy strips the hash from the document base at install
+      // time; Uri.base therefore has no fragment, and only the raw
+      // window.location still carries the /#/release/<id> target. The reader
+      // must hand that fragment to the deep-link builder's legacy branch.
+      final original = web.window.location.href;
+      addTearDown(() => web.window.history.replaceState(null, '', original));
+      web.window.history.pushState(
+        null,
+        '',
+        '/#/release/14tIFIJmng7WLPUILKM81k',
+      );
+
+      final location = initialBrowserLocation();
+
+      expect(location, isNotNull);
+      expect(location!.fragment, '/release/14tIFIJmng7WLPUILKM81k');
+      // the deep-link builder resolves the fragment only when it is a path
+      expect(location.fragment, startsWith('/'));
+    });
+
+    test('a fragment without a matching location reads the live address', () {
+      final original = web.window.location.href;
+      addTearDown(() => web.window.history.replaceState(null, '', original));
+
+      // the reader returns the address the page is on, not a stripped base
+      final location = initialBrowserLocation();
+
+      expect(location, isNotNull);
+      expect(location, Uri.parse(web.window.location.href));
     });
   });
 }

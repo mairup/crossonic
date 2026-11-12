@@ -15,3 +15,6 @@ void setUrlStrategy(CanonicalPathUrlStrategy strategy) {}
 
 // no browser on native platforms: the engine path accessor is null
 String? currentBrowserPath() => null;
+
+// no browser on native platforms: there is no opened address to read
+Uri? initialBrowserLocation() => null;
