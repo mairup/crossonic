@@ -1013,6 +1013,44 @@ void main() {
     expect(find.text('Test Album'), findsOneWidget);
     expect(router.currentPath, '/home/release/abc');
   });
+
+  testWidgets('a pop to the boot entry returns the home tab to its root', (
+    tester,
+  ) async {
+    // the engine reports the boot entry ('/') with no segments; the base
+    // delegate then sees /home and moves the stack. The detail route the app
+    // pushed first must be popped, and the app must report the home tab.
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(authRepository: auth);
+    final config = await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+    );
+    expect(router.currentPath, '/home');
+
+    // navigate into the home tab's detail route, as clicking a release does
+    router.navigatePath('/home/release/abc');
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final tabsRouter = router.innerRouterOf<TabsRouter>(MainRoute.name)!;
+    final homeStack = tabsRouter.stackRouterOfIndex(0)!;
+    expect(router.currentPath, '/home/release/abc');
+    expect(homeStack.stack.length, greaterThan(1));
+
+    // the pop reports '/' with no segments, exactly what the parser builds
+    // for the boot entry
+    await config.routerDelegate.setNewRoutePath(
+      UrlState(Uri.parse('/'), const []),
+    );
+    await tester.pumpAndSettle();
+
+    expect(router.currentPath, '/home');
+    // the detail route is gone: the home tab stack is the root route alone
+    expect(homeStack.stack.map((r) => r.name), [HomeRoute.name]);
+  });
 }
 
 int _albumBuilds = 0;
