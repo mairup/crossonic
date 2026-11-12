@@ -58,6 +58,7 @@ void main() {
       final strategy = CanonicalPathUrlStrategy(location);
       expect(strategy.prepareExternalUrl('/home/release/x'), '/release/x');
       expect(strategy.prepareExternalUrl('/home'), '/');
+      expect(strategy.prepareExternalUrl('/home/releases?mode=x'), '/releases');
     });
 
     test('a pushed state reads back as the canonical path', () {

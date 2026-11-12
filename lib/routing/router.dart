@@ -82,25 +82,30 @@ class AppRouter extends RootStackRouter {
     );
   }
 
-  /// Suppresses a report whose canonical form is already the engine URL: the
-  /// entry is already correct, and Flutter's popstate serialCount check reads a
-  /// report on it as not-a-pop, which is what breaks browser forward.
+  /// Suppresses a report only when its canonical form is the engine URL AND
+  /// the previous accepted report mapped to that same engine path: that entry
+  /// is the one the app wrote, so it carries the serialCount a pop to it is
+  /// recognisable by, and re-reporting it only overwrites the entry the app
+  /// is on, which is what breaks browser forward. A report of any other
+  /// location must run: it is what writes the serialCount of its entry, and
+  /// a pop to an entry without one is ignored, which breaks browser back.
+  /// The first report passes: there is no previous accepted report.
   bool _neglectCanonicalReport(String? location) {
     if (location == null) return false;
-    // the first report must run: it is what writes the engine's history
-    // serialCount on the entry the app opened on, and a pop to an entry
-    // without one is ignored, which breaks browser back after the first
-    // in-app navigation
-    if (!_initialReportPassed) {
-      _initialReportPassed = true;
+    final engine = (browserPath ?? currentBrowserPath)();
+    if (engine == null) {
+      _lastReportedLocation = location;
       return false;
     }
-    final engine = (browserPath ?? currentBrowserPath)();
-    if (engine == null) return false;
-    return canonicalReportIsEngineUrl(location, engine);
+    final suppressed =
+        canonicalReportIsEngineUrl(location, engine) &&
+        _lastReportedLocation != null &&
+        canonicalReportIsEngineUrl(_lastReportedLocation!, engine);
+    if (!suppressed) _lastReportedLocation = location;
+    return suppressed;
   }
 
-  bool _initialReportPassed = false;
+  String? _lastReportedLocation;
 
   @override
   RouterConfig<UrlState> config({
@@ -491,7 +496,53 @@ class AppRouter extends RootStackRouter {
   /// share target.
   List<PageRouteInfo>? shareLinkRoutes(String path) {
     final tabPath = shareLinkTabPath(path);
-    if (tabPath == null) return null;
+    if (tabPath == null) {
+      // canonical tabless tab-child addresses are internal tree paths
+      // reported without the tab prefix; a generic prefix-less match cannot
+      // resolve them (playlist/:id shadows playlist/create, and an unknown
+      // tail is absorbed by the tab root), so the whitelist of tab children
+      // builds the tab-rooted stack directly, as the song branch does.
+      // Anything not in the whitelist is not a tab-child address and keeps
+      // resolving through the existing branches.
+      final uri = Uri.parse(path);
+      final segments = uri.path
+          .split('/')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final leafName = switch (segments) {
+        ['releases'] => AlbumsRoute.name,
+        ['artists'] => ArtistsRoute.name,
+        ['songs'] => SongsRoute.name,
+        ['genres'] => GenresRoute.name,
+        ['years'] => YearsRoute.name,
+        ['bpm'] => BpmRoute.name,
+        ['playlist', 'create'] => CreatePlaylistRoute.name,
+        ['playlist', 'update', String _] => UpdatePlaylistRoute.name,
+        _ => null,
+      };
+      if (leafName == null) return null;
+      final leafParams = segments.length == 3 && segments[1] == 'update'
+          ? {'id': Uri.decodeComponent(segments[2])}
+          : const <String, dynamic>{};
+      return [
+        PageRouteInfo(
+          MainRoute.name,
+          initialChildren: [
+            PageRouteInfo(
+              'HomeTab',
+              initialChildren: [
+                const PageRouteInfo(HomeRoute.name),
+                PageRouteInfo(
+                  leafName,
+                  rawPathParams: leafParams,
+                  rawQueryParams: uri.queryParameters,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ];
+    }
     final segments = Uri.parse(path).path
         .split('/')
         .where((s) => s.isNotEmpty)

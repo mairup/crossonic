@@ -392,8 +392,41 @@ void main() {
   });
 
   test('malformed share links match nothing', () {
-    expect(router.shareLinkRoutes('/playlist/create'), isNull);
     expect(router.shareLinkRoutes('/foo/bar'), isNull);
+    expect(router.shareLinkRoutes('/foo/bar/baz'), isNull);
+    // top-level routes are not tab children: the whitelist leaves them to
+    // the existing prefix-less branches, not to a home-tab stack
+    expect(router.shareLinkRoutes('/settings'), isNull);
+    expect(router.shareLinkRoutes('/queue'), isNull);
+  });
+
+  test('canonical tab URLs resolve to the home-tab routes', () {
+    // the app reports these tabless paths; opening them must resolve to the
+    // tab-rooted route, the tab root kept in the stack
+    for (final entry in {
+      '/releases': AlbumsRoute.name,
+      '/artists': ArtistsRoute.name,
+      '/songs': SongsRoute.name,
+      '/genres': GenresRoute.name,
+      '/years': YearsRoute.name,
+      '/bpm': BpmRoute.name,
+      '/playlist/create': CreatePlaylistRoute.name,
+      '/playlist/update/5': UpdatePlaylistRoute.name,
+    }.entries) {
+      final routes = router.shareLinkRoutes(entry.key)!;
+      final homeTab = routes
+          .map((r) => _findByName(r, 'HomeTab'))
+          .nonNulls
+          .single;
+      expect(homeTab.initialChildren!.first.routeName, HomeRoute.name);
+      expect(homeTab.initialChildren!.last.routeName, entry.value);
+      if (entry.key == '/playlist/update/5') {
+        expect(
+          homeTab.initialChildren!.last.rawPathParams,
+          containsPair('id', '5'),
+        );
+      }
+    }
   });
 
   test('a share link while logged out is stored for after login', () {
@@ -679,15 +712,42 @@ void main() {
   testWidgets('a web page opened with a malformed share link starts on home', (
     tester,
   ) async {
+    // a path the tree cannot match, even prefix-less, is not a target
     final auth = _auth(authenticated: true);
     final router = AppRouter(
       authRepository: auth,
       browserLocation: () =>
-          Uri.parse('https://crossonic.mairup.space/playlist/create'),
+          Uri.parse('https://crossonic.mairup.space/foo/bar'),
     );
     await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
 
     expect(router.currentPath, '/home');
+  });
+
+  testWidgets('a cold-start canonical list address lands on the tab-rooted list', (
+    tester,
+  ) async {
+    // the app reports '/releases' for the home-tab releases list; opening
+    // that address must resolve to the list, with the tab root in the stack
+    const address = 'https://crossonic.mairup.space/releases';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse(address),
+    );
+    await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(router.currentPath, '/home/releases');
+    expect(canonicalWebPath(router.currentPath), '/releases');
   });
 
   testWidgets('the web address is applied once, not on every later deep link', (
@@ -906,6 +966,28 @@ void main() {
     expect(provider.neglectIf!('/home/release/x'), isFalse);
     expect(provider.neglectIf!('/home/release/x'), isTrue);
     expect(provider.neglectIf!('/home'), isFalse);
+  });
+
+  test('a report is suppressed only on the entry the app wrote', () {
+    // the engine path is a mutable stub: the report sequence is driven off
+    // web. The first report of a location writes its entry's serialCount, so
+    // it must run; a re-report whose canonical form is the engine path the
+    // app last wrote is suppressed; a report of a new location must run
+    var engine = '/';
+    final router = AppRouter(
+      authRepository: _auth(authenticated: true),
+      browserPath: () => engine,
+    );
+    final provider =
+        router.config().routeInformationProvider!
+            as AutoRouteInformationProvider;
+
+    expect(provider.neglectIf!('/home/releases?mode=x'), isFalse);
+    engine = '/releases';
+    expect(provider.neglectIf!('/home/releases?mode=x'), isTrue);
+    expect(provider.neglectIf!('/home'), isFalse);
+    engine = '/';
+    expect(provider.neglectIf!('/home'), isTrue);
   });
 
   testWidgets('a hash URL from the pre-canonical release resolves', (

@@ -7,13 +7,12 @@
  */
 
 // The web client shows one canonical URL per location: no hash, no tab
-// prefix. The router tree keeps the detail routes as tab children (the tab
-// scaffold must survive), so the internal path the router writes carries a
-// home/browse/playlists prefix that is an implementation detail and must
-// never reach the address bar. This file maps the internal path to the
-// canonical one on the OUTGOING side; incoming canonical URLs resolve
-// through AppRouter.deepLink (the matches-empty branch), which is not
-// touched here.
+// prefix, no list-page state. The router tree keeps the detail and list
+// routes as tab children (the tab scaffold must survive), so the internal
+// path the router writes carries a home/browse/playlists prefix that is an
+// implementation detail and must never reach the address bar. This file maps
+// the internal path to the canonical one on the OUTGOING side; incoming
+// canonical URLs resolve through AppRouter.deepLink and shareLinkRoutes.
 
 export 'web_url_strategy_noop.dart'
     if (dart.library.ui_web) 'web_url_strategy_web.dart'
@@ -21,15 +20,19 @@ export 'web_url_strategy_noop.dart'
 
 const Set<String> _tabs = {'home', 'browse', 'playlists'};
 
-const Set<String> _detailPrefixes = {'release', 'artist', 'playlist', 'song'};
+const Set<String> _listStateParams = {'mode', 'sort', 'initialSeed'};
 
 /// The canonical address for the internal path the router writes.
 ///
 /// `/home` is the app root; `/browse` and `/playlists` are destinations,
-/// so their tab roots stay. A tab-prefixed detail path (`/home/release/x`)
-/// loses the tab segment, the remainder stays verbatim: ids carry decoded
-/// `/` from `%2F`, so the remainder is never split. Query and fragment
-/// survive unchanged. Everything else passes through.
+/// so their tab roots stay. Every tab-child route loses the tab segment:
+/// list routes, playlist create/update and detail paths all have a tabless
+/// canonical address, the remainder stays verbatim: ids carry decoded `/`
+/// from `%2F`, so the remainder is never split. The address bar carries the
+/// path only: the list-page state (`mode`, `sort`, `initialSeed`) is
+/// app-internal and the pages default it, so those query params are
+/// dropped; every other query param and the fragment survive. Everything
+/// else passes through.
 String canonicalWebPath(String internalPath) {
   final boundary = _suffixBoundary(internalPath);
   final path = internalPath.substring(0, boundary);
@@ -44,14 +47,25 @@ String canonicalWebPath(String internalPath) {
     return tab == 'home' ? '/$suffix' : internalPath;
   }
   final rest = path.substring(tabEnd + 1);
-  final detailEnd = rest.indexOf('/');
-  final detail = detailEnd == -1 ? rest : rest.substring(0, detailEnd);
-  // create/update have no tabless route in the tree: the tab prefix is what
-  // makes their URL reopenable, so they keep it
-  if (rest == 'playlist/create' || rest.startsWith('playlist/update/')) {
-    return internalPath;
-  }
-  return _detailPrefixes.contains(detail) ? '/$rest$suffix' : internalPath;
+  return '/$rest${_dropListStateQuery(suffix)}';
+}
+
+/// Drops the list-page state params from the suffix's query; every other
+/// param and the fragment survive verbatim.
+String _dropListStateQuery(String suffix) {
+  final queryStart = suffix.indexOf('?');
+  if (queryStart == -1) return suffix;
+  final fragmentStart = suffix.indexOf('#');
+  final queryEnd = fragmentStart == -1 ? suffix.length : fragmentStart;
+  final kept = Uri.splitQueryString(
+    suffix.substring(queryStart + 1, queryEnd),
+  ).entries.where((e) => !_listStateParams.contains(e.key));
+  final fragment = fragmentStart == -1 ? '' : suffix.substring(fragmentStart);
+  if (kept.isEmpty) return fragment;
+  final query = kept.map(
+    (e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+  ).join('&');
+  return '?$query$fragment';
 }
 
 /// Index of the query/fragment separator, or the length when there is none.

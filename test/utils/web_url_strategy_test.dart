@@ -34,19 +34,43 @@ void main() {
       expect(canonicalWebPath('/home/song/mx1kQv9p%2F3'), '/song/mx1kQv9p%2F3');
     });
 
-    test('create/update keep the tab prefix, detail ids lose it', () {
-      // playlist/create and playlist/update/:id have no tabless route in the
-      // tree, so their tab prefix is what makes the URL reopenable
-      expect(
-        canonicalWebPath('/home/playlist/create'),
-        '/home/playlist/create',
-      );
+    test('create/update lose the tab prefix like every tab child', () {
+      // every tab-child route has a tabless canonical address
+      expect(canonicalWebPath('/home/playlist/create'), '/playlist/create');
       expect(
         canonicalWebPath('/playlists/playlist/update/5'),
-        '/playlists/playlist/update/5',
+        '/playlist/update/5',
       );
       expect(canonicalWebPath('/home/playlist'), '/playlist');
       expect(canonicalWebPath('/playlists/playlist/42'), '/playlist/42');
+    });
+
+    test('list routes lose the tab prefix and the list-page state', () {
+      // the pages default mode/sort internally, so the query-free URL
+      // renders the same page
+      expect(
+        canonicalWebPath('/home/releases?mode=recentlyAdded'),
+        '/releases',
+      );
+      expect(
+        canonicalWebPath('/browse/artists?sort=alphabetical'),
+        '/artists',
+      );
+      expect(
+        canonicalWebPath('/home/songs?mode=all&initialSeed=7'),
+        '/songs',
+      );
+      expect(canonicalWebPath('/browse/genres'), '/genres');
+      expect(canonicalWebPath('/browse/years'), '/years');
+      expect(canonicalWebPath('/browse/bpm'), '/bpm');
+    });
+
+    test('every other query param and the fragment survive the drop', () {
+      expect(
+        canonicalWebPath('/home/releases?genre=rock&mode=x'),
+        '/releases?genre=rock',
+      );
+      expect(canonicalWebPath('/home/releases?mode=x#frag'), '/releases#frag');
     });
 
     test('top-level routes pass through unchanged', () {
@@ -76,11 +100,12 @@ void main() {
       expect(canonicalWebPath('/browse#frag'), '/browse#frag');
     });
 
-    test('unknown paths pass through', () {
+    test('non-tab paths pass through, any tab child loses the tab', () {
       expect(canonicalWebPath('/foo/bar'), '/foo/bar');
-      // a tab prefix that is not followed by a detail prefix stays
-      expect(canonicalWebPath('/home/xyz'), '/home/xyz');
-      expect(canonicalWebPath('/home/releases'), '/home/releases');
+      // the router only writes tree paths, and every tab child of the tree
+      // has a tabless canonical address
+      expect(canonicalWebPath('/home/xyz'), '/xyz');
+      expect(canonicalWebPath('/home/releases'), '/releases');
     });
 
     test('every input returns a valid path', () {
@@ -119,6 +144,18 @@ void main() {
 
     test('a top-level report is suppressed when the engine matches it', () {
       expect(canonicalReportIsEngineUrl('/settings', '/settings'), isTrue);
+    });
+
+    test('a list-route report is suppressed when the engine shows its canonical', () {
+      // the reported query is list-page state: the canonical form is the
+      // tabless, query-free path the engine already shows
+      expect(
+        canonicalReportIsEngineUrl(
+          '/home/releases?mode=recentlyAdded',
+          '/releases',
+        ),
+        isTrue,
+      );
     });
 
     test('a percent-encoded song id is compared verbatim', () {
