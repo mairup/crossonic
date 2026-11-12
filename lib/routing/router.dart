@@ -657,21 +657,23 @@ class _CanonicalUrlDelegate extends AutoRouterDelegate {
 
   @override
   Future<void> setNewRoutePath(UrlState configuration) async {
+    // the app root is the boot entry: the parser matches the root shell for
+    // '/', so the base delegate's LCA keeps the tab stack where it is and the
+    // app re-reports its own page; report the home tab path instead, which
+    // sets the url state to /home, moves the stack to the home root, and
+    // reports '/' for the entry the engine popped to. The check is the uri
+    // path: the pop arrives with the root shell segment and, in the test
+    // binding, with none.
+    if (configuration.uri.path == '/') {
+      return super.setNewRoutePath(
+        UrlState(
+          Uri.parse('/home'),
+          controller.matcher.match('/home')!,
+          pathState: configuration.pathState,
+        ),
+      );
+    }
     if (!configuration.hasSegments) {
-      // the boot entry is the app root: report it as the home tab path so the
-      // base delegate sets the url state to /home, moves the stack, and
-      // reports '/' for the entry the engine popped to; a re-report of the
-      // current location (what happens when the url state is not set) leaves
-      // the address at the page the app was on
-      if (configuration.uri.path == '/') {
-        return super.setNewRoutePath(
-          UrlState(
-            Uri.parse('/home'),
-            controller.matcher.match('/home')!,
-            pathState: configuration.pathState,
-          ),
-        );
-      }
       // the early return is deliberate: super.setNewRoutePath parses the
       // canonical URL against the tree, finds nothing, and builds the initial
       // route (home); the share resolver does the routing
