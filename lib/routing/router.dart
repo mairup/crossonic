@@ -160,12 +160,9 @@ class AppRouter extends RootStackRouter {
       title: (context, data) => "Artist",
       restorationId: (match) => match.fullPath,
     ),
-    AutoRoute(
-      path: "playlist/:id",
-      page: PlaylistRoute.page,
-      title: (context, data) => "Playlist",
-      restorationId: (match) => match.fullPath,
-    ),
+    // the literal playlist addresses come before playlist/:id: the matcher
+    // takes the first route whose path matches, so a param route declared
+    // first swallows 'create' as a playlist id and the form never opens
     AutoRoute(
       path: "playlist/create",
       page: CreatePlaylistRoute.page,
@@ -176,6 +173,12 @@ class AppRouter extends RootStackRouter {
       path: "playlist/update/:id",
       page: UpdatePlaylistRoute.page,
       title: (context, data) => "Update Playlist",
+      restorationId: (match) => match.fullPath,
+    ),
+    AutoRoute(
+      path: "playlist/:id",
+      page: PlaylistRoute.page,
+      title: (context, data) => "Playlist",
       restorationId: (match) => match.fullPath,
     ),
     AutoRoute(

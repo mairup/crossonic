@@ -179,6 +179,9 @@ List<SingleChildWidget> _appProviders(
   when(() => playlists.removeListener(any())).thenReturn(null);
   when(() => playlists.getPlaylists())
       .thenAnswer((_) async => const Result.ok(<Playlist>[]));
+  // the update page loads the playlist it edits; a missing one is handled
+  when(() => playlists.getPlaylist(any()))
+      .thenAnswer((_) async => const Result.ok(null));
 
   final downloader = MockSongDownloader();
   when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
@@ -272,6 +275,25 @@ Future<RouterConfig> pumpApp(
     }
   }
   return config;
+}
+
+/// Boots the app at [address], the way a browser reload does: the address is
+/// what the page was opened with, and the router resolves it as the initial
+/// route.
+Future<AppRouter> pumpColdBoot(WidgetTester tester, String address) async {
+  final auth = _auth(authenticated: true);
+  final router = AppRouter(
+    authRepository: auth,
+    browserLocation: () => Uri.parse(address),
+  );
+  await pumpApp(
+    tester,
+    auth,
+    router,
+    deepLinkBuilder: router.deepLink,
+    settle: false,
+  );
+  return router;
 }
 
 PageRouteInfo? _findByName(PageRouteInfo route, String name) {
@@ -1066,6 +1088,118 @@ void main() {
 
     expect(router.currentPath, '/home');
     expect(homeStack.stack.map((r) => r.name), [HomeRoute.name]);
+  });
+
+  testWidgets('a cold start at the tree create address opens the form', (
+    tester,
+  ) async {
+    // the create form is a tab child, so its tree address carries the tab
+    // prefix. playlist/:id must not swallow that address: it would open a
+    // playlist whose id is the literal 'create' and show an empty page.
+    final router = await pumpColdBoot(
+      tester,
+      'https://crossonic.mairup.space/home/playlist/create',
+    );
+
+    expect(find.text('Create'), findsOneWidget);
+    expect(router.currentPath, '/home/playlist/create');
+    expect(canonicalWebPath(router.currentPath), '/playlist/create');
+  });
+
+  testWidgets('a cold start at the canonical create address opens the form', (
+    tester,
+  ) async {
+    // the tabless address is the one the app writes to the browser
+    final router = await pumpColdBoot(
+      tester,
+      'https://crossonic.mairup.space/playlist/create',
+    );
+
+    expect(find.text('Create'), findsOneWidget);
+    expect(router.currentPath, '/home/playlist/create');
+  });
+
+  testWidgets('a cold start at the tree update address opens the form', (
+    tester,
+  ) async {
+    final router = await pumpColdBoot(
+      tester,
+      'https://crossonic.mairup.space/home/playlist/update/5',
+    );
+
+    expect(find.text('Update'), findsOneWidget);
+    expect(router.currentPath, '/home/playlist/update/5');
+    expect(canonicalWebPath(router.currentPath), '/playlist/update/5');
+  });
+
+  testWidgets('a cold start at the canonical update address opens the form', (
+    tester,
+  ) async {
+    final router = await pumpColdBoot(
+      tester,
+      'https://crossonic.mairup.space/playlist/update/5',
+    );
+
+    expect(find.text('Update'), findsOneWidget);
+    expect(router.currentPath, '/home/playlist/update/5');
+  });
+
+  testWidgets('in-app navigation to create playlist writes the canonical URL', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+    );
+    await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+
+    router.navigatePath('/home/playlist/create');
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Create'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/playlist/create');
+  });
+
+  testWidgets('browser back and forward move over the create-playlist URL', (
+    tester,
+  ) async {
+    // a pop back to the create form re-reports its canonical address; the
+    // report must leave the form on screen
+    const host = 'https://crossonic.mairup.space';
+    final auth = _auth(authenticated: true);
+    final router = AppRouter(
+      authRepository: auth,
+      browserLocation: () => Uri.parse('$host/playlist/create'),
+    );
+    final config = await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+      settle: false,
+    );
+    expect(find.text('Create'), findsOneWidget);
+
+    // back: leaving the form writes the canonical home address
+    router.navigatePath('/home');
+    await tester.pumpAndSettle();
+    expect(canonicalWebPath(router.currentPath), '/');
+
+    // forward: the browser reports the canonical address as the platform
+    // location, the same parse -> delegate path a real pop takes
+    final parsed = await config.routeInformationParser!.parseRouteInformation(
+      RouteInformation(uri: Uri.parse('$host/playlist/create')),
+    );
+    await config.routerDelegate.setNewRoutePath(parsed);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Create'), findsOneWidget);
+    expect(canonicalWebPath(router.currentPath), '/playlist/create');
   });
 }
 
