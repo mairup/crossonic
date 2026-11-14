@@ -79,6 +79,7 @@ class AppRouter extends RootStackRouter {
       reevaluateListenable: reevaluateListenable,
       clipBehavior: clipBehavior,
       onUnmatched: shareLinkDeepLink,
+      enginePath: () => (browserPath ?? currentBrowserPath)(),
     );
   }
 
@@ -97,10 +98,17 @@ class AppRouter extends RootStackRouter {
       _lastReportedLocation = location;
       return false;
     }
+    // At boot the app first reports its root shell '/'; when the page opened
+    // on a deep link, that report is the app's pre-deep-link state and must
+    // not push — the deep link is the initial route and will write the opened
+    // entry itself.
     final suppressed =
-        canonicalReportIsEngineUrl(location, engine) &&
-        _lastReportedLocation != null &&
-        canonicalReportIsEngineUrl(_lastReportedLocation!, engine);
+        (_lastReportedLocation == null &&
+            canonicalReportIsEngineUrl(location, '/') &&
+            !canonicalReportIsEngineUrl(engine, '/')) ||
+        (canonicalReportIsEngineUrl(location, engine) &&
+            _lastReportedLocation != null &&
+            canonicalReportIsEngineUrl(_lastReportedLocation!, engine));
     if (!suppressed) _lastReportedLocation = location;
     return suppressed;
   }
@@ -651,27 +659,44 @@ class _CanonicalUrlDelegate extends AutoRouterDelegate {
     super.reevaluateListenable,
     super.clipBehavior,
     required this.onUnmatched,
+    required this.enginePath,
   });
 
   final void Function(Uri) onUnmatched;
+  final String? Function() enginePath;
+
+  @override
+  UrlState? get currentConfiguration {
+    // a platform pop (or a boot on a deep link) lands on an entry the app did
+    // not write; the report that writes its serialCount must REPLACE it, so the
+    // forward stack the browser popped back from survives. The signal is the
+    // url state the app is reporting, in canonical form, equal to the engine
+    // path the app is now on: that entry is the one the app is on, so writing
+    // its serialCount overwrites it, never appends a new entry. The base
+    // delegate builds the url state directly from the configuration, so the
+    // replace flag is added here, where the report is restored.
+    final state = urlState;
+    final engine = enginePath();
+    if (engine != null &&
+        canonicalReportIsEngineUrl(state.uri.toString(), engine)) {
+      return state.copyWith(shouldReplace: true);
+    }
+    return state;
+  }
 
   @override
   Future<void> setNewRoutePath(UrlState configuration) async {
-    // the app root is the boot entry: the parser matches the root shell for
-    // '/', so the base delegate's LCA keeps the tab stack where it is and the
-    // app re-reports its own page; report the home tab path instead, which
-    // sets the url state to /home, moves the stack to the home root, and
-    // reports '/' for the entry the engine popped to. The check is the uri
-    // path: the pop arrives with the root shell segment and, in the test
-    // binding, with none.
     if (configuration.uri.path == '/') {
-      return super.setNewRoutePath(
-        UrlState(
-          Uri.parse('/home'),
-          controller.matcher.match('/home')!,
-          pathState: configuration.pathState,
-        ),
-      );
+      // the app root is the boot entry: the parser matches the root shell for
+      // '/', so the base delegate's LCA keeps the tab stack where it is and the
+      // app re-reports its own page; report the home tab path instead, which
+      // sets the url state to /home, moves the stack to the home root, and
+      // reports '/' for the entry the engine popped to. The check is the uri
+      // path: the pop arrives with the root shell segment and, in the test
+      // binding, with none.
+      controller.navigateAll(controller.matcher.match('/home')!);
+      notifyListeners();
+      return SynchronousFuture(null);
     }
     if (!configuration.hasSegments) {
       // the early return is deliberate: super.setNewRoutePath parses the
