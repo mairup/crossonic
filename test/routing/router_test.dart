@@ -1147,12 +1147,21 @@ void main() {
   testWidgets('in-app navigation to create playlist writes the canonical URL', (
     tester,
   ) async {
+    // the address bar is written from the location the router reports: the
+    // report must happen, and its canonical form (what the web URL strategy
+    // puts in the browser) must be the address the reload test boots at
+    const host = 'https://crossonic.mairup.space';
     final auth = _auth(authenticated: true);
     final router = AppRouter(
       authRepository: auth,
-      browserLocation: () => Uri.parse('https://crossonic.mairup.space/'),
+      browserLocation: () => Uri.parse('$host/'),
     );
-    await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
+    final config = await pumpApp(
+      tester,
+      auth,
+      router,
+      deepLinkBuilder: router.deepLink,
+    );
 
     router.navigatePath('/home/playlist/create');
     for (var i = 0; i < 20; i++) {
@@ -1160,37 +1169,50 @@ void main() {
     }
 
     expect(find.text('Create'), findsOneWidget);
-    expect(canonicalWebPath(router.currentPath), '/playlist/create');
+    final reported = config.routeInformationProvider!.value!.uri.path;
+    expect(reported, '/home/playlist/create');
+    expect(canonicalWebPath(reported), '/playlist/create');
   });
 
   testWidgets('browser back and forward move over the create-playlist URL', (
     tester,
   ) async {
-    // a pop back to the create form re-reports its canonical address; the
-    // report must leave the form on screen
+    // the history a browser holds after opening the form from the app root:
+    // a pop to the boot entry must leave the form, and the pop back to the
+    // form's canonical address must restore it
     const host = 'https://crossonic.mairup.space';
     final auth = _auth(authenticated: true);
     final router = AppRouter(
       authRepository: auth,
-      browserLocation: () => Uri.parse('$host/playlist/create'),
+      browserLocation: () => Uri.parse('$host/'),
     );
     final config = await pumpApp(
       tester,
       auth,
       router,
       deepLinkBuilder: router.deepLink,
-      settle: false,
     );
+
+    router.navigatePath('/home/playlist/create');
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.text('Create'), findsOneWidget);
 
-    // back: leaving the form writes the canonical home address
-    router.navigatePath('/home');
+    // back: the browser reports the boot entry as the platform location,
+    // the same parse -> delegate path a real pop takes
+    var parsed = await config.routeInformationParser!.parseRouteInformation(
+      RouteInformation(uri: Uri.parse('$host/')),
+    );
+    await config.routerDelegate.setNewRoutePath(parsed);
     await tester.pumpAndSettle();
+
+    expect(find.text('Create'), findsNothing);
+    expect(router.currentPath, '/home');
     expect(canonicalWebPath(router.currentPath), '/');
 
-    // forward: the browser reports the canonical address as the platform
-    // location, the same parse -> delegate path a real pop takes
-    final parsed = await config.routeInformationParser!.parseRouteInformation(
+    // forward: the browser reports the canonical address the app wrote
+    parsed = await config.routeInformationParser!.parseRouteInformation(
       RouteInformation(uri: Uri.parse('$host/playlist/create')),
     );
     await config.routerDelegate.setNewRoutePath(parsed);
