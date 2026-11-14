@@ -32,22 +32,34 @@ String songShareLink(String songId) => _routeLink("song", songId);
 
 /// Shares the item's internal app link.
 ///
-/// Native builds open the system share sheet. On web there is no reliable
-/// share sheet (navigator.share is gated per browser and per origin, and its
-/// dismissal is invisible to the user), so the link is copied to the clipboard
-/// and shown in a toast: the action always has a visible result on web.
+/// Native builds open the system share sheet. Web has no reliable share sheet
+/// (navigator.share is gated per browser and per origin, and its dismissal is
+/// invisible to the user), and neither does Linux: share_plus has no share
+/// sheet there, its only implementation builds a `mailto:?body=<link>` URI and
+/// hands it to url_launcher, which opens an email compose window or, where the
+/// mailto handler is a browser, nothing usable at all. On both platforms the
+/// link is copied to the clipboard and shown in a toast instead: the action
+/// always has a visible result.
 Future<void> shareItem(BuildContext context, String url) async {
   // a build with no configured app host produces no link, so sharing is a
   // no-op rather than an empty string handed to the sheet
   if (url.isEmpty) return;
-  if (kIsWeb) {
+  if (kIsWeb || defaultTargetPlatform == TargetPlatform.linux) {
     await Clipboard.setData(ClipboardData(text: url));
     if (context.mounted) {
       Toast.show(context, "Link copied: $url");
     }
     return;
   }
-  await SharePlus.instance.share(ShareParams(text: url));
+  // every call site is fire-and-forget, so a failed share sheet must not
+  // surface as an unhandled async error
+  try {
+    await SharePlus.instance.share(ShareParams(text: url));
+  } catch (_) {
+    if (context.mounted) {
+      Toast.show(context, "Could not share the link");
+    }
+  }
 }
 
 String _routeLink(String route, String id) {
