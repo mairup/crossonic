@@ -120,4 +120,22 @@ void main() {
         .thenAnswer((_) async => const Result.error(AppException("not found")));
     expect(await downloader.downloadUriFor('gone'), isNull);
   });
+
+  test('saving a song with unresolvable metadata fails', () async {
+    when(() => repo.getSong('gone'))
+        .thenAnswer((_) async => const Result.error(AppException("not found")));
+    expect(await downloader.saveToDisk(makeSong('gone')), isA<Err>());
+  });
+
+  test(
+    'saving a file is unsupported on a platform with no save handler',
+    () async {
+      when(() => repo.getSong('mp31')).thenAnswer(
+        (_) async => Result.ok(
+          makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+        ),
+      );
+      expect(await downloader.saveToDisk(makeSong('mp31')), isA<Err>());
+    },
+  );
 }

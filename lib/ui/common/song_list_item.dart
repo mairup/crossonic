@@ -49,6 +49,10 @@ class SongListItem extends StatefulWidget {
   final DownloadStatus downloadStatus;
   final bool opaque;
 
+  /// Whether this platform saves downloads as single files instead of keeping
+  /// an offline library. Injectable so both branches are testable off web.
+  final bool webDownload;
+
   final void Function(bool ctrlPressed)? onTap;
   final bool disableGoToAlbum;
   final bool disableGoToArtist;
@@ -78,6 +82,7 @@ class SongListItem extends StatefulWidget {
     this.onRemove,
     this.reorderIndex,
     this.opaque = false,
+    this.webDownload = kIsWeb,
   });
 
   @override
@@ -94,7 +99,10 @@ class _SongListItemState extends State<SongListItem> {
       favoritesRepository: context.read(),
       playbackManager: context.read(),
       song: widget.song,
-      downloader: kIsWeb ? null : context.read<SongDownloader>(),
+      downloader: context.read<SongDownloader>(),
+      // web saves one file to the browser's downloads and keeps no library, so
+      // there is no download state to show
+      trackDownloadStatus: !widget.webDownload,
       disablePlaybackStatus: !widget.showPlaybackStatus,
     );
     viewModel.addListener(_onViewModelChanged);
@@ -220,7 +228,21 @@ class _SongListItemState extends State<SongListItem> {
                       );
                     },
                   ),
-                  if (!kIsWeb)
+                  if (widget.webDownload)
+                    ContextMenuOption(
+                      icon: Icons.download,
+                      title: "Download",
+                      onSelected: () async {
+                        final result = await viewModel.saveToDisk();
+                        if (!context.mounted) return;
+                        toastResult(
+                          context,
+                          result,
+                          successMsg: "Saving '${s.title}'",
+                        );
+                      },
+                    )
+                  else
                     ContextMenuOption(
                       icon: dlStatus == DownloadStatus.downloaded
                           ? Icons.file_download_off

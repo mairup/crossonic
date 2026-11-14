@@ -13,6 +13,7 @@ import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,12 +28,19 @@ class SongListItemViewModel extends ChangeNotifier {
 
   final SongDownloader? _downloader;
 
+  /// Whether this item shows the offline download state. The web client saves
+  /// a single file to the browser's downloads and keeps nothing, so it has no
+  /// state to show.
+  final bool trackDownloadStatus;
+
   bool _favorite = false;
 
   bool get favorite => _favorite;
 
-  DownloadStatus get downloadStatus =>
-      _downloader?.getStatus(song.id) ?? DownloadStatus.none;
+  DownloadStatus get downloadStatus {
+    if (!trackDownloadStatus) return DownloadStatus.none;
+    return _downloader?.getStatus(song.id) ?? DownloadStatus.none;
+  }
 
   String? _currentSongId;
   PlaybackStatus _playbackStatus = PlaybackStatus.stopped;
@@ -45,12 +53,14 @@ class SongListItemViewModel extends ChangeNotifier {
     required this._playbackManager,
     required this.song,
     this._downloader,
+    this.trackDownloadStatus = true,
     bool disablePlaybackStatus = false,
   }) {
     _favoritesRepository.addListener(_updateFavoriteStatus);
 
-    if (_downloader != null) {
-      // downloads are a native feature; the widget passes null on web
+    if (_downloader != null && trackDownloadStatus) {
+      // saving to disk keeps no state, so only an offline library reports
+      // download progress
       _downloader.addListener(_onDownloadStatusChanged);
     }
 
@@ -132,6 +142,19 @@ class SongListItemViewModel extends ChangeNotifier {
       _pendingDownload = true;
     }
     return result;
+  }
+
+  /// Saves the song to the machine as a single file, for the web client: the
+  /// browser's own download UI is the progress and nothing is kept for offline
+  /// playback.
+  Future<Result<void>> saveToDisk() async {
+    final downloader = _downloader;
+    if (downloader == null) {
+      return const Result.error(
+        AppException("Saving files is not supported on this platform"),
+      );
+    }
+    return downloader.saveToDisk(song);
   }
 
   /// True once after a download that this item started has failed

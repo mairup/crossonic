@@ -13,6 +13,7 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -21,6 +22,7 @@ import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:crossonic/utils/save_file.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
@@ -361,5 +363,27 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     return Uri.parse(
       '${_auth.con.baseUri}/rest/${fmt.mode == DownloadMode.stream ? 'stream' : 'download'}${Uri(queryParameters: query)}',
     );
+  }
+
+  /// Saves the song to the machine as a single file, for platforms with no
+  /// offline library: the web client hands the URL to the browser, whose own
+  /// download UI is the progress. Nothing is recorded, so the same song can be
+  /// saved as often as the user asks.
+  Future<Result<void>> saveToDisk(Song song) async {
+    final uri = await downloadUriFor(song.id);
+    if (uri == null) {
+      return Result.error(
+        AppException("Can't download '${song.title}': metadata unavailable"),
+      );
+    }
+    // the extension follows the same rule the URL builder applies, so the name
+    // matches what the server actually serves
+    final mode = determineDownloadMode(song.contentType, song.bitRate).mode;
+    if (!saveFile(uri.toString(), downloadFilename(song, mode))) {
+      return const Result.error(
+        AppException("Saving files is not supported on this platform"),
+      );
+    }
+    return const Result.ok(null);
   }
 }
