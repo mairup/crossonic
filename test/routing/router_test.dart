@@ -181,6 +181,7 @@ List<SingleChildWidget> _appProviders(
       .thenAnswer((_) async => const Result.ok(<Playlist>[]));
 
   final downloader = MockSongDownloader();
+  when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
   when(() => downloader.addListener(any())).thenReturn(null);
   when(() => downloader.removeListener(any())).thenReturn(null);
 

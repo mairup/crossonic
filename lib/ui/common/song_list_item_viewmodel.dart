@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/utils/result.dart';
@@ -24,9 +25,14 @@ class SongListItemViewModel extends ChangeNotifier {
 
   final Song song;
 
+  final SongDownloader? _downloader;
+
   bool _favorite = false;
 
   bool get favorite => _favorite;
+
+  DownloadStatus get downloadStatus =>
+      _downloader?.getStatus(song.id) ?? DownloadStatus.none;
 
   String? _currentSongId;
   PlaybackStatus _playbackStatus = PlaybackStatus.stopped;
@@ -38,9 +44,15 @@ class SongListItemViewModel extends ChangeNotifier {
     required this._favoritesRepository,
     required this._playbackManager,
     required this.song,
+    this._downloader,
     bool disablePlaybackStatus = false,
   }) {
     _favoritesRepository.addListener(_updateFavoriteStatus);
+
+    if (_downloader != null) {
+      // downloads are a native feature; the widget passes null on web
+      _downloader.addListener(_onDownloadStatusChanged);
+    }
 
     if (!disablePlaybackStatus) {
       _currentSubscription = _playbackManager.queue.current.listen((current) {
@@ -110,9 +122,40 @@ class SongListItemViewModel extends ChangeNotifier {
     _playbackManager.queue.add(song, priority);
   }
 
+  bool _pendingDownload = false;
+  bool _downloadFailed = false;
+
+  Future<Result<void>> toggleDownload() async {
+    if (_downloader == null) return const Result.ok(null);
+    final result = await _downloader.toggleDownload(song);
+    if (result is Ok && downloadStatus == DownloadStatus.enqueued) {
+      _pendingDownload = true;
+    }
+    return result;
+  }
+
+  /// True once after a download that this item started has failed
+  /// (e.g. the server-side transcode); the widget surfaces a toast.
+  bool consumeDownloadFailure() {
+    if (!_downloadFailed) return false;
+    _downloadFailed = false;
+    return true;
+  }
+
+  void _onDownloadStatusChanged() {
+    // a download that was enqueued and vanished without leaving a file
+    // behind: the transcode failed on the server
+    if (_pendingDownload && downloadStatus == DownloadStatus.none) {
+      _pendingDownload = false;
+      _downloadFailed = true;
+      notifyListeners();
+    }
+  }
+
   @override
   void dispose() {
     _favoritesRepository.removeListener(_updateFavoriteStatus);
+    _downloader?.removeListener(_onDownloadStatusChanged);
     _currentSubscription?.cancel();
     _statusSubscription?.cancel();
     super.dispose();

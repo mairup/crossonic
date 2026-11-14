@@ -13,9 +13,14 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
+import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/exceptions.dart';
+import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
@@ -29,6 +34,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   final db.Database _db;
   final AuthRepository _auth;
   final SubsonicService _subsonic;
+  final SubsonicRepository _subsonicRepo;
 
   final Map<String, DownloadStatus> _downloadStatus = {};
 
@@ -36,6 +42,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     required this._db,
     required this._auth,
     required this._subsonic,
+    required this._subsonicRepo,
   });
 
   String? _dir;
@@ -146,6 +153,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
                 .get())
             .toSet();
 
+    // songs requested individually from the song context menu
+    songIds.addAll(
+      (await _db.managers.songDownloadTable.get())
+          .map((r) => r.songId)
+          .toSet(),
+    );
+
     final records = await FileDownloader().database.allRecords(
       group: _taskGroup,
     );
@@ -190,23 +204,32 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       );
     }
 
-    final tasks = songIds.map(
-      (id) => DownloadTask(
-        group: _taskGroup,
-        url: _downloadUri(id).toString(),
-        httpRequestMethod: "GET",
-        allowPause: true,
-        baseDirectory: BaseDirectory.applicationSupport,
-        directory: "downloaded_songs",
-        filename: id,
-        requiresWiFi: true,
-        taskId: id,
-        updates: Updates.status,
-        retries: 5,
-      ),
-    );
+    final tasks = <DownloadTask>[];
+    for (final id in songIds) {
+      final uri = await downloadUriFor(id);
+      // a song whose metadata can't be resolved this round is skipped;
+      // the next update() retries it
+      if (uri == null) {
+        continue;
+      }
+      tasks.add(
+        DownloadTask(
+          group: _taskGroup,
+          url: uri.toString(),
+          httpRequestMethod: "GET",
+          allowPause: true,
+          baseDirectory: BaseDirectory.applicationSupport,
+          directory: "downloaded_songs",
+          filename: id,
+          requiresWiFi: true,
+          taskId: id,
+          updates: Updates.status,
+          retries: 5,
+        ),
+      );
+    }
 
-    final result = await FileDownloader().enqueueAll(tasks.toList());
+    final result = await FileDownloader().enqueueAll(tasks);
     _downloadStatus.addEntries(
       songIds.indexed
           .where((i) => result[i.$1] && !_downloadStatus.containsKey(i.$2))
@@ -225,6 +248,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       case TaskStatus.complete:
         _downloadStatus[status.task.taskId] = DownloadStatus.downloaded;
       case TaskStatus.notFound || TaskStatus.failed || TaskStatus.canceled:
+        // a failed transcode must not leave a partial file behind;
+        // download files are keyed by taskId
+        _deletePartialFile(status.task.taskId);
         _downloadStatus.remove(status.task.taskId);
       case TaskStatus.waitingToRetry || TaskStatus.paused:
         _downloadStatus[status.task.taskId] = DownloadStatus.enqueued;
@@ -232,6 +258,66 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (previousStatus != _downloadStatus[status.task.taskId]) {
       notifyListeners();
     }
+  }
+
+  void _deletePartialFile(String taskId) {
+    if (_dir == null) return;
+    final file = File(path.join(_dir!, taskId));
+    if (file.existsSync()) {
+      Log.trace("deleting partial download for song $taskId");
+      unawaited(file.delete());
+    }
+  }
+
+  Future<Result<void>> toggleDownload(Song song) async {
+    if (kIsWeb) return const Result.ok(null);
+    final row = await _db.managers.songDownloadTable
+        .filter((f) => f.songId(song.id))
+        .getSingleOrNull();
+    if (row != null) {
+      await _db.managers.songDownloadTable
+          .filter((f) => f.songId(song.id))
+          .delete();
+      await FileDownloader().cancelTaskWithId(song.id);
+      await FileDownloader().database.deleteRecordWithId(song.id);
+      final file = File(path.join(_dir!, song.id));
+      if (file.existsSync()) {
+        await file.delete();
+      }
+      _downloadStatus.remove(song.id);
+      notifyListeners();
+      return const Result.ok(null);
+    }
+    final uri = await downloadUriFor(song.id);
+    if (uri == null) {
+      return Result.error(
+        AppException("Can't download '${song.title}': metadata unavailable"),
+      );
+    }
+    await _db.managers.songDownloadTable.create(
+      (o) => o(songId: song.id, added: DateTime.now()),
+    );
+    final enqueued = await FileDownloader().enqueue(
+      DownloadTask(
+        group: _taskGroup,
+        url: uri.toString(),
+        httpRequestMethod: "GET",
+        allowPause: true,
+        baseDirectory: BaseDirectory.applicationSupport,
+        directory: "downloaded_songs",
+        filename: song.id,
+        requiresWiFi: true,
+        taskId: song.id,
+        updates: Updates.status,
+        retries: 5,
+      ),
+    );
+    if (!enqueued) {
+      return const Result.error(AppException("Failed to schedule download"));
+    }
+    _downloadStatus[song.id] = DownloadStatus.enqueued;
+    notifyListeners();
+    return const Result.ok(null);
   }
 
   Future<void> clear() async {
@@ -250,12 +336,30 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     notifyListeners();
   }
 
-  Uri _downloadUri(String id) {
-    final query = _subsonic.generateQuery({
-      "id": [id],
-    }, _auth.con.auth);
+  /// Builds the download URL for a song. FLAC sources are transcoded
+  /// server-side to mp3 at 320 kbps (the highest the server produces on the
+  /// fly); every other source is fetched as the original file so nothing is
+  /// re-encoded needlessly. Returns null when the song metadata can't be
+  /// resolved from the server.
+  Future<Uri?> downloadUriFor(String id) async {
+    final result = await _subsonicRepo.getSong(id);
+    switch (result) {
+      case Err():
+        Log.debug("can't resolve metadata for song $id");
+        return null;
+      case Ok():
+    }
+    final song = result.value;
+    final fmt = determineDownloadMode(song.contentType, song.bitRate);
+    final query = _subsonic.generateQuery(
+      {
+        "id": [id],
+        ...fmt.params.map((k, v) => MapEntry(k, [v])),
+      },
+      _auth.con.auth,
+    );
     return Uri.parse(
-      '${_auth.con.baseUri}/rest/download${Uri(queryParameters: query)}',
+      '${_auth.con.baseUri}/rest/${fmt.mode == DownloadMode.stream ? 'stream' : 'download'}${Uri(queryParameters: query)}',
     );
   }
 }

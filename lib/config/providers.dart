@@ -123,6 +123,7 @@ Future<List<SingleChildWidget>> createProviders({
     db: database,
     auth: authRepository,
     subsonic: subsonicService,
+    subsonicRepo: subsonicRepository,
   );
   if (!kIsWeb) {
     await songDownloader.init();

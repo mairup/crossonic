@@ -24,6 +24,7 @@ import 'package:crossonic/data/services/database/tables/priority_queue.dart';
 import 'package:crossonic/data/services/database/tables/queue.dart';
 import 'package:crossonic/data/services/database/tables/queue_song.dart';
 import 'package:crossonic/data/services/database/tables/scrobble.dart';
+import 'package:crossonic/data/services/database/tables/song_download.dart';
 import 'package:crossonic/data/services/database/tables/song_table.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/extensions/json1.dart';
@@ -49,13 +50,14 @@ part 'database.g.dart';
     QueueTable,
     QueueSongTable,
     PriorityQueueSongTable,
+    SongDownloadTable,
   ],
 )
 class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -149,6 +151,9 @@ class Database extends _$Database {
             },
             from11To12: (m, schema) async {
               await m.createIndex(logMessageSessionIndex);
+            },
+            from12To13: (m, schema) async {
+              await m.createTable(schema.songDownload);
             },
           ),
         ),

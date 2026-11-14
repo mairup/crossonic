@@ -23,6 +23,7 @@ import 'package:crossonic/utils/format.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/result_toast.dart';
 import 'package:crossonic/utils/share_link.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -93,12 +94,21 @@ class _SongListItemState extends State<SongListItem> {
       favoritesRepository: context.read(),
       playbackManager: context.read(),
       song: widget.song,
+      downloader: kIsWeb ? null : context.read<SongDownloader>(),
       disablePlaybackStatus: !widget.showPlaybackStatus,
     );
+    viewModel.addListener(_onViewModelChanged);
+  }
+
+  void _onViewModelChanged() {
+    if (viewModel.consumeDownloadFailure() && mounted) {
+      Toast.show(context, "Download of '${widget.song.title}' failed");
+    }
   }
 
   @override
   void dispose() {
+    viewModel.removeListener(_onViewModelChanged);
     viewModel.dispose();
     super.dispose();
   }
@@ -119,6 +129,11 @@ class _SongListItemState extends State<SongListItem> {
         }
         final reorderable =
             widget.enableLongPressReorder && widget.reorderIndex != null;
+        // playlist downloads report their status from the parent widget;
+        // single-track downloads track it in the view model
+        final dlStatus = widget.downloadStatus != DownloadStatus.none
+            ? widget.downloadStatus
+            : viewModel.downloadStatus;
         final item = ClickableListItemWithContextMenu(
           title: widget.song.title,
           titleBold: viewModel.playbackStatus != null,
@@ -151,7 +166,7 @@ class _SongListItemState extends State<SongListItem> {
                 }
               : null,
           isFavorite: viewModel.favorite,
-          downloadStatus: widget.downloadStatus,
+          downloadStatus: dlStatus,
           options: widget.editMode
               ? const []
               : [
@@ -205,6 +220,20 @@ class _SongListItemState extends State<SongListItem> {
                       );
                     },
                   ),
+                  if (!kIsWeb)
+                    ContextMenuOption(
+                      icon: dlStatus == DownloadStatus.downloaded
+                          ? Icons.file_download_off
+                          : Icons.download,
+                      title: dlStatus == DownloadStatus.downloaded
+                          ? "Remove download"
+                          : "Download",
+                      onSelected: () async {
+                        final result = await viewModel.toggleDownload();
+                        if (!context.mounted) return;
+                        toastResult(context, result);
+                      },
+                    ),
                   ContextMenuOption(
                     icon: Icons.share,
                     title: "Share",
