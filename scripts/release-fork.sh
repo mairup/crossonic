@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Crossonic fork release pipeline. DEPLOYMENTS ARE NOT AUTOMATED (user rule
 # 2026-11-10): there is no timer on any host. An agent runs
-#   bash scripts/release-fork.sh [--dry-run]
-# on command, from an agent host (nab9; g14 only while it is up), with `dev`
-# checked out in the clone (the release service runs the script from dev HEAD).
+#   CROSSONIC_REPO=~/www/crossonic-pipeline bash scripts/release-fork.sh [--dry-run]
+# on command, from an agent host (nab9; g14 only while it is up), in the
+# dedicated pipeline worktree — a detached checkout the pipeline owns. Coding
+# sessions work in ~/Documents/Projects/crossonic; their uncommitted files never
+# reach this pipeline, and the pipeline never checks a branch out from under them.
 # The script is still the single deploy path and resolves its own toolchain, so
 # it does not hardcode one host's SDK layout.
 #
@@ -136,12 +138,9 @@ preflight() {
 preflight
 
 cd "$REPO" || { log "FATAL: no $REPO"; exit 1; }
-# The script is read from whatever copy is on disk and it checks out dev then
-# main while it runs, so leave the clone on the branch the operator started
-# from: otherwise the next `bash scripts/release-fork.sh` from this clone runs
-# main's older copy (no toolchain resolution) and dies in the gate.
-START_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-trap 'git -C "$REPO" checkout -q "$START_BRANCH" 2>/dev/null || true' EXIT
+# This clone is a dedicated pipeline worktree checked out detached: it owns no
+# branch, so the sync below moves HEAD commit by commit without ever touching a
+# branch a coding session has checked out, and there is no branch to restore on exit.
 if ! git diff --quiet || ! git diff --cached --quiet; then
   log "FATAL: dirty working tree — aborting"
   notify "⚠️ crossonic release pipeline aborted: dirty working tree in $REPO"
@@ -365,7 +364,7 @@ PY
 }
 
 deploy_dev_web() { # dev: crossonic.mairup.space (crossonic-dev container :4535)
-  git checkout -q dev && git reset -q --hard origin/dev || { log "FATAL: sync to origin/dev failed"; return 1; }
+  git checkout -q --detach origin/dev || { log "FATAL: sync to origin/dev failed"; return 1; }
   gate "$APP_HOST_DEV" || return 1
   VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: //')
   deploy_web_to "$DEV_DEPLOY" "$DEV_SHA" "https://crossonic.mairup.space/" last_dev dev "podman-compose@crossonic-dev.service" 4535 "$APP_HOST_DEV"
@@ -475,7 +474,7 @@ PY
 
 [ "$NEED_DEV" -eq 1 ] && { deploy_dev_web || exit 1; }
 
-git checkout -q main && git reset -q --hard origin/main || { log "FATAL: sync to origin/main failed"; exit 1; }
+git checkout -q --detach origin/main || { log "FATAL: sync to origin/main failed"; exit 1; }
 VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: //')
 
 if [ "$NEED_WEB" -eq 1 ]; then
