@@ -10,14 +10,18 @@ import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_menu_options.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
 import 'package:crossonic/utils/app_host.dart';
-import 'package:flutter/widgets.dart';
+import 'package:crossonic/utils/exceptions.dart';
+import 'package:crossonic/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:rxdart/rxdart.dart';
 
@@ -34,6 +38,8 @@ class MockPlayerManager extends Mock implements PlayerManager {}
 
 class MockQueueManager extends Mock implements QueueManager {}
 
+class MockSongDownloader extends Mock implements SongDownloader {}
+
 // Captures what shareItem hands to the platform. Extends (not implements)
 // SharePlatform so the plugin platform-interface token stays valid.
 class FakeSharePlatform extends SharePlatform {
@@ -46,7 +52,7 @@ class FakeSharePlatform extends SharePlatform {
   }
 }
 
-Song makeSong(String id) => Song(
+Song makeSong(String id, {String? contentType}) => Song(
   id: id,
   coverId: 'c',
   title: 'T',
@@ -63,7 +69,7 @@ Song makeSong(String id) => Song(
   fallbackGain: null,
   originalDate: null,
   releaseDate: null,
-  contentType: null,
+  contentType: contentType,
   sampleRate: null,
   bitDepth: null,
   bitRate: null,
@@ -82,6 +88,7 @@ void main() {
   late MockPlaybackManager playback;
   late MockPlayerManager player;
   late MockQueueManager queue;
+  late MockSongDownloader downloader;
   late FakeSharePlatform sharePlatform;
 
   late BehaviorSubject<Song?> currentSubject;
@@ -94,6 +101,7 @@ void main() {
     registerFallbackValue(makeSong(''));
     registerFallbackValue(Duration.zero);
     registerFallbackValue(ShareParams(text: 'x'));
+    registerFallbackValue(downloadChoices(makeSong('fallback')).first);
   });
 
   setUp(() {
@@ -101,6 +109,7 @@ void main() {
     playback = MockPlaybackManager();
     player = MockPlayerManager();
     queue = MockQueueManager();
+    downloader = MockSongDownloader();
     sharePlatform = FakeSharePlatform();
 
     currentSubject = BehaviorSubject<Song?>.seeded(null);
@@ -148,22 +157,38 @@ void main() {
   NowPlayingViewModel buildViewModel() => NowPlayingViewModel(
     favoritesRepository: favorites,
     playbackManager: playback,
+    downloader: downloader,
   );
 
   Future<List<ContextMenuOption>> menuFor(
     WidgetTester tester,
-    NowPlayingViewModel vm,
-  ) async {
+    NowPlayingViewModel vm, {
+    bool webDownload = false,
+  }) async {
     BuildContext? captured;
     await tester.pumpWidget(
-      Builder(
-        builder: (context) {
-          captured = context;
-          return const SizedBox();
-        },
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              captured = context;
+              return const SizedBox();
+            },
+          ),
+        ),
       ),
     );
-    return getNowPlayingMenuOptions(captured!, vm);
+    return getNowPlayingMenuOptions(
+      captured!,
+      vm,
+      webDownload: webDownload,
+    );
+  }
+
+  void setSize(WidgetTester tester, Size size) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
   }
 
   testWidgets('the now-playing menu offers Share for the current track', (
@@ -199,5 +224,139 @@ void main() {
     final options = await menuFor(tester, vm);
     expect(options.map((o) => o.title).contains("Share"), false);
     expect(sharePlatform.shared, null);
+  });
+
+  testWidgets('web offers Download between Add to playlist and Share', (
+    tester,
+  ) async {
+    currentSubject.add(makeSong('s1'));
+    final vm = buildViewModel();
+
+    final titles = (await menuFor(
+      tester,
+      vm,
+      webDownload: true,
+    )).map((o) => o.title).toList();
+
+    expect(titles.contains("Download"), true);
+    // Same position as in the song rows: after Add to playlist, before Share.
+    expect(titles.indexOf("Download"), titles.indexOf("Add to playlist") + 1);
+    expect(titles.indexOf("Download") < titles.indexOf("Share"), true);
+  });
+
+  testWidgets('native now-playing menu gains no download entry', (
+    tester,
+  ) async {
+    currentSubject.add(makeSong('s1'));
+    final vm = buildViewModel();
+
+    final titles = (await menuFor(
+      tester,
+      vm,
+      webDownload: false,
+    )).map((o) => o.title).toList();
+
+    // native keeps the offline library on the song rows; now-playing is
+    // unchanged there in this change
+    expect(titles.contains("Download"), false);
+    expect(titles.contains("Save to Downloads…"), false);
+    expect(titles.contains("Remove download"), false);
+  });
+
+  testWidgets('web offers no Download entry while nothing is playing', (
+    tester,
+  ) async {
+    final vm = buildViewModel();
+
+    final titles = (await menuFor(
+      tester,
+      vm,
+      webDownload: true,
+    )).map((o) => o.title).toList();
+
+    expect(titles.contains("Download"), false);
+  });
+
+  testWidgets('Download saves one file and reports the save started', (
+    tester,
+  ) async {
+    final song = makeSong('s1');
+    currentSubject.add(song);
+    final vm = buildViewModel();
+    when(() => downloader.saveToDisk(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+
+    final options = await menuFor(tester, vm, webDownload: true);
+    options.firstWhere((o) => o.title == "Download").onSelected!();
+    await tester.pumpAndSettle();
+
+    final saved = verify(() => downloader.saveToDisk(captureAny()))
+        .captured
+        .single as Song;
+    expect(saved.id, 's1');
+    // one file, no offline state: the row's toggle must stay untouched
+    verifyNever(() => downloader.saveWithChoice(any(), any(),
+        onProgress: any(named: 'onProgress'),
+        cancellation: any(named: 'cancellation')));
+    verifyNever(() => downloader.toggleDownload(any()));
+    expect(find.text("Saving 'T'"), findsOneWidget);
+    expect(find.text('Remove download'), findsNothing);
+  });
+
+  testWidgets('the failure message of a download is shown as it is', (
+    tester,
+  ) async {
+    currentSubject.add(makeSong('s1'));
+    final vm = buildViewModel();
+    when(() => downloader.saveToDisk(any())).thenAnswer(
+      (_) async => const Result.error(AppException('server said no')),
+    );
+
+    final options = await menuFor(tester, vm, webDownload: true);
+    options.firstWhere((o) => o.title == "Download").onSelected!();
+    await tester.pumpAndSettle();
+
+    expect(find.text('server said no'), findsOneWidget);
+  });
+
+  testWidgets('a FLAC track asks for the format before anything is saved', (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final song = makeSong('s1', contentType: 'audio/flac');
+    currentSubject.add(song);
+    final vm = buildViewModel();
+    when(
+      () => downloader.saveWithChoice(
+        any(),
+        any(),
+        onProgress: any(named: 'onProgress'),
+        cancellation: any(named: 'cancellation'),
+      ),
+    ).thenAnswer((_) async => const Result<String>.ok(''));
+
+    final options = await menuFor(tester, vm, webDownload: true);
+    options.firstWhere((o) => o.title == "Download").onSelected!();
+    await tester.pumpAndSettle();
+
+    expect(find.text('FLAC'), findsOneWidget);
+    expect(find.text('MP3 320'), findsOneWidget);
+    verifyNever(() => downloader.saveToDisk(any()));
+
+    await tester.tap(find.text('MP3 320'));
+    await tester.pumpAndSettle();
+
+    final captured = verify(
+      () => downloader.saveWithChoice(
+        captureAny(),
+        captureAny(),
+        onProgress: any(named: 'onProgress'),
+        cancellation: any(named: 'cancellation'),
+      ),
+    ).captured;
+    expect((captured[0] as Song).id, 's1');
+    expect((captured[1] as DownloadChoice).label, 'MP3 320');
+    expect(find.text('Saved MP3 320'), findsOneWidget);
+    verifyNever(() => downloader.toggleDownload(any()));
   });
 }

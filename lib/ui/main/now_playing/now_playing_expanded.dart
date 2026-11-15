@@ -68,7 +68,7 @@ class NowPlayingExpanded extends StatelessWidget {
                       options: getNowPlayingMenuOptions(
                         context,
                         _viewModel,
-                        _panelController,
+                        panelController: _panelController,
                       ),
                       child: CoverArtDecorated(
                         coverId: _viewModel.coverId,
@@ -78,7 +78,7 @@ class NowPlayingExpanded extends StatelessWidget {
                         menuOptions: getNowPlayingMenuOptions(
                           context,
                           _viewModel,
-                          _panelController,
+                          panelController: _panelController,
                         ),
                       ),
                     ),

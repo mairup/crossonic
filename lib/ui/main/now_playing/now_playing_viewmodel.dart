@@ -11,8 +11,12 @@ import 'dart:async';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue.dart';
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/utils/download_cancellation.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rxdart/rxdart.dart';
@@ -20,6 +24,11 @@ import 'package:rxdart/rxdart.dart';
 class NowPlayingViewModel extends ChangeNotifier {
   final FavoritesRepository _favoritesRepository;
   final PlaybackManager _playbackManager;
+
+  /// Saves the current song to the machine as a single file. The web client
+  /// keeps nothing for offline playback, so it only needs the transfer.
+  final SongDownloader? _downloader;
+
   late final StreamSubscription _currentSongSubscription;
   late final StreamSubscription _playbackStatusSubscription;
   late final StreamSubscription _loopSubscription;
@@ -75,6 +84,7 @@ class NowPlayingViewModel extends ChangeNotifier {
   NowPlayingViewModel({
     required this._favoritesRepository,
     required this._playbackManager,
+    this._downloader,
   }) {
     _favoritesRepository.addListener(_onFavoriteChanged);
     _currentSongSubscription = _playbackManager.queue.current.listen(
@@ -149,6 +159,48 @@ class NowPlayingViewModel extends ChangeNotifier {
   void addToQueue(bool priority) {
     if (_song == null) return;
     _playbackManager.queue.add(_song!, priority);
+  }
+
+  /// Saves the current song to the machine as a single file, for the web
+  /// client: the browser's own download UI is the progress and nothing is kept
+  /// for offline playback.
+  Future<Result<void>> saveToDisk() async {
+    final downloader = _downloader;
+    if (downloader == null) {
+      return const Result.error(
+        AppException("Saving files is not supported on this platform"),
+      );
+    }
+    final song = _song;
+    if (song == null) {
+      return const Result.error(AppException("No song is playing"));
+    }
+    return downloader.saveToDisk(song);
+  }
+
+  /// Saves the current song in [choice]'s format through the shared transfer
+  /// path the download chooser drives.
+  Future<Result<String>> saveChoice(
+    DownloadChoice choice, {
+    DownloadProgress? onProgress,
+    DownloadCancellation? cancellation,
+  }) async {
+    final downloader = _downloader;
+    if (downloader == null) {
+      return const Result.error(
+        AppException("Saving files is not supported on this platform"),
+      );
+    }
+    final song = _song;
+    if (song == null) {
+      return const Result.error(AppException("No song is playing"));
+    }
+    return downloader.saveWithChoice(
+      song,
+      choice,
+      onProgress: onProgress,
+      cancellation: cancellation,
+    );
   }
 
   Timer? _positionTimer;

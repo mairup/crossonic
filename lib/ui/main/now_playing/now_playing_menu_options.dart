@@ -7,23 +7,30 @@
  */
 
 import 'package:auto_route/auto_route.dart';
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/common/dialogs/add_to_playlist.dart';
 import 'package:crossonic/ui/common/dialogs/chooser.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
+import 'package:crossonic/ui/common/download_chooser.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:crossonic/utils/result_toast.dart';
 import 'package:crossonic/utils/share_link.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sliding_up_panel/sliding_up_panel.dart';
 
 List<ContextMenuOption> getNowPlayingMenuOptions(
   BuildContext context,
-  NowPlayingViewModel viewModel, [
+  NowPlayingViewModel viewModel, {
   PanelController? panelController,
-]) => [
+  // the web client saves one file to the browser's downloads; native keeps the
+  // offline library instead, so the entry only exists there
+  bool webDownload = kIsWeb,
+}) => [
   ContextMenuOption(
     title: "Add to priority queue",
     onSelected: () {
@@ -62,6 +69,12 @@ List<ContextMenuOption> getNowPlayingMenuOptions(
     },
     icon: Icons.playlist_add,
   ),
+  if (webDownload && viewModel.song != null)
+    ContextMenuOption(
+      title: "Download",
+      icon: Icons.download,
+      onSelected: () => _saveToDisk(context, viewModel),
+    ),
   if (viewModel.song != null)
     ContextMenuOption(
       title: "Share",
@@ -103,3 +116,36 @@ List<ContextMenuOption> getNowPlayingMenuOptions(
     },
   ),
 ];
+
+/// Saves the current song as one file, exactly the way a song row does: a song
+/// with more than one format on offer (a FLAC source) opens the format chooser,
+/// everything else saves in one press.
+Future<void> _saveToDisk(
+  BuildContext context,
+  NowPlayingViewModel viewModel,
+) async {
+  final song = viewModel.song;
+  if (song == null) return;
+  final choices = downloadChoices(song);
+  if (choices.length == 1) {
+    final result = await viewModel.saveToDisk();
+    if (!context.mounted) return;
+    // the browser's own download UI is the only progress there is, so this
+    // reports that a save started, not that the file landed
+    toastResult(context, result, successMsg: "Saving '${song.title}'");
+    return;
+  }
+  final saved = await DownloadChooser.show(
+    context,
+    title: song.title,
+    choices: choices,
+    transfer: (choice, {onProgress, cancellation}) => viewModel.saveChoice(
+      choice,
+      onProgress: onProgress,
+      cancellation: cancellation,
+    ),
+  );
+  if (saved != null && context.mounted) {
+    Toast.show(context, "Saved ${saved.label}");
+  }
+}

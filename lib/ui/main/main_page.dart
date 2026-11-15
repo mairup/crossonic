@@ -52,6 +52,7 @@ class _MainPageState extends State<MainPage> {
     _nowPlayingViewModel = NowPlayingViewModel(
       playbackManager: context.read(),
       favoritesRepository: context.read(),
+      downloader: context.read(),
     );
     _layoutModeManager = LayoutModeManager();
   }
