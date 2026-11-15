@@ -255,22 +255,22 @@ void main() {
     verifyNoSave();
   });
 
-  testWidgets('desktop keeps the offline download entry', (tester) async {
+  testWidgets('desktop Download saves a file instead of touching the offline '
+      'library', (tester) async {
     await onDesktop(() async {
       final song = makeSong('s1');
-      when(() => downloader.toggleDownload(any()))
-          .thenAnswer((_) async => const Result.ok(null));
+      stubSave(const Result<String>.ok('/home/mai/Music/song.mp3'));
       await pumpItem(tester, song, webDownload: false);
       await openMenu(tester);
-      expect(find.text('Download'), findsOneWidget);
-      expect(find.text('Remove download'), findsNothing);
       await tester.tap(find.text('Download'));
       await tester.pumpAndSettle();
-      verify(() => downloader.toggleDownload(song)).called(1);
+      expect(savedCalls().length, 2);
+      verifyNever(() => downloader.toggleDownload(any()));
+      expect(find.text('Saved MP3'), findsOneWidget);
     });
   });
 
-  testWidgets('desktop shows the offline toggle and Save to Downloads together', (
+  testWidgets('desktop offers one Download and no offline toggle', (
     tester,
   ) async {
     await onDesktop(() async {
@@ -278,11 +278,12 @@ void main() {
       await pumpItem(tester, song, webDownload: false);
       await openMenu(tester);
       expect(find.text('Download'), findsOneWidget);
-      expect(find.text('Save to Downloads…'), findsOneWidget);
+      expect(find.text('Save to Downloads…'), findsNothing);
+      expect(find.text('Remove download'), findsNothing);
     });
   });
 
-  testWidgets('Save to Downloads saves through the downloader and toasts the saved file', (
+  testWidgets('a download saves through the downloader and toasts the saved file', (
     tester,
   ) async {
     await onDesktop(() async {
@@ -290,7 +291,7 @@ void main() {
       stubSave(const Result<String>.ok('/home/mai/Music/Artist - Song s1.mp3'));
       await pumpItem(tester, song, webDownload: false);
       await openMenu(tester);
-      await tester.tap(find.text('Save to Downloads…'));
+      await tester.tap(find.text('Download'));
       await tester.pumpAndSettle();
       expect(savedCalls().length, 2);
       verifyNever(() => downloader.toggleDownload(any()));
@@ -304,7 +305,7 @@ void main() {
       stubSave(const Result<String>.error(CanceledException()));
       await pumpItem(tester, song, webDownload: false);
       await openMenu(tester);
-      await tester.tap(find.text('Save to Downloads…'));
+      await tester.tap(find.text('Download'));
       await tester.pumpAndSettle();
       // no toast claiming success, no error toast for a closed dialog
       expect(find.text('Saved MP3'), findsNothing);
@@ -324,7 +325,7 @@ void main() {
       );
       await pumpItem(tester, song, webDownload: false);
       await openMenu(tester);
-      await tester.tap(find.text('Save to Downloads…'));
+      await tester.tap(find.text('Download'));
       await tester.pumpAndSettle();
       expect(
         find.text("Can't download 'Song s1': metadata unavailable"),
@@ -342,7 +343,7 @@ void main() {
     });
   });
 
-  testWidgets('desktop offers Remove download for a downloaded song', (
+  testWidgets('a downloaded song still offers the one Download on desktop', (
     tester,
   ) async {
     await onDesktop(() async {
@@ -351,8 +352,8 @@ void main() {
           .thenReturn(DownloadStatus.downloaded);
       await pumpItem(tester, song, webDownload: false);
       await openMenu(tester);
-      expect(find.text('Remove download'), findsOneWidget);
-      expect(find.text('Download'), findsNothing);
+      expect(find.text('Download'), findsOneWidget);
+      expect(find.text('Remove download'), findsNothing);
     });
   });
 

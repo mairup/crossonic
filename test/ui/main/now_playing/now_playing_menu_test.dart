@@ -162,9 +162,8 @@ void main() {
 
   Future<List<ContextMenuOption>> menuFor(
     WidgetTester tester,
-    NowPlayingViewModel vm, {
-    bool webDownload = false,
-  }) async {
+    NowPlayingViewModel vm,
+  ) async {
     BuildContext? captured;
     await tester.pumpWidget(
       MaterialApp(
@@ -178,11 +177,7 @@ void main() {
         ),
       ),
     );
-    return getNowPlayingMenuOptions(
-      captured!,
-      vm,
-      webDownload: webDownload,
-    );
+    return getNowPlayingMenuOptions(captured!, vm);
   }
 
   void setSize(WidgetTester tester, Size size) {
@@ -226,53 +221,39 @@ void main() {
     expect(sharePlatform.shared, null);
   });
 
-  testWidgets('web offers Download between Add to playlist and Share', (
-    tester,
-  ) async {
+  testWidgets('the now-playing menu offers one Download between Add to '
+      'playlist and Share', (tester) async {
     currentSubject.add(makeSong('s1'));
     final vm = buildViewModel();
 
-    final titles = (await menuFor(
-      tester,
-      vm,
-      webDownload: true,
-    )).map((o) => o.title).toList();
+    final titles = (await menuFor(tester, vm)).map((o) => o.title).toList();
 
-    expect(titles.contains("Download"), true);
+    expect(titles.where((t) => t == "Download").length, 1);
     // Same position as in the song rows: after Add to playlist, before Share.
     expect(titles.indexOf("Download"), titles.indexOf("Add to playlist") + 1);
     expect(titles.indexOf("Download") < titles.indexOf("Share"), true);
-  });
-
-  testWidgets('native now-playing menu gains no download entry', (
-    tester,
-  ) async {
-    currentSubject.add(makeSong('s1'));
-    final vm = buildViewModel();
-
-    final titles = (await menuFor(
-      tester,
-      vm,
-      webDownload: false,
-    )).map((o) => o.title).toList();
-
-    // native keeps the offline library on the song rows; now-playing is
-    // unchanged there in this change
-    expect(titles.contains("Download"), false);
     expect(titles.contains("Save to Downloads…"), false);
     expect(titles.contains("Remove download"), false);
   });
 
-  testWidgets('web offers no Download entry while nothing is playing', (
+  testWidgets('native now-playing menu offers the same single Download', (
     tester,
   ) async {
+    currentSubject.add(makeSong('s1'));
     final vm = buildViewModel();
 
-    final titles = (await menuFor(
-      tester,
-      vm,
-      webDownload: true,
-    )).map((o) => o.title).toList();
+    final titles = (await menuFor(tester, vm)).map((o) => o.title).toList();
+
+    // the menu is platform independent now: native saves the same one file
+    expect(titles.where((t) => t == "Download").length, 1);
+    expect(titles.contains("Save to Downloads…"), false);
+    expect(titles.contains("Remove download"), false);
+  });
+
+  testWidgets('no Download entry while nothing is playing', (tester) async {
+    final vm = buildViewModel();
+
+    final titles = (await menuFor(tester, vm)).map((o) => o.title).toList();
 
     expect(titles.contains("Download"), false);
   });
@@ -292,7 +273,7 @@ void main() {
       ),
     ).thenAnswer((_) async => const Result<String>.ok(''));
 
-    final options = await menuFor(tester, vm, webDownload: true);
+    final options = await menuFor(tester, vm);
     options.firstWhere((o) => o.title == "Download").onSelected!();
     await tester.pumpAndSettle();
 
@@ -328,7 +309,7 @@ void main() {
       (_) async => const Result.error(AppException('server said no')),
     );
 
-    final options = await menuFor(tester, vm, webDownload: true);
+    final options = await menuFor(tester, vm);
     options.firstWhere((o) => o.title == "Download").onSelected!();
     await tester.pumpAndSettle();
 
@@ -353,7 +334,7 @@ void main() {
       ),
     ).thenAnswer((_) async => const Result<String>.ok(''));
 
-    final options = await menuFor(tester, vm, webDownload: true);
+    final options = await menuFor(tester, vm);
     options.firstWhere((o) => o.title == "Download").onSelected!();
     await tester.pumpAndSettle();
 

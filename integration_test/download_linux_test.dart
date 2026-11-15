@@ -14,6 +14,7 @@ import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/main.dart' as app;
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/auth/connect_server/connect_server_page.dart';
@@ -280,6 +281,10 @@ void main() {
       tester.element(find.byType(MainPage)),
       listen: false,
     );
+    final subsonic = Provider.of<SubsonicRepository>(
+      tester.element(find.byType(MainPage)),
+      listen: false,
+    );
 
     if (!offline) {
       // Open the album's tracklist via the app's own router.
@@ -316,47 +321,20 @@ void main() {
       await tester.ensureVisible(songItem.first);
       await tester.pumpAndSettle();
 
-      Future<void> openMenu() async {
-        final menuButton = find.descendant(
-          of: songItem,
-          matching: find.byIcon(Icons.more_vert),
-        );
-        // The context menu is built by the app's MenuButton as an overlay;
-        // retry the tap until the row is genuinely hit-testable (the push
-        // transition, a lingering AbsorbPointer or a stale layout can eat the
-        // first taps). Past the first few taps it may be the menu's own close
-        // animation or a toast overlay eating the gesture, so fall back to the
-        // gesture the row supports natively: a long press opens the same menu.
-        bool opened() =>
-            find.text('Download').evaluate().isNotEmpty ||
-            find.text('Remove download').evaluate().isNotEmpty;
-        for (var attempt = 0; attempt < 8; attempt++) {
-          if (attempt < 4) {
-            await tester.tapAt(tester.getCenter(menuButton.first));
-          } else {
-            await tester.longPress(songItem.first);
-          }
-          await tester.pumpAndSettle();
-          await Future<void>.delayed(const Duration(milliseconds: 400));
-          if (opened()) return;
-        }
-        // Diagnosis: dump every visible Text so a failed open is explainable.
-        final texts = find
-            .byType(Text)
-            .evaluate()
-            .map((e) => (e.widget as Text).data)
-            .whereType<String>()
-            .toList();
-        stdout.writeln('VISIBLE TEXTS: $texts');
+      // Per-row offline download is gone: the row's one Download entry saves a
+      // file through the platform save dialog (covered by
+      // save_to_disk_linux_test). The offline library copy these playback legs
+      // need is written through the same repository call a collection download
+      // (a playlist, the favorites) makes.
+      final song = (await subsonic.getSong(songId)).tryValue;
+      if (song == null) {
+        fail('song metadata not resolved');
       }
 
       // If the song is already in the offline library, remove it first so the
       // run always downloads afresh and exercises the native download path.
       if (downloader.getStatus(songId) == DownloadStatus.downloaded) {
-        await openMenu();
-        expect(find.text('Remove download'), findsWidgets);
-        await tester.tap(find.text('Remove download').last);
-        await tester.pumpAndSettle();
+        await downloader.toggleDownload(song);
         final removed = await _waitFor(
           tester,
           () => tester.pump(const Duration(milliseconds: 100)),
@@ -364,17 +342,10 @@ void main() {
           timeout: const Duration(seconds: 30),
         );
         expect(removed, isTrue, reason: 'Existing download was not removed');
-        // Let the menu close animation and any toast overlay finish before the
-        // next open, or they swallow the follow-up gesture.
-        await tester.pumpAndSettle();
-        await Future<void>.delayed(const Duration(milliseconds: 1200));
       }
 
-      // Download through the song's own context menu.
-      await openMenu();
-      expect(find.text('Download'), findsWidgets, reason: 'Download option');
-      await tester.tap(find.text('Download').last);
-      await tester.pumpAndSettle();
+      // Download through the offline library path.
+      await downloader.toggleDownload(song);
 
       final downloaded = await _waitFor(
         tester,

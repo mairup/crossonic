@@ -21,7 +21,6 @@ import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/pointer_position.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/share_link.dart';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sliding_up_panel/sliding_up_panel.dart';
 
@@ -29,9 +28,6 @@ List<ContextMenuOption> getNowPlayingMenuOptions(
   BuildContext context,
   NowPlayingViewModel viewModel, {
   PanelController? panelController,
-  // the web client saves one file to the browser's downloads; native keeps the
-  // offline library instead, so the entry only exists there
-  bool webDownload = kIsWeb,
 }) => [
   ContextMenuOption(
     title: "Add to priority queue",
@@ -71,7 +67,7 @@ List<ContextMenuOption> getNowPlayingMenuOptions(
     },
     icon: Icons.playlist_add,
   ),
-  if (webDownload && viewModel.song != null)
+  if (viewModel.song != null)
     ContextMenuOption(
       title: "Download",
       icon: Icons.download,

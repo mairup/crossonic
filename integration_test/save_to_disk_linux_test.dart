@@ -220,10 +220,7 @@ void main() {
         // The menu is an overlay built by the row's MenuButton; the first taps
         // can land on a transition or a toast overlay, so retry, and fall back
         // to the long press the row supports natively.
-        bool opened() =>
-            find.text('Download').evaluate().isNotEmpty ||
-            find.text('Remove download').evaluate().isNotEmpty ||
-            find.text('Save to Downloads…').evaluate().isNotEmpty;
+        bool opened() => find.text('Download').evaluate().isNotEmpty;
         for (var attempt = 0; attempt < 10; attempt++) {
           if (attempt < 6) {
             await tester.tapAt(tester.getCenter(menuButton.first));
@@ -244,24 +241,27 @@ void main() {
         return opened();
       }
 
-      // Both menu entries must be present on the native row at the same time:
-      // the offline library toggle and the save-to-file entry.
+      // The row carries exactly one Download, the same entry a phone shows: it
+      // saves one file. The offline toggle and the second "Save to Downloads…"
+      // entry the desktop used to carry are gone.
       final menuOpened = await openMenu();
       expect(menuOpened, isTrue, reason: 'row menu did not open');
-      expect(find.text('Save to Downloads…'), findsWidgets, reason: 'Save row');
+      expect(find.text('Download'), findsWidgets, reason: 'Download row');
       expect(
-        find.text('Download').evaluate().isNotEmpty ||
-            find.text('Remove download').evaluate().isNotEmpty,
+        find.text('Save to Downloads…').evaluate().isEmpty,
         isTrue,
-        reason: 'offline toggle is not in the menu beside Save',
+        reason: 'the desktop-only second save entry is still in the menu',
       );
-      _record(
-        'MENU both entries present song=$songId '
-        'label=${find.text('Remove download').evaluate().isNotEmpty ? 'Remove download' : 'Download'}',
+      expect(
+        find.text('Remove download').evaluate().isEmpty,
+        isTrue,
+        reason: 'the per-row offline toggle is still in the menu',
       );
+      _record('MENU one Download entry song=$songId');
 
-      // The menu wiring is proved above; drive the toggle through the same call
-      // the menu item makes so the file assertion is not hostage to overlay
+      // The menu wiring is proved above; the offline library leg below is driven
+      // through the repository call a collection download (a playlist, the
+      // favorites) makes, so the file assertion is not hostage to overlay
       // timing.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -279,8 +279,8 @@ void main() {
         expect(removed, isTrue, reason: 'existing offline copy was not removed');
       }
 
-      // Offline leg: the toggle writes the offline library file keyed by song
-      // id, leaving the save-to-file path untouched.
+      // Offline leg: a collection download writes the offline library file keyed
+      // by song id, leaving the save-to-file path untouched.
       await downloader.toggleDownload(song);
 
       final downloaded = await _waitFor(

@@ -55,7 +55,9 @@ class SongListItem extends StatefulWidget {
   final bool opaque;
 
   /// Whether this platform saves downloads as single files instead of keeping
-  /// an offline library. Injectable so both branches are testable off web.
+  /// an offline library. Every platform now offers the single Download that
+  /// saves a file, so this only decides whether the row tracks the offline
+  /// library status the collection downloads write.
   final bool webDownload;
 
   final void Function(bool ctrlPressed)? onTap;
@@ -193,14 +195,6 @@ class _SongListItemState extends State<SongListItem> {
         final dlStatus = widget.downloadStatus != DownloadStatus.none
             ? widget.downloadStatus
             : viewModel.downloadStatus;
-        // a phone's save dialog hands the file to the system file manager, so
-        // an offline library copy beside it is the same download twice: the row
-        // carries one Download there. Desktop keeps the offline toggle, which
-        // is the only library copy those builds have.
-        final singleDownload =
-            !widget.webDownload &&
-            (defaultTargetPlatform == TargetPlatform.android ||
-                defaultTargetPlatform == TargetPlatform.iOS);
         final item = ClickableListItemWithContextMenu(
           title: widget.song.title,
           titleBold: viewModel.playbackStatus != null,
@@ -287,36 +281,17 @@ class _SongListItemState extends State<SongListItem> {
                       );
                     },
                   ),
-                  if (widget.webDownload || singleDownload)
-                    ContextMenuOption(
-                      icon: Icons.download,
-                      title: "Download",
-                      onSelected: () => _save(context),
-                    )
-                  else
-                    ContextMenuOption(
-                      icon: dlStatus == DownloadStatus.downloaded
-                          ? Icons.file_download_off
-                          : Icons.download,
-                      title: dlStatus == DownloadStatus.downloaded
-                          ? "Remove download"
-                          : "Download",
-                      onSelected: () async {
-                        final result = await viewModel.toggleDownload();
-                        if (!context.mounted) return;
-                        toastResult(context, result);
-                      },
-                    ),
-                  if (!widget.webDownload && !singleDownload)
-                    // the save-to-disk path beside the offline toggle: the
-                    // platform's save dialog picks the location, and a closed
-                    // dialog reports CanceledException, which toastResult
-                    // keeps silent
-                    ContextMenuOption(
-                      icon: Icons.save_alt,
-                      title: "Save to Downloads…",
-                      onSelected: () => _save(context),
-                    ),
+                  // one Download on every platform: it saves one file through
+                  // the platform's save dialog for the client to keep, and the
+                  // offline library stays what the collection downloads (a
+                  // playlist, the favorites) write, not a per-row toggle. A
+                  // closed dialog reports CanceledException, which the save
+                  // keeps silent.
+                  ContextMenuOption(
+                    icon: Icons.download,
+                    title: "Download",
+                    onSelected: () => _save(context),
+                  ),
                   ContextMenuOption(
                     icon: Icons.share,
                     title: "Share",
