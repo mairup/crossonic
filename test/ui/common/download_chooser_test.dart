@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
+
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/ui/common/download_chooser.dart';
@@ -39,12 +41,17 @@ class _FakeTransfer {
   final List<DownloadChoice> calls = [];
   Result<String> Function(int call)? resultFor;
 
+  /// When set, every transfer stays in flight until the test completes it.
+  Completer<Result<String>>? inFlight;
+
   Future<Result<String>> call(
     DownloadChoice choice, {
     DownloadProgress? onProgress,
     DownloadCancellation? cancellation,
   }) async {
     calls.add(choice);
+    final inFlight = this.inFlight;
+    if (inFlight != null) return inFlight.future;
     return resultFor?.call(calls.length) ?? const Result.ok("");
   }
 }
@@ -58,8 +65,9 @@ void main() {
 
   Future<Future<DownloadChoice?>> open(
     WidgetTester tester,
-    _FakeTransfer transfer,
-  ) async {
+    _FakeTransfer transfer, {
+    Offset? cursor,
+  }) async {
     late Future<DownloadChoice?> result;
     await tester.pumpWidget(
       MaterialApp(
@@ -74,6 +82,7 @@ void main() {
                       title: "Song",
                       choices: _choices,
                       transfer: transfer.call,
+                      cursor: cursor,
                     );
                   },
                   child: const Text("open"),
@@ -157,5 +166,83 @@ void main() {
 
     expect(transfer.calls.length, 2);
     expect(await result, _flacChoice);
+  });
+
+  testWidgets("the idle card has a close button that dismisses it", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer();
+    final result = await open(tester, transfer);
+
+    expect(find.byIcon(Icons.close), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    expect(await result, isNull);
+  });
+
+  testWidgets("the narrow sheet closes through the same button", (
+    tester,
+  ) async {
+    setSize(tester, const Size(400, 800));
+    final transfer = _FakeTransfer();
+    final result = await open(tester, transfer);
+
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    expect(await result, isNull);
+  });
+
+  testWidgets("no close button while a transfer is in flight, Cancel is", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer()..inFlight = Completer<Result<String>>();
+    await open(tester, transfer);
+
+    await tester.tap(find.text("FLAC"));
+    await tester.pump();
+
+    expect(find.byIcon(Icons.close), findsNothing);
+    expect(find.text("Cancel"), findsOneWidget);
+
+    transfer.inFlight!.complete(const Result.ok(""));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets("a cursor places the card centred under the pointer", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer();
+    await open(tester, transfer, cursor: const Offset(400, 300));
+
+    final rect = tester.getRect(
+      find.byWidgetPredicate(
+        (w) => w is ConstrainedBox && w.constraints.maxWidth == 420,
+      ),
+    );
+    expect(rect.center.dx, closeTo(400, 2));
+    expect(rect.top, closeTo(300 + 12, 1));
+  });
+
+  testWidgets("a cursor near the right edge and the bottom keeps the card on "
+      "screen", (tester) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer();
+    await open(tester, transfer, cursor: const Offset(1190, 790));
+
+    final rect = tester.getRect(
+      find.byWidgetPredicate(
+        (w) => w is ConstrainedBox && w.constraints.maxWidth == 420,
+      ),
+    );
+    expect(rect.left, greaterThanOrEqualTo(8));
+    expect(rect.right, lessThanOrEqualTo(1200 - 8));
+    expect(rect.top, greaterThanOrEqualTo(8));
+    expect(rect.bottom, lessThanOrEqualTo(800 - 8));
   });
 }

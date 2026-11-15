@@ -22,6 +22,7 @@ import 'package:crossonic/ui/common/song_playing_indicator.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/utils/format.dart';
+import 'package:crossonic/utils/pointer_position.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/result_toast.dart';
 import 'package:crossonic/utils/share_link.dart';
@@ -148,6 +149,9 @@ class _SongListItemState extends State<SongListItem> {
       title: widget.song.title,
       choices: choices,
       anchor: anchor,
+      // the press that picked the menu item is what the popup follows; the row
+      // rect stays as the fallback for a press that was never recorded
+      cursor: PointerPositionTracker.last,
       transfer: (choice, {onProgress, cancellation}) => viewModel.saveChoice(
         choice,
         onProgress: onProgress,

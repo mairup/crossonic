@@ -21,6 +21,7 @@ import 'package:crossonic/data/services/methodchannel/method_channel_service.dar
 import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/ui/common/volume_hud.dart';
 import 'package:crossonic/utils/exit.dart';
+import 'package:crossonic/utils/pointer_position.dart';
 import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:crossonic/window_listener.dart';
 import 'package:dynamic_color/dynamic_color.dart';
@@ -146,27 +147,29 @@ void main() async {
   }
 
   runApp(
-    MultiProvider(
-      providers: await createProviders(
-        methodChannelService: methodChannelService,
-        logRepository: logRepository,
-      ),
-      child: AppShortcuts(
-        child: Builder(
-          builder: (context) {
-            final router = AppRouter(
-              authRepository: context.read(),
-              // web: the opened address is where a share link lives; the
-              // fragment the router sees at boot carries no item
-              browserLocation: kIsWeb ? () => rawLocation : null,
-            );
-            final routerConfig = router.config(
-              reevaluateListenable: context.read<AuthRepository>(),
-              deepLinkBuilder: router.deepLink,
-            );
-            _registerShareLinkListener(router);
-            return MainApp(routerConfig: routerConfig);
-          },
+    PointerPositionListener(
+      child: MultiProvider(
+        providers: await createProviders(
+          methodChannelService: methodChannelService,
+          logRepository: logRepository,
+        ),
+        child: AppShortcuts(
+          child: Builder(
+            builder: (context) {
+              final router = AppRouter(
+                authRepository: context.read(),
+                // web: the opened address is where a share link lives; the
+                // fragment the router sees at boot carries no item
+                browserLocation: kIsWeb ? () => rawLocation : null,
+              );
+              final routerConfig = router.config(
+                reevaluateListenable: context.read<AuthRepository>(),
+                deepLinkBuilder: router.deepLink,
+              );
+              _registerShareLinkListener(router);
+              return MainApp(routerConfig: routerConfig);
+            },
+          ),
         ),
       ),
     ),

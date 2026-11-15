@@ -16,12 +16,17 @@ class DownloadChooser {
 
   /// Opens the chooser for [choices] and resolves to the choice that was saved,
   /// or null when the user dismissed it. One extra press commits.
+  ///
+  /// [cursor] is the global position of the pointer press that opened the
+  /// chooser; it is used by the wide layout only (the narrow bottom sheet is
+  /// unaffected).
   static Future<DownloadChoice?> show(
     BuildContext context, {
     required String title,
     required List<DownloadChoice> choices,
     required DownloadTransfer transfer,
     Rect? anchor,
+    Offset? cursor,
   }) {
     final width = MediaQuery.sizeOf(context).width;
     if (width < _wideBreakpoint) {
@@ -47,6 +52,7 @@ class DownloadChooser {
       transitionDuration: const Duration(milliseconds: 150),
       pageBuilder: (context, animation, secondaryAnimation) {
         return _DownloadChooserLayout(
+          cursor: cursor,
           anchor: anchor,
           child: _DownloadChooserContent(
             title: title,
@@ -63,17 +69,23 @@ class DownloadChooser {
   }
 }
 
-/// Places the card below [anchor] on the wide layout, clamped into the screen.
+/// Places the card at [cursor] (or below [anchor], or centred) on the wide
+/// layout, clamped into the screen.
 class _DownloadChooserLayout extends StatelessWidget {
   final Rect? anchor;
+  final Offset? cursor;
   final Widget child;
 
-  const _DownloadChooserLayout({required this.anchor, required this.child});
+  const _DownloadChooserLayout({
+    required this.anchor,
+    required this.cursor,
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) {
     return CustomSingleChildLayout(
-      delegate: _OverlayPositionDelegate(anchor: anchor),
+      delegate: _OverlayPositionDelegate(cursor: cursor, anchor: anchor),
       child: child,
     );
   }
@@ -81,8 +93,9 @@ class _DownloadChooserLayout extends StatelessWidget {
 
 class _OverlayPositionDelegate extends SingleChildLayoutDelegate {
   final Rect? anchor;
+  final Offset? cursor;
 
-  const _OverlayPositionDelegate({required this.anchor});
+  const _OverlayPositionDelegate({required this.anchor, required this.cursor});
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
@@ -94,6 +107,22 @@ class _OverlayPositionDelegate extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     const margin = DownloadChooser._margin;
+    final cursor = this.cursor;
+    if (cursor != null) {
+      // centred under the pointer, flipped above it when it would overflow the
+      // bottom, and clamped into the screen in both axes
+      var top = cursor.dy + 12;
+      if (top + childSize.height > size.height - margin) {
+        top = cursor.dy - childSize.height - 12;
+      }
+      return Offset(
+        (cursor.dx - childSize.width / 2).clamp(
+          margin,
+          size.width - childSize.width - margin,
+        ),
+        top.clamp(margin, size.height - childSize.height - margin),
+      );
+    }
     final anchor = this.anchor;
     final double left;
     final double top;
@@ -113,7 +142,7 @@ class _OverlayPositionDelegate extends SingleChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_OverlayPositionDelegate oldDelegate) =>
-      oldDelegate.anchor != anchor;
+      oldDelegate.anchor != anchor || oldDelegate.cursor != cursor;
 }
 
 class _DownloadChooserContent extends StatefulWidget {
@@ -209,11 +238,24 @@ class _DownloadChooserContentState extends State<_DownloadChooserContent> {
     switch (_viewModel.phase) {
       case DownloadChooserPhase.idle:
         return [
-          Text(
-            widget.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleSmall,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              IconButton(
+                // dismissal is not only the barrier tap: the card is a popup
+                tooltip: "Close",
+                icon: const Icon(Icons.close, size: 18),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           if (widget.wide)

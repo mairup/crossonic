@@ -16,6 +16,7 @@ import 'package:crossonic/ui/common/download_chooser.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
+import 'package:crossonic/utils/pointer_position.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/result_toast.dart';
 import 'package:crossonic/utils/share_link.dart';
@@ -139,6 +140,7 @@ Future<void> _saveToDisk(
     context,
     title: song.title,
     choices: choices,
+    cursor: PointerPositionTracker.last,
     transfer: (choice, {onProgress, cancellation}) => viewModel.saveChoice(
       choice,
       onProgress: onProgress,
