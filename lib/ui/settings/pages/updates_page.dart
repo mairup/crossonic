@@ -204,10 +204,14 @@ class _UpdatesPageState extends State<UpdatesPage> {
     final isBetaChannel =
         _settingsRepo?.versionChecking.includePrereleases ?? false;
 
+    // The raw tag carries its own "v", Version.toString() does not; strip it
+    // so every label below prefixes exactly one.
+    final latestName = _latestVersion?.toString() ??
+        (_pendingUpdate?.tag ?? '').replaceFirst(RegExp('^v'), '');
+
     final String statusText;
     if (status == AutoUpdateStatus.downloading) {
-      statusText =
-          "Downloading v${_latestTag ?? _pendingUpdate?.tag ?? ''}...";
+      statusText = "Downloading v$latestName...";
     } else if (status == AutoUpdateStatus.installing) {
       statusText = "Installing update...";
     } else if (status == AutoUpdateStatus.success) {
@@ -219,8 +223,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
     } else if (_checking) {
       statusText = "Checking for new versions...";
     } else if (isBetaUpdate) {
-      statusText =
-          "New beta version available: v${_latestTag ?? _latestVersion}";
+      statusText = "New beta version available: v$latestName";
     } else if (hasUpdate) {
       statusText = "New version available: v$_latestVersion";
     } else {
