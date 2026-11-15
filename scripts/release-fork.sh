@@ -227,10 +227,11 @@ served_sha() { # $1 = URL of flutter_bootstrap.js -> the entry ref that host is 
 }
 
 stamp_version() { # $1 = remote dir, $2 = sha the deployed build was made from
-  # version.json ships from pubspec, so it cannot tell two builds of the same
-  # +build apart, and the +build is a release counter, not a recency measure.
-  # Stamp the deployed commit into the file at deploy time so "which build is
-  # this host serving" is answered by the deploy itself.
+  # Flutter emits build/web/version.json from the pubspec version, so it cannot
+  # tell two builds of the same +build apart, and the +build is a release
+  # counter rather than a recency measure. Stamp the deployed commit into the
+  # file at deploy time so "which build is this host serving" is answered by the
+  # deploy itself.
   local rdir=$1 sha=$2 out="$STATE/version-$(basename "$rdir").json"
   if ! python3 - build/web/version.json "$out" "$sha" <<'PY'
 import datetime, json, sys
@@ -238,8 +239,10 @@ import datetime, json, sys
 src, dst, sha = sys.argv[1:4]
 try:
     data = json.load(open(src))
-except Exception:
-    data = {}
+except Exception as exc:
+    # refuse rather than stamp a file that has lost version/build_number: the
+    # deployed version.json is what answers "which build is this host serving"
+    sys.exit("cannot read %s: %s" % (src, exc))
 data["git_sha"] = sha
 data["git_sha_short"] = sha[:7]
 data["deployed_at"] = datetime.datetime.now(
@@ -247,11 +250,14 @@ data["deployed_at"] = datetime.datetime.now(
 json.dump(data, open(dst, "w"), sort_keys=True)
 PY
   then
-    log "FATAL: could not stamp $STATE/version.json from build/web/version.json"
+    log "FATAL: could not stamp $out from build/web/version.json"
+    notify "⚠️ crossonic pipeline: could not stamp version.json (no deploy state written)"
     return 1
   fi
   scp -q "$out" "$MAI_AI:$rdir/web/version.json" || {
-    log "FATAL: scp of stamped version.json to $rdir/web failed"; return 1; }
+    log "FATAL: scp of stamped version.json to $rdir/web failed"
+    notify "⚠️ crossonic pipeline: version.json stamp did not reach $rdir"
+    return 1; }
 }
 
 assert_version_json() { # $1 = public base URL, $2 = sha, $3 = label
