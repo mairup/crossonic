@@ -105,7 +105,7 @@ void main() {
     await open(tester, transfer);
 
     final flac = find.text("FLAC");
-    final mp3 = find.text("MP3 320");
+    final mp3 = find.text("MP3");
     expect(flac, findsOneWidget);
     expect(mp3, findsOneWidget);
     expect(find.text("3.0 MB"), findsOneWidget);
@@ -123,7 +123,7 @@ void main() {
     await open(tester, transfer);
 
     final flac = find.text("FLAC");
-    final mp3 = find.text("MP3 320");
+    final mp3 = find.text("MP3");
     expect(flac, findsOneWidget);
     expect(mp3, findsOneWidget);
 
@@ -132,14 +132,14 @@ void main() {
     expect(mp3Rect.center.dy, greaterThan(flacRect.center.dy));
   });
 
-  testWidgets("tapping MP3 320 transfers it and resolves with it", (
+  testWidgets("tapping MP3 transfers it and resolves with it", (
     tester,
   ) async {
     setSize(tester, const Size(1200, 800));
     final transfer = _FakeTransfer();
     final result = await open(tester, transfer);
 
-    await tester.tap(find.text("MP3 320"));
+    await tester.tap(find.text("MP3"));
     await tester.pumpAndSettle();
 
     expect(transfer.calls.single, _mp3Choice);

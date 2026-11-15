@@ -340,10 +340,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('FLAC'), findsOneWidget);
-    expect(find.text('MP3 320'), findsOneWidget);
+    expect(find.text('MP3'), findsOneWidget);
     verifyNever(() => downloader.saveToDisk(any()));
 
-    await tester.tap(find.text('MP3 320'));
+    await tester.tap(find.text('MP3'));
     await tester.pumpAndSettle();
 
     final captured = verify(
@@ -355,8 +355,8 @@ void main() {
       ),
     ).captured;
     expect((captured[0] as Song).id, 's1');
-    expect((captured[1] as DownloadChoice).label, 'MP3 320');
-    expect(find.text('Saved MP3 320'), findsOneWidget);
+    expect((captured[1] as DownloadChoice).label, 'MP3');
+    expect(find.text('Saved MP3'), findsOneWidget);
     verifyNever(() => downloader.toggleDownload(any()));
   });
 }

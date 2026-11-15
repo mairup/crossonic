@@ -99,7 +99,7 @@ void main() {
 
     expect(calls, 2);
     expect(vm.phase, DownloadChooserPhase.done);
-    expect(vm.savedLabel, "MP3 320");
+    expect(vm.savedLabel, "MP3");
   });
 
   test("server error formats the status code", () async {

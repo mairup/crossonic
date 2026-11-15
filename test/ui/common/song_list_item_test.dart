@@ -233,7 +233,7 @@ void main() {
     await tester.tap(find.text('Download'));
     await tester.pumpAndSettle();
     expect(find.text('FLAC'), findsOneWidget);
-    expect(find.text('MP3 320'), findsOneWidget);
+    expect(find.text('MP3'), findsOneWidget);
     verifyNever(() => downloader.saveToDisk(any()));
   });
 
@@ -250,7 +250,7 @@ void main() {
       await tester.tap(find.text('Download'));
       await tester.pumpAndSettle();
       expect(find.text('FLAC'), findsNothing);
-      expect(find.text('MP3 320'), findsNothing);
+      expect(find.text('MP3'), findsNothing);
       final saved = verify(() => downloader.saveToDisk(captureAny()))
           .captured
           .single as Song;
@@ -262,7 +262,7 @@ void main() {
       await tester.tap(find.text('Save to Downloads…'));
       await tester.pumpAndSettle();
       expect(find.text('FLAC'), findsNothing);
-      expect(find.text('MP3 320'), findsNothing);
+      expect(find.text('MP3'), findsNothing);
       final savedNative = verify(() => downloader.downloadToFile(captureAny()))
           .captured
           .single as Song;
@@ -272,7 +272,7 @@ void main() {
     }
   });
 
-  testWidgets('choosing MP3 320 in a FLAC row saves through saveWithChoice', (
+  testWidgets('choosing MP3 in a FLAC row saves through saveWithChoice', (
     tester,
   ) async {
     setSize(tester, const Size(1200, 800));
@@ -290,7 +290,7 @@ void main() {
     await openMenu(tester);
     await tester.tap(find.text('Download'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('MP3 320'));
+    await tester.tap(find.text('MP3'));
     await tester.pumpAndSettle();
     final captured = verify(
       () => downloader.saveWithChoice(
@@ -303,6 +303,6 @@ void main() {
     expect((captured[0] as Song).contentType, 'audio/flac');
     expect((captured[1] as DownloadChoice).label, mp3.label);
     expect((captured[1] as DownloadChoice).params, mp3.params);
-    expect(find.text('Saved MP3 320'), findsOneWidget);
+    expect(find.text('Saved MP3'), findsOneWidget);
   });
 }

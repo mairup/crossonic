@@ -23,11 +23,6 @@ class DownloadChoice {
   final int? sizeBytes;
   final bool sizeIsEstimate;
 
-  /// Overrides [label] where the format alone would promise more than the
-  /// server delivers: a lossy source comes back as mp3 at its own bit rate
-  /// (the server never up-samples), so it is 'MP3', not 'MP3 320'.
-  final String? labelOverride;
-
   const DownloadChoice({
     required this.format,
     required this.mode,
@@ -35,17 +30,14 @@ class DownloadChoice {
     required this.extension,
     required this.sizeBytes,
     required this.sizeIsEstimate,
-    this.labelOverride,
   });
 
-  /// Shown in the chooser: 'FLAC', 'MP3 320', or the source format in upper
-  /// case.
+  /// The format name shown in the chooser: 'FLAC', 'MP3', or the source format
+  /// in upper case.
   String get label {
-    final override = labelOverride;
-    if (override != null) return override;
     return switch (format) {
       DownloadFormat.flac => 'FLAC',
-      DownloadFormat.mp3 => 'MP3 320',
+      DownloadFormat.mp3 => 'MP3',
       DownloadFormat.original => extension.replaceFirst('.', '').toUpperCase(),
     };
   }
@@ -98,7 +90,6 @@ List<DownloadChoice> downloadChoices(Song song) {
       extension: '.mp3',
       sizeBytes: _transcodeSize(song.duration, _transcodeBitRate(song)),
       sizeIsEstimate: true,
-      labelOverride: 'MP3',
     ),
   ];
 }

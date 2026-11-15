@@ -45,7 +45,7 @@ Song makeSong({
 
 void main() {
   group('downloadChoices for a FLAC source', () {
-    test('offers FLAC and MP3 320', () {
+    test('offers FLAC and MP3', () {
       final choices = downloadChoices(
         makeSong(
           contentType: 'audio/flac',
@@ -72,7 +72,7 @@ void main() {
       // 320 kbps is 40 kB/s
       expect(mp3.sizeBytes, 3 * 60 * 40960);
       expect(mp3.sizeIsEstimate, isTrue);
-      expect(mp3.label, 'MP3 320');
+      expect(mp3.label, 'MP3');
     });
 
     test('an x-flac content type is a FLAC source', () {
@@ -205,7 +205,7 @@ void main() {
       final choice = defaultDownloadChoice(makeSong(contentType: 'audio/flac'));
       expect(choice.format, DownloadFormat.mp3);
       expect(choice.mode, DownloadMode.stream);
-      expect(choice.label, 'MP3 320');
+      expect(choice.label, 'MP3');
     });
 
     test('an mp3 source defaults to its single original choice', () {
