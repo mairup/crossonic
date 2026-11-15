@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -28,6 +29,8 @@ class MockPlaybackManager extends Mock implements PlaybackManager {}
 class MockPlayerManager extends Mock implements PlayerManager {}
 
 class MockQueueManager extends Mock implements QueueManager {}
+
+class MockSongDownloader extends Mock implements SongDownloader {}
 
 Song makeSong(String id) => Song(
       id: id,
@@ -65,6 +68,7 @@ void main() {
   late MockPlaybackManager playback;
   late MockPlayerManager player;
   late MockQueueManager queue;
+  late MockSongDownloader songDownloader;
   late StreamController<void> debounced;
 
   void stubGetRandomSongs({List<Song>? songs}) {
@@ -89,7 +93,10 @@ void main() {
     playback = MockPlaybackManager();
     player = MockPlayerManager();
     queue = MockQueueManager();
+    songDownloader = MockSongDownloader();
     debounced = StreamController<void>.broadcast();
+
+    when(() => songDownloader.downloadFavorites).thenReturn(false);
 
     when(() => musicFolders.debounced).thenAnswer((_) => debounced.stream);
     when(() => subsonic.supports).thenReturn(supports);
@@ -148,6 +155,7 @@ void main() {
       SongsViewModel(
         subsonic: subsonic,
         playbackManager: playback,
+        songDownloader: songDownloader,
         mode: mode,
         musicFolders: musicFolders,
         initialSeed: initialSeed,
@@ -159,6 +167,7 @@ void main() {
         () => SongsViewModel(
           subsonic: subsonic,
           playbackManager: playback,
+          songDownloader: songDownloader,
           mode: SongsPageMode.genre,
           musicFolders: musicFolders,
         ),
@@ -315,6 +324,7 @@ void main() {
       final vm = SongsViewModel.genre(
         subsonic: subsonic,
         playbackManager: playback,
+        songDownloader: songDownloader,
         musicFolders: musicFolders,
         genre: 'jazz',
       );
@@ -619,6 +629,7 @@ void main() {
       final vm = SongsViewModel.genre(
         subsonic: subsonic,
         playbackManager: playback,
+        songDownloader: songDownloader,
         musicFolders: musicFolders,
         genre: 'rock',
       );
@@ -664,6 +675,7 @@ void main() {
       final vm = SongsViewModel.genre(
         subsonic: subsonic,
         playbackManager: playback,
+        songDownloader: songDownloader,
         musicFolders: musicFolders,
         genre: 'blues',
       );
@@ -766,6 +778,58 @@ void main() {
           seed: any(named: 'seed'),
         ),
       );
+    });
+  });
+
+  group('favorites download', () {
+    test('exposes the downloader setting', () async {
+      when(() => songDownloader.downloadFavorites).thenReturn(true);
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+
+      expect(vm.download, isTrue);
+    });
+
+    test('toggleDownload turns the setting on', () async {
+      when(
+        () => songDownloader.setFavoritesDownload(any()),
+      ).thenAnswer((_) async => const Result.ok(null));
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+
+      expect(await vm.toggleDownload(), isA<Ok>());
+      verify(() => songDownloader.setFavoritesDownload(true)).called(1);
+    });
+
+    test('toggleDownload turns the setting off when it is on', () async {
+      when(() => songDownloader.downloadFavorites).thenReturn(true);
+      when(
+        () => songDownloader.setFavoritesDownload(any()),
+      ).thenAnswer((_) async => const Result.ok(null));
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+
+      await vm.toggleDownload();
+
+      verify(() => songDownloader.setFavoritesDownload(false)).called(1);
+    });
+
+    test('notifies when the downloader setting changes', () async {
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+      final listener =
+          verify(
+                () => songDownloader.addListener(captureAny()),
+              ).captured.single
+              as void Function();
+
+      var notified = false;
+      vm.addListener(() => notified = true);
+      when(() => songDownloader.downloadFavorites).thenReturn(true);
+      listener();
+
+      expect(vm.download, isTrue);
+      expect(notified, isTrue);
     });
   });
 }

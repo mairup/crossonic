@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
@@ -22,6 +23,8 @@ import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_system_integration/flutter_system_integration.dart'
+    show KeyValueStore;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -36,6 +39,10 @@ class MockSubsonicService extends Mock implements SubsonicService {}
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
 class MockSubsonicAuth extends Mock implements SubsonicAuth {}
+
+class MockKeyValueStore extends Mock implements KeyValueStore {}
+
+class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
 /// A client that answers 200 and breaks the response stream: the temp sink
 /// cleanup in the downloader has to survive this path.
@@ -91,11 +98,15 @@ void main() {
   late MockAuthRepository auth;
   late MockSubsonicService subsonic;
   late MockSubsonicRepository repo;
+  late MockKeyValueStore keyValue;
+  late MockFavoritesRepository favorites;
 
   setUp(() {
     auth = MockAuthRepository();
     subsonic = MockSubsonicService();
     repo = MockSubsonicRepository();
+    keyValue = MockKeyValueStore();
+    favorites = MockFavoritesRepository();
     when(() => auth.con).thenReturn(
       Connection(
         baseUri: Uri.parse('http://music.example:4533'),
@@ -118,6 +129,8 @@ void main() {
       auth: auth,
       subsonic: subsonic,
       subsonicRepo: repo,
+      keyValue: keyValue,
+      favorites: favorites,
     );
   });
 
@@ -210,6 +223,8 @@ void main() {
         auth: auth,
         subsonic: subsonic,
         subsonicRepo: repo,
+        keyValue: keyValue,
+        favorites: favorites,
         client: MockClient((request) async => http.Response.bytes(body, status)),
         saveBytes:
             ({
@@ -332,6 +347,8 @@ void main() {
         auth: auth,
         subsonic: subsonic,
         subsonicRepo: repo,
+        keyValue: keyValue,
+        favorites: favorites,
         client: _BrokenStreamClient(),
         saveBytes:
             ({
@@ -392,6 +409,8 @@ void main() {
         auth: auth,
         subsonic: subsonic,
         subsonicRepo: repo,
+        keyValue: keyValue,
+        favorites: favorites,
         client: client,
         saveBytes:
             ({
@@ -606,6 +625,8 @@ void main() {
       auth: auth,
       subsonic: subsonic,
       subsonicRepo: repo,
+      keyValue: keyValue,
+      favorites: favorites,
       enqueue: (task) async => enqueueResult,
     );
 

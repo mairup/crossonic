@@ -8,12 +8,14 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/ui/common/buttons.dart';
+import 'package:crossonic/ui/common/dialogs/confirmation.dart';
 import 'package:crossonic/ui/common/refresh_scroll_view.dart';
 import 'package:crossonic/ui/common/song_list_sliver.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/main/layout_mode.dart';
 import 'package:crossonic/ui/songs/songs_viewmodel.dart';
 import 'package:crossonic/utils/result_toast.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -23,11 +25,18 @@ class SongsPage extends StatefulWidget {
   final String? genre;
   final String? initialSeed;
 
+  /// Whether this platform saves a single file instead of keeping an offline
+  /// library, in which case there is no list to download. Null means the
+  /// platform default; it is injectable so both header branches are testable
+  /// off web.
+  final bool? webDownload;
+
   const SongsPage({
     super.key,
     @QueryParam("mode") this.mode = "all",
     @QueryParam("genre") this.genre,
     this.initialSeed,
+    this.webDownload,
   });
 
   @override
@@ -46,6 +55,7 @@ class _SongsPageState extends State<SongsPage> {
       _viewModel = SongsViewModel.genre(
         playbackManager: context.read(),
         subsonic: context.read(),
+        songDownloader: context.read(),
         musicFolders: context.read(),
         genre: widget.genre!,
       )..nextPage();
@@ -53,6 +63,7 @@ class _SongsPageState extends State<SongsPage> {
       _viewModel = SongsViewModel(
         playbackManager: context.read(),
         subsonic: context.read(),
+        songDownloader: context.read(),
         musicFolders: context.read(),
         mode: SongsPageMode.values
             .where((m) => m != SongsPageMode.genre)
@@ -207,6 +218,53 @@ class _SongsPageState extends State<SongsPage> {
                         },
                         child: const Text("Queue"),
                       ),
+                      ListenableBuilder(
+                        listenable: _viewModel,
+                        builder: (context, _) {
+                          // the favorite songs can be kept offline as a whole,
+                          // like a downloaded playlist; the web client saves
+                          // single files and keeps no library, so it has no
+                          // list to download
+                          if (_webDownload ||
+                              _viewModel.mode != SongsPageMode.favorites) {
+                            return const SizedBox.shrink();
+                          }
+                          final download = _viewModel.download;
+                          return Button(
+                            icon: download ? Icons.delete : Icons.download,
+                            outlined: true,
+                            color: download
+                                ? Theme.of(context).colorScheme.error
+                                : null,
+                            onPressed: () async {
+                              if (download) {
+                                final confirmed =
+                                    await ConfirmationDialog.showYesNo(
+                                      context,
+                                      message:
+                                          "You won't be able to play your favorite songs offline anymore.",
+                                    );
+                                if (!(confirmed ?? false) ||
+                                    !context.mounted) {
+                                  return;
+                                }
+                              }
+                              final result = await _viewModel.toggleDownload();
+                              if (!context.mounted) return;
+                              toastResult(
+                                context,
+                                result,
+                                successMsg: !download
+                                    ? "Scheduling downloads…"
+                                    : null,
+                              );
+                            },
+                            child: Text(
+                              download ? "Remove downloads" : "Download",
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -230,6 +288,8 @@ class _SongsPageState extends State<SongsPage> {
   void _onScroll() {
     if (_isBottom) _viewModel.nextPage();
   }
+
+  bool get _webDownload => widget.webDownload ?? kIsWeb;
 
   bool get _isBottom {
     if (!_controller.hasClients) return false;

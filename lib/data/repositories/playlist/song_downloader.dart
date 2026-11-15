@@ -17,6 +17,7 @@ import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
+import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
@@ -27,6 +28,8 @@ import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/save_file.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_system_integration/flutter_system_integration.dart'
+    show KeyValueStore;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -36,10 +39,15 @@ enum DownloadStatus { none, enqueued, downloading, downloaded }
 class SongDownloader extends ChangeNotifier implements LocalSongSource {
   static const _taskGroup = "song_download";
 
+  /// Key the "keep every favorite song offline" setting is stored under.
+  static const favoritesDownloadKey = "favorites.download";
+
   final db.Database _db;
   final AuthRepository _auth;
   final SubsonicService _subsonic;
   final SubsonicRepository _subsonicRepo;
+  final KeyValueStore _keyValue;
+  final FavoritesRepository _favorites;
 
   /// The HTTP client and the platform save dialog are injectable so the
   /// transfer between them can be tested without a network or a dialog.
@@ -57,18 +65,26 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     required this._auth,
     required this._subsonic,
     required this._subsonicRepo,
+    required this._keyValue,
+    required this._favorites,
     http.Client? client,
     SaveBytesToDisk? saveBytes,
     Future<bool> Function(DownloadTask)? enqueue,
   }) : _client = client ?? http.Client(),
        _saveBytes = saveBytes ?? saveBytesToDisk,
-       _enqueue = enqueue ?? ((task) => FileDownloader().enqueue(task));
+       _enqueue = enqueue ?? ((task) => FileDownloader().enqueue(task)) {
+    // a song starred while favorites download is enabled belongs in the
+    // offline library too, and no page has to be open for that to happen
+    _favorites.addListener(_onFavoritesChanged);
+  }
 
   String? _dir;
 
   Future<void> init() async {
     if (kIsWeb) return;
     Log.debug("initializing song downloader...");
+    _downloadFavorites =
+        await _keyValue.loadBool(favoritesDownloadKey) ?? false;
     final applicationSupport = await getApplicationSupportDirectory();
     _dir = path.join(applicationSupport.path, "downloaded_songs");
     final dir = await Directory(_dir!).create(recursive: true);
@@ -158,26 +174,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   Future<void> _update() async {
     if (kIsWeb || _updating || _dir == null) return;
     _updating = true;
-    Log.debug("updating download status of songs in downloaded playlists");
-    final songIds =
-        (await (_db.select(_db.playlistSongTable, distinct: true).join([
-                  innerJoin(
-                    _db.playlistTable,
-                    _db.playlistTable.id.equalsExp(
-                      _db.playlistSongTable.playlistId,
-                    ),
-                  ),
-                ])..where(_db.playlistTable.download.equals(true)))
-                .map((t) => t.readTable(_db.playlistSongTable).songId)
-                .get())
-            .toSet();
-
-    // songs requested individually from the song context menu
-    songIds.addAll(
-      (await _db.managers.songDownloadTable.get())
-          .map((r) => r.songId)
-          .toSet(),
-    );
+    Log.debug("updating download status of songs in the offline library");
+    final songIds = await offlineSongIds();
 
     final records = await FileDownloader().database.allRecords(
       group: _taskGroup,
@@ -259,6 +257,81 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           .map((i) => MapEntry(i.$2, DownloadStatus.enqueued)),
     );
     _updating = false;
+  }
+
+  bool _downloadFavorites = false;
+
+  /// Whether every favorite song is kept in the offline library.
+  bool get downloadFavorites => _downloadFavorites;
+
+  void _onFavoritesChanged() {
+    if (_downloadFavorites) update();
+  }
+
+  /// Turns "keep every favorite song offline" on or off. Enabling fetches the
+  /// current favorites first: the offline library can only hold songs whose
+  /// metadata the server has confirmed, and a freshly installed client has
+  /// none of them synced yet. Disabling keeps the files of songs that are
+  /// still part of a downloaded playlist or were downloaded individually.
+  Future<Result<void>> setFavoritesDownload(bool download) async {
+    if (kIsWeb) return const Result.ok(null);
+    if (_downloadFavorites == download) return const Result.ok(null);
+    if (download) {
+      final result = await _subsonicRepo.getStarredSongs();
+      switch (result) {
+        case Err():
+          return Result.error(result.error);
+        case Ok():
+      }
+    }
+    try {
+      await _keyValue.store(favoritesDownloadKey, download);
+    } on Exception catch (e) {
+      return Result.error(e);
+    }
+    _downloadFavorites = download;
+    notifyListeners();
+    update(true);
+    return const Result.ok(null);
+  }
+
+  /// The ids of every song that belongs in the offline library: the tracks of
+  /// downloaded playlists, songs downloaded individually and, while favorites
+  /// download is enabled, every favorite song. [update] enqueues whatever is
+  /// missing from this set and deletes the files of whatever left it, so this
+  /// is the single place a new kind of offline song has to be added.
+  Future<Set<String>> offlineSongIds() async {
+    final songIds =
+        (await (_db.select(_db.playlistSongTable, distinct: true).join([
+                  innerJoin(
+                    _db.playlistTable,
+                    _db.playlistTable.id.equalsExp(
+                      _db.playlistSongTable.playlistId,
+                    ),
+                  ),
+                ])..where(_db.playlistTable.download.equals(true)))
+                .map((t) => t.readTable(_db.playlistSongTable).songId)
+                .get())
+            .toSet();
+
+    // songs requested individually from the song context menu
+    songIds.addAll(
+      (await _db.managers.songDownloadTable.get())
+          .map((r) => r.songId)
+          .toSet(),
+    );
+
+    if (!_downloadFavorites) return songIds;
+
+    songIds.addAll(
+      (await (_db.selectOnly(_db.favoritesTable)
+                ..addColumns([_db.favoritesTable.id])
+                ..where(_db.favoritesTable.type.equals(FavoriteType.song.name)))
+              .map((row) => row.read(_db.favoritesTable.id))
+              .get())
+          .nonNulls,
+    );
+    return songIds;
   }
 
   void _statusCallback(TaskStatusUpdate status) {
@@ -351,6 +424,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   Future<void> clear() async {
     if (kIsWeb) return;
     Log.debug("clearing song downloads");
+    // the setting is wiped with the rest of the database on logout, so the
+    // in-memory copy must not outlive the songs it kept offline
+    _downloadFavorites = false;
     Log.trace("canceling download tasks");
     await FileDownloader().cancelAll(group: _taskGroup);
     await FileDownloader().database.deleteAllRecords(group: _taskGroup);
@@ -362,6 +438,12 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     Log.trace("clearing download status");
     _downloadStatus.clear();
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _favorites.removeListener(_onFavoritesChanged);
+    super.dispose();
   }
 
   /// Builds the download URL for a song. An mp3 source is fetched as the

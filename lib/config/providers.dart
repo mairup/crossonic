@@ -124,6 +124,8 @@ Future<List<SingleChildWidget>> createProviders({
     auth: authRepository,
     subsonic: subsonicService,
     subsonicRepo: subsonicRepository,
+    keyValue: keyValueRepository,
+    favorites: favoritesRepository,
   );
   if (!kIsWeb) {
     await songDownloader.init();
