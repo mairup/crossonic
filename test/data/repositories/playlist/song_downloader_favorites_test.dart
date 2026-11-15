@@ -13,6 +13,7 @@ import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
+import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' show Value;
@@ -28,10 +29,23 @@ class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
 class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
+class MockSubsonicAuth extends Mock implements SubsonicAuth {}
+
 /// The offline library is the set [SongDownloader.offlineSongIds] returns: it
 /// drives both the enqueue and the deletion of files, so a song joining it is
 /// downloaded by the next update and a song leaving it loses its file.
 void main() {
+  setUpAll(() {
+    registerFallbackValue(
+      Connection(
+        baseUri: Uri.parse("http://music.example:4533"),
+        auth: MockSubsonicAuth(),
+        supportsPost: false,
+      ),
+    );
+    registerFallbackValue(<String>[]);
+  });
+
   late db.Database database;
   late MockAuthRepository auth;
   late MockSubsonicService subsonic;
@@ -46,6 +60,13 @@ void main() {
     repo = MockSubsonicRepository();
     keyValue = KeyValueRepository(database: database);
     favorites = MockFavoritesRepository();
+    when(() => auth.con).thenReturn(
+      Connection(
+        baseUri: Uri.parse("http://music.example:4533"),
+        auth: MockSubsonicAuth(),
+        supportsPost: false,
+      ),
+    );
     when(
       () => repo.getStarredSongs(),
     ).thenAnswer((_) async => const Result.ok(<Song>[]));
@@ -201,6 +222,32 @@ void main() {
       await unstar(favoritesRepository, "fav2");
 
       expect(await downloader.offlineSongIds(), {"fav1"});
+    });
+
+    test("a song starred through the app joins the offline library", () async {
+      final favoritesRepository = FavoritesRepository(
+        auth: auth,
+        subsonic: subsonic,
+        database: database,
+      );
+      final downloader = makeDownloader(
+        favoritesRepository: favoritesRepository,
+      );
+      await addSong("starred");
+      await downloader.setFavoritesDownload(true);
+      when(
+        () => subsonic.star(
+          any(),
+          ids: any(named: "ids"),
+          albumIds: any(named: "albumIds"),
+          artistIds: any(named: "artistIds"),
+        ),
+      ).thenAnswer((_) async => const Result.ok(null));
+
+      await favoritesRepository.setFavorite(FavoriteType.song, "starred", true);
+      await settle();
+
+      expect(await downloader.offlineSongIds(), {"starred"});
     });
 
     test("a song starred later is picked up by the next update", () async {

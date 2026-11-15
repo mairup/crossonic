@@ -64,9 +64,36 @@ class FavoritesRepository extends ChangeNotifier {
                       ),
                     ),
                   ),
-            ),
+            )
+            .followedBy(_removedSinceLastSync((
+              song: songs.map((s) => s.id).toSet(),
+              album: albums.map((a) => a.id).toSet(),
+              artist: artists.map((a) => a.id).toSet(),
+            ))),
       );
     }
+  }
+
+  /// The favorites the last full sync still knows but the server no longer
+  /// reports: a song unstarred from another client has to leave the offline
+  /// library too, and only an explicit removal entry takes it out of the
+  /// database the downloader reads.
+  Iterable<({FavoriteType type, String id, DateTime? starred})>
+  _removedSinceLastSync(
+    ({Set<String> song, Set<String> album, Set<String> artist}) starred,
+  ) {
+    return _favoriteIDs
+        .where((f) {
+          final ids = switch (f.$1) {
+            FavoriteType.song => starred.song,
+            FavoriteType.album => starred.album,
+            FavoriteType.artist => starred.artist,
+          };
+          return !ids.contains(f.$2);
+        })
+        .map((f) => (type: f.$1, id: f.$2, starred: null))
+        // updateAll mutates the set while iterating its argument
+        .toList(growable: false);
   }
 
   bool isFavorite(FavoriteType type, String id) {
@@ -107,7 +134,10 @@ class FavoritesRepository extends ChangeNotifier {
     }
 
     if (result is Ok) {
-      update(type, id, favorite ? DateTime.now() : null);
+      // the in-memory set already carries the optimistic change, so update()
+      // would skip the write: the database row is what the offline library
+      // reads, so it has to be written here
+      _setFavoriteState(type, id, favorite ? DateTime.now() : null);
     } else {
       if (favorite) {
         _favoriteIDs.remove((type, id));
@@ -122,6 +152,10 @@ class FavoritesRepository extends ChangeNotifier {
 
   void update(FavoriteType type, String id, DateTime? starred) {
     if (_favoriteIDs.contains((type, id)) == (starred != null)) return;
+    _setFavoriteState(type, id, starred);
+  }
+
+  void _setFavoriteState(FavoriteType type, String id, DateTime? starred) {
     if (starred != null) {
       _favoriteIDs.add((type, id));
       _db.managers.favoritesTable.create(
