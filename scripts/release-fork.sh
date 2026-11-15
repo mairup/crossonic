@@ -105,6 +105,10 @@ KEYPASS="$HOME/keystores/crossonic-fork.password"
 # must serve /.well-known/assetlinks.json for the fork signing cert.
 APP_HOST_DEV=config/app_host.json
 APP_HOST_PROD=config/app_host.prod.json
+# a dev beta release carries 4 files (3 APKs + the AppImage) under the tag's
+# names and the same 4 under the names the updater derives from the parsed
+# version, so "is the beta published" is answered by this count
+BETA_ASSETS=8
 
 mkdir -p "$STATE"
 exec > >(tee -a "$LOG") 2>&1
@@ -117,6 +121,61 @@ notify() { # best-effort Talk DM to Mai via nab9's Nextcloud; never fatal
 
 DRY=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
+
+dev_beta_tag() { # $1 = pubspec version -> v<base>-beta+<build>, empty without +build
+  # the prerelease suffix goes BEFORE the build metadata: Version.parse splits
+  # "+build" off first, so this form keeps the build as the revision and marks
+  # the tag as a prerelease
+  local ver=$1 base build
+  base=${ver%%+*}
+  build=${ver##*+}
+  [ "$base" != "$ver" ] && [ -n "$build" ] && printf 'v%s-beta+%s' "$base" "$build"
+}
+
+forgejo_token() { # prints the API token, empty when unavailable
+  [ -f "$FORGEJO_ENV" ] && . "$FORGEJO_ENV"
+  printf '%s' "${FORGEJO_API_TOKEN:-${FORGEJO_TOKEN:-}}"
+}
+
+release_lookup() { # $1 = tag -> HTTP status of the release lookup, body in $STATE/release-<tag>.json
+  # the caller decides what a non-200 means: 404 is "not published yet", any
+  # other status is an API problem and must not be read as "missing", or a
+  # transient error would turn into a rebuild-and-fail loop
+  curl -s -o "$STATE/release-$1.json" -w '%{http_code}' --max-time 15 \
+    -H "Authorization: token $(forgejo_token)" \
+    "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases/tags/$1"
+}
+
+release_asset_names() { # $1 = tag -> asset names of that tag's release, space separated
+  jq -r '[(.assets // [])[].name] | join(" ")' "$STATE/release-$1.json" 2>/dev/null || true
+}
+
+release_asset_count() { # $1 = tag -> number of assets on that tag's release
+  jq -r '(.assets // []) | length' "$STATE/release-$1.json" 2>/dev/null || echo 0
+}
+
+beta_complete() { # $1 = tag -> 0 when the beta release exists with every asset
+  local code count
+  code=$(release_lookup "$1")
+  if [ "$code" != "200" ]; then
+    [ "$code" = "404" ] || log "WARN: Forgejo release lookup for $1 answered ${code:-000} — the beta is retried after the release work"
+    return 1
+  fi
+  count=$(release_asset_count "$1")
+  if [ "${count:-0}" -lt "$BETA_ASSETS" ]; then
+    log "beta $1 carries ${count:-0} of $BETA_ASSETS assets — completing it"
+    return 1
+  fi
+  return 0
+}
+
+release_tags() { # full-version release tags merged into main, oldest first
+  # prerelease tags are in the same namespace and `sort -V` orders
+  # v0.5.3-beta+30 above v0.5.3+24, so a beta that was merged into main would be
+  # taken for the newest release and the release would be published under a
+  # prerelease tag with beta asset names
+  git tag -l 'v*' --merged origin/main | grep -v -- '-' | sort -V || true
+}
 
 # A host without the toolchain must fail here, loudly, and not minutes later as
 # "gate prep failed" inside the pipeline (that is how the g14-only FLUTTER path
@@ -164,16 +223,29 @@ LAST_MAIN=$(cat "$STATE/last_main" 2>/dev/null || echo "")
 LAST_DEV=$(cat "$STATE/last_dev" 2>/dev/null || echo "")
 LAST_TAG=$(cat "$STATE/last_tag" 2>/dev/null || echo "")
 
-NEED_DEV=0; NEED_WEB=0; NEED_APP=0
+NEED_DEV=0; NEED_WEB=0; NEED_APP=0; NEED_DEV_BETA=0
 [ "$DEV_SHA" != "$LAST_DEV" ] && NEED_DEV=1
 [ "$MAIN_SHA" != "$LAST_MAIN" ] && NEED_WEB=1
 # a tag pushed by a previous run (or by hand) without a published app release
 # still needs publish_app, so it must be part of the nothing-to-do check
-NEWEST_TAG=$(git tag -l 'v*' --merged origin/main | sort -V | tail -1)
+NEWEST_TAG=$(release_tags | tail -1)
 [ -n "$NEWEST_TAG" ] && [ "$NEWEST_TAG" != "$LAST_TAG" ] && NEED_APP=1
+# the dev beta of the deployed dev build; the published release is the source of
+# truth, so a run that died after the dev deploy — or in the middle of the asset
+# upload — still completes it
+DEV_VER=$(git show origin/dev:pubspec.yaml | sed -n 's/^version: //p' | head -1)
+DEV_BETA_TAG=$(dev_beta_tag "$DEV_VER")
+if [ -n "$DEV_BETA_TAG" ]; then
+  if [ -z "$(forgejo_token)" ]; then
+    log "FATAL: no Forgejo token in $FORGEJO_ENV — the dev beta channel cannot publish"
+    notify "⚠️ crossonic pipeline: no Forgejo token, dev beta $DEV_BETA_TAG not published"
+    exit 1
+  fi
+  beta_complete "$DEV_BETA_TAG" || NEED_DEV_BETA=1
+fi
 
-if [ "$NEED_DEV" -eq 0 ] && [ "$NEED_WEB" -eq 0 ] && [ "$NEED_APP" -eq 0 ]; then
-  log "nothing to do (dev ${DEV_SHA:0:7}, main ${MAIN_SHA:0:7}, $LAST_TAG published)"
+if [ "$NEED_DEV" -eq 0 ] && [ "$NEED_WEB" -eq 0 ] && [ "$NEED_APP" -eq 0 ] && [ "$NEED_DEV_BETA" -eq 0 ]; then
+  log "nothing to do (dev ${DEV_SHA:0:7} $DEV_VER, main ${MAIN_SHA:0:7}, $LAST_TAG published, $DEV_BETA_TAG published)"
   exit 0
 fi
 
@@ -420,23 +492,10 @@ deploy_dev_web() { # dev: crossonic.mairup.space (crossonic-dev container :4535)
   deploy_web_to "$DEV_DEPLOY" "$DEV_SHA" "https://crossonic.mairup.space/" last_dev dev "podman-compose@crossonic-dev.service" 4535 "$APP_HOST_DEV"
 }
 
-publish_app() {
-  local tag=$NEWEST_TAG
-  local ver=${NEWEST_TAG#v}
-  local out="$STATE/$tag"
-  # released APKs are the prod app: the prod host config drives both the link
-  # builder and the intent filter, and the release is only valid if the APK's
-  # manifest carries that host
-  local host
-  host=$(jq -r '.APP_HOST' "$APP_HOST_PROD")
-  export APP_HOST_FILE="$APP_HOST_PROD"
-  $FLUTTER build apk --split-per-abi --dart-define-from-file "$APP_HOST_PROD" >/dev/null || { log "FATAL: apk build failed"; notify "⚠️ crossonic pipeline: apk build failed"; return 1; }
-  mkdir -p "$out"
-  cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$out/Crossonic-$ver-android-arm64v8.apk"
-  cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$out/Crossonic-$ver-android-arm32v7.apk"
-  cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$out/Crossonic-$ver-android-x64.apk"
-  # signing provenance: every APK must carry the fork key, never strip/replace
-  for a in "$out"/*.apk; do
+assert_apks() { # $1 = dir with APKs, $2 = host the manifest must claim, $3 = host it must NOT claim, $4 = tag
+  local dir=$1 want=$2 other=$3 tag=$4 a
+  for a in "$dir"/*.apk; do
+    # signing provenance: every APK must carry the fork key, never strip/replace
     "$APKSIGNER" verify --print-certs "$a" 2>/dev/null | grep -q "CN=Crossonic Fork" || {
       log "FATAL: $a not signed by CN=Crossonic Fork — aborting release";
       notify "⚠️ crossonic pipeline: APK signing check failed for $tag"; return 1; }
@@ -444,7 +503,7 @@ publish_app() {
     # from the other config opens the browser instead of the app. Android
     # stores manifest strings as UTF-16 in the binary XML, so match both
     # encodings and reject the other target's host.
-    if ! python3 - "$a" "$host" "$(jq -r '.APP_HOST' "$APP_HOST_DEV")" <<'PY'
+    if ! python3 - "$a" "$want" "$other" <<'PY'
 import sys, zipfile
 apk, want, other = sys.argv[1], sys.argv[2], sys.argv[3]
 m = zipfile.ZipFile(apk).read("AndroidManifest.xml")
@@ -453,17 +512,44 @@ def has(h):
 sys.exit(0 if has(want) and not has(other) else 1)
 PY
     then
-      log "FATAL: $a intent filter has no $host"; notify "⚠️ crossonic pipeline: APK host mismatch in $tag"; return 1; fi
+      log "FATAL: $a intent filter has no $want"; notify "⚠️ crossonic pipeline: APK host mismatch in $tag"; return 1; fi
   done
+}
 
+build_apks() { # $1 = app host config, $2 = version in the asset names, $3 = output dir, $4 = tag, $5 = build name (optional)
+  local hostfile=$1 ver=$2 out=$3 tag=$4 bname=${5:-} want other bargs=""
+  # a beta build names itself a prerelease (0.5.3-beta) while its tag carries the
+  # build: the installed app then parses as 0.5.3-beta+23, which the release of
+  # the same dev build (0.5.3+23) outranks — without it a tester holding the beta
+  # would never be offered the release and would stay on the dev app host
+  [ -n "$bname" ] && bargs="--build-name=$bname"
+  want=$(jq -r '.APP_HOST' "$hostfile")
+  if [ "$hostfile" = "$APP_HOST_DEV" ]; then
+    other=$(jq -r '.APP_HOST' "$APP_HOST_PROD")
+  else
+    other=$(jq -r '.APP_HOST' "$APP_HOST_DEV")
+  fi
+  export APP_HOST_FILE="$hostfile"
+  $FLUTTER build apk --split-per-abi $bargs --dart-define-from-file "$hostfile" >/dev/null || { log "FATAL: apk build failed"; notify "⚠️ crossonic pipeline: apk build failed"; return 1; }
+  mkdir -p "$out"
+  cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$out/Crossonic-$ver-android-arm64v8.apk"
+  cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$out/Crossonic-$ver-android-arm32v7.apk"
+  cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$out/Crossonic-$ver-android-x64.apk"
+  assert_apks "$out" "$want" "$other" "$tag"
+}
+
+build_appimage() { # $1 = app host config, $2 = version in the file name, $3 = output dir, $4 = tag, $5 = build name (optional)
+  local hostfile=$1 ver=$2 out=$3 tag=$4 libmpv_dir="$STATE/libmpv" bname=${5:-} bargs=""
+  # see build_apks: a beta bundle must report itself as a prerelease, so the
+  # release of the same dev build outranks it in the updater
+  [ -n "$bname" ] && bargs="--build-name=$bname"
   log "building linux release bundle"
-  $FLUTTER build linux --release --dart-define-from-file "$APP_HOST_PROD" >/dev/null || { log "FATAL: linux build failed"; notify "⚠️ crossonic pipeline: linux build failed"; return 1; }
+  $FLUTTER build linux --release $bargs --dart-define-from-file "$hostfile" >/dev/null || { log "FATAL: linux build failed"; notify "⚠️ crossonic pipeline: linux build failed"; return 1; }
   # The AppImage bundles an audio-only LGPL libmpv built from source
   # (scripts/libmpv/build.sh). A host's own libmpv is a different soname/ABI,
   # and /tmp does not survive a reboot, so the build is cached in $STATE and
   # made once per host. Without it the AppImage step failed and the release
   # was never published.
-  local libmpv_dir="$STATE/libmpv"
   if [ ! -f "$libmpv_dir/libmpv.so.2" ]; then
     rm -rf "$libmpv_dir"
     log "building libmpv for the AppImage (one-off per host, cached in $libmpv_dir)"
@@ -475,6 +561,101 @@ PY
     log "FATAL: AppImage build failed - release not published"
     notify "AppImage build failed for $tag"; return 1; }
   mv "Crossonic-$ver-linux-x86-64.AppImage" "$out/Crossonic-$ver-linux-x86-64.AppImage"
+}
+
+publish_dev_beta() { # open beta channel: the Forgejo prerelease of the dev build
+  local tag=$DEV_BETA_TAG
+  local ver=${tag#v}                 # 0.5.3-beta+23, the tag's own form
+  local out="$STATE/$tag"
+  # The updater derives asset names from the PARSED version, and
+  # Version.toString() prints the build as revision with a -prerelease suffix,
+  # not in the tag's form. Both spellings are attached: the tag's for the
+  # release page, the parsed one for anything that looks the name up by tag.
+  local ver_upd="${ver%%-*}+${ver##*+}-prerelease"
+  # the build names itself the prerelease (0.5.3-beta) while the tag carries the
+  # build number
+  local bname="${ver%%+*}"
+  # a beta build is the dev app: the dev host config drives the link builder and
+  # the intent filter, and crossonic.mairup.space is the host that serves the
+  # matching assetlinks.json
+  build_apks "$APP_HOST_DEV" "$ver" "$out" "$tag" "$bname" || return 1
+  build_appimage "$APP_HOST_DEV" "$ver" "$out" "$tag" "$bname" || return 1
+
+  local a n
+  for a in "$out"/Crossonic-$ver-android-*.apk "$out"/Crossonic-$ver-linux-x86-64.AppImage; do
+    n=$(basename "$a")
+    cp "$a" "$out/${n/$ver/$ver_upd}" || { log "FATAL: could not copy $n to the parsed-version asset name"; return 1; }
+  done
+
+  if [ "$DRY" -eq 1 ]; then log "DRY: beta $tag built, not published"; return 0; fi
+  # the tag carries the dev commit, so it is pushed before the release: the
+  # download URLs are tag-based and a release page needs a commit to point at
+  if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+    git tag -a "$tag" -m "Crossonic fork dev beta $tag" "$DEV_SHA" && git push -q origin "$tag" \
+      || { log "FATAL: could not push tag $tag"; notify "⚠️ crossonic pipeline: beta tag push failed ($tag)"; return 1; }
+    log "created tag $tag on ${DEV_SHA:0:7}"
+  fi
+  # an existing release is COMPLETED, never recreated: Forgejo rejects a
+  # duplicate tag_name, and a run that died in the middle of the asset upload
+  # would otherwise leave a beta that no run can ever finish
+  local id="" have=" "
+  if [ "$(release_lookup "$tag")" = "200" ]; then
+    id=$(jq -r '.id' "$STATE/release-$tag.json")
+    have=" $(release_asset_names "$tag") "
+    log "release $tag exists (id $id) — completing its assets"
+  fi
+  if [ -z "$id" ]; then
+    local body="Dev beta build $ver, built from the dev branch ($(git rev-parse --short "$DEV_SHA"))."$'\n\n'"The in-app updater installs full releases only, so this build is a manual install — once the same build is released, the app offers that release."$'\n\n'"$(git log --oneline -12 "$DEV_SHA" | sed 's/^/- /')"
+    id=$(curl -s -X POST -H "Authorization: token $(forgejo_token)" -H "Content-Type: application/json" \
+      -d "$(jq -n --arg tag "$tag" --arg body "$body" --arg target "$DEV_SHA" '{tag_name:$tag, target_commitish:$target, name:$tag, body:$body, draft:false, prerelease:true}')" \
+      "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases" | jq -r '.id // empty')
+    if [ -z "$id" ] && [ "$(release_lookup "$tag")" = "200" ]; then
+      # the create lost a race or its response: adopt the release it made
+      id=$(jq -r '.id' "$STATE/release-$tag.json")
+      have=" $(release_asset_names "$tag") "
+      log "adopted the existing release $tag (id $id)"
+    fi
+  fi
+  if [ -z "$id" ] || [ "$id" = "null" ]; then
+    log "FATAL: Forgejo release create failed for $tag"
+    notify "⚠️ crossonic pipeline: beta release create failed ($tag)"
+    return 1
+  fi
+  local n
+  for a in "$out"/Crossonic-*-android-*.apk "$out"/Crossonic-*-linux-x86-64.AppImage; do
+    [ -f "$a" ] || continue
+    n=$(basename "$a")
+    case "$have" in *" $n "*) log "asset $n already attached"; continue ;; esac
+    if ! curl -s -X POST -H "Authorization: token $(forgejo_token)" \
+        -F "attachment=@$a" -F "name=$n" \
+        "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases/$id/assets" | jq -e '.name' >/dev/null; then
+      log "FATAL: asset upload failed for $a"
+      notify "⚠️ crossonic pipeline: beta asset upload failed ($tag)"
+      return 1
+    fi
+  done
+  # published means complete, and the next run decides by this count
+  release_lookup "$tag" >/dev/null
+  local count
+  count=$(release_asset_count "$tag")
+  if [ "${count:-0}" -lt "$BETA_ASSETS" ]; then
+    log "FATAL: release $tag carries ${count:-0} of $BETA_ASSETS assets"
+    notify "⚠️ crossonic pipeline: beta $tag published with ${count:-0} of $BETA_ASSETS assets"
+    return 1
+  fi
+  echo "$tag" > "$STATE/last_dev_beta"
+  log "beta $tag published (Forgejo id $id, $count assets, dev $(git rev-parse --short "$DEV_SHA"))"
+}
+
+publish_app() {
+  local tag=$NEWEST_TAG
+  local ver=${NEWEST_TAG#v}
+  local out="$STATE/$tag"
+  # released APKs are the prod app: the prod host config drives both the link
+  # builder and the intent filter, and the release is only valid if the APK's
+  # manifest carries that host
+  build_apks "$APP_HOST_PROD" "$ver" "$out" "$tag" || return 1
+  build_appimage "$APP_HOST_PROD" "$ver" "$out" "$tag" || return 1
 
   local ver_base="${ver%%+*}"
   if [ "$ver_base" != "$ver" ]; then
@@ -544,8 +725,18 @@ if [ "$NEED_WEB" -eq 1 ]; then
 fi
 
 # recompute after a tag created above so publish_app runs in the same run
-NEWEST_TAG=$(git tag -l 'v*' --merged origin/main | sort -V | tail -1)
+NEWEST_TAG=$(release_tags | tail -1)
 [ -n "$NEWEST_TAG" ] && [ "$NEWEST_TAG" != "$LAST_TAG" ] && NEED_APP=1
 
 [ "$NEED_APP" -eq 1 ] && { publish_app || exit 1; }
+
+if [ "$NEED_DEV_BETA" -eq 1 ]; then
+  # The open beta channel runs LAST and builds from the dev tree, which this run
+  # has not necessarily prepared (the release path left it on main): a fault in
+  # the dev channel — a broken linux build, a failed upload — must never keep a
+  # production release from being deployed and published.
+  git checkout -q --detach origin/dev || { log "FATAL: sync to origin/dev failed"; exit 1; }
+  gate "$APP_HOST_DEV" || exit 1
+  publish_dev_beta || exit 1
+fi
 log "run complete"
