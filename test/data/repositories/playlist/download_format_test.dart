@@ -71,6 +71,41 @@ void main() {
       expect(r.mode, DownloadMode.plain);
       expect(r.params, isEmpty);
     });
+
+    test('a flac content type with parameters is transcoded', () {
+      final r = determineDownloadMode('audio/flac; codecs=flac', null);
+      expect(r.mode, DownloadMode.stream);
+      expect(r.params, {'format': 'mp3', 'maxBitRate': '320'});
+    });
+
+    test('an x-flac content type is transcoded', () {
+      final r = determineDownloadMode('audio/x-flac', null);
+      expect(r.mode, DownloadMode.stream);
+    });
+  });
+
+  group('normalizedContentType', () {
+    test('drops parameters, surrounding whitespace and case', () {
+      expect(normalizedContentType(' Audio/FLAC ; codecs=flac '), 'audio/flac');
+      expect(normalizedContentType('audio/x-flac'), 'audio/x-flac');
+      expect(normalizedContentType(null), isNull);
+    });
+  });
+
+  group('isFlacSource', () {
+    test('recognizes flac content types and suffixes', () {
+      expect(isFlacSource('audio/flac', null), isTrue);
+      expect(isFlacSource('AUDIO/X-FLAC', null), isTrue);
+      expect(isFlacSource('audio/flac; codecs=flac', null), isTrue);
+      expect(isFlacSource(null, 'flac'), isTrue);
+      expect(isFlacSource(null, 'FLAC'), isTrue);
+    });
+
+    test('does not treat other sources as flac', () {
+      expect(isFlacSource('audio/mpeg', null), isFalse);
+      expect(isFlacSource(null, 'mp3'), isFalse);
+      expect(isFlacSource(null, null), isFalse);
+    });
   });
 
   group('the file extension follows the download mode', () {

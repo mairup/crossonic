@@ -13,6 +13,7 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
@@ -20,6 +21,7 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/save_file.dart';
@@ -350,9 +352,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// Builds the download URL for a song. FLAC sources are transcoded
   /// server-side to mp3 at 320 kbps (the highest the server produces on the
   /// fly); every other source is fetched as the original file so nothing is
-  /// re-encoded needlessly. Returns null when the song metadata can't be
-  /// resolved from the server.
-  Future<Uri?> downloadUriFor(String id) async {
+  /// re-encoded needlessly. When [choice] is given the URL is built straight
+  /// from its mode and params, with no metadata round-trip. Returns null when
+  /// the song metadata can't be resolved from the server.
+  Future<Uri?> downloadUriFor(String id, {DownloadChoice? choice}) async {
+    if (choice != null) {
+      return _downloadUri(id, choice.mode, choice.params);
+    }
     final result = await _subsonicRepo.getSong(id);
     switch (result) {
       case Err():
@@ -362,22 +368,25 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     }
     final song = result.value;
     final fmt = determineDownloadMode(song.contentType, song.bitRate);
-    final query = _subsonic.generateQuery(
-      {
-        "id": [id],
-        ...fmt.params.map((k, v) => MapEntry(k, [v])),
-      },
-      _auth.con.auth,
-    );
+    return _downloadUri(id, fmt.mode, fmt.params);
+  }
+
+  /// Builds the transfer URL for [id] in [mode] with [params], signed for the
+  /// current connection.
+  Uri _downloadUri(String id, DownloadMode mode, Map<String, String> params) {
+    final query = _subsonic.generateQuery({
+      "id": [id],
+      ...params.map((k, v) => MapEntry(k, [v])),
+    }, _auth.con.auth);
     return Uri.parse(
-      '${_auth.con.baseUri}/rest/${fmt.mode == DownloadMode.stream ? 'stream' : 'download'}${Uri(queryParameters: query)}',
+      '${_auth.con.baseUri}/rest/${mode == DownloadMode.stream ? "stream" : "download"}${Uri(queryParameters: query)}',
     );
   }
 
   /// Saves the song to the machine as a single file, for platforms with no
-  /// offline library: the web client hands the URL to the browser, whose own
-  /// download UI is the progress. Nothing is recorded, so the same song can be
-  /// saved as often as the user asks.
+  /// offline library. Keeps the previous single-click behaviour by saving the
+  /// default choice. Nothing is recorded, so the same song can be saved as
+  /// often as the user asks.
   Future<Result<void>> saveToDisk(Song song) async {
     final uri = await downloadUriFor(song.id);
     if (uri == null) {
@@ -385,58 +394,88 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         AppException("Can't download '${song.title}': metadata unavailable"),
       );
     }
-    // the extension follows the same rule the URL builder applies, so the name
-    // matches what the server actually serves
-    final mode = determineDownloadMode(song.contentType, song.bitRate).mode;
-    if (!saveFile(uri.toString(), downloadFilename(song, mode))) {
-      return const Result.error(
-        AppException("Saving files is not supported on this platform"),
-      );
-    }
-    return const Result.ok(null);
+    final result = await saveWithChoice(song, defaultDownloadChoice(song));
+    return switch (result) {
+      Ok() => const Result.ok(null),
+      Err(:final error) => Result.error(error),
+    };
   }
 
   /// Saves the song to the machine as a single named file on native
-  /// platforms: the bytes are streamed through a temp file, then handed to
-  /// the platform's own save dialog (Storage Access Framework on Android/iOS,
-  /// the desktop save location on Linux). Nothing is recorded and the
-  /// offline library is untouched, so the same song can be saved as often as
-  /// the user asks. Returns the saved path, [CanceledException] when the
-  /// dialog was closed without saving, and the real error otherwise.
-  Future<Result<String>> downloadToFile(Song song) async {
+  /// platforms (kept for existing callers): saves the default choice.
+  Future<Result<String>> downloadToFile(Song song) {
     if (kIsWeb) {
-      return const Result.error(
-        AppException("Saving files is not supported on this platform"),
+      return Future.value(
+        const Result.error(
+          AppException("Saving files is not supported on this platform"),
+        ),
       );
     }
-    final uri = await downloadUriFor(song.id);
+    return saveWithChoice(song, defaultDownloadChoice(song));
+  }
+
+  /// Saves [song] in [choice]'s format: streams the bytes with progress and an
+  /// abort hook, then hands them to the platform (a Blob download named by us
+  /// on web, the temp file + save dialog on native). Returns the saved path
+  /// ('' on web), [CanceledException] when [cancellation] fired, and the real
+  /// error otherwise. No row is recorded and the offline library is untouched.
+  Future<Result<String>> saveWithChoice(
+    Song song,
+    DownloadChoice choice, {
+    DownloadProgress? onProgress,
+    DownloadCancellation? cancellation,
+  }) async {
+    final uri = await downloadUriFor(song.id, choice: choice);
     if (uri == null) {
       return Result.error(
         AppException("Can't download '${song.title}': metadata unavailable"),
       );
     }
-    // the name, extension and mime type follow the same rules the URL
-    // builder applies, so the saved file matches what the server serves
-    final fmt = determineDownloadMode(song.contentType, song.bitRate);
-    final filename = downloadFilename(song, fmt.mode);
-    final mimeType =
-        fmt.mode == DownloadMode.stream
+    final filename = downloadFilenameForChoice(song, choice);
+    final mimeType = choice.mode == DownloadMode.stream
         ? "audio/mpeg"
         : song.contentType ?? "application/octet-stream";
-    final tempDir = await getTemporaryDirectory();
-    final tempPath = path.join(
-      tempDir.path,
-      "crossonic-save-${song.id}-${DateTime.now().microsecondsSinceEpoch}",
-    );
+    if (kIsWeb) {
+      final result = await saveUrlToDisk(
+        url: uri.toString(),
+        filename: filename,
+        mimeType: mimeType,
+        onProgress: onProgress,
+        cancellation: cancellation,
+      );
+      return switch (result) {
+        Ok() => const Result.ok(""),
+        Err(:final error) => Result.error(error),
+      };
+    }
+    // the temp dir is asked for inside the transfer so a platform without a
+    // temporary directory fails like any other transfer error
+    String? tempPath;
     try {
+      final tempDir = await getTemporaryDirectory();
+      tempPath = path.join(
+        tempDir.path,
+        "crossonic-save-${song.id}-${DateTime.now().microsecondsSinceEpoch}",
+      );
       final response = await _client.send(http.Request("GET", uri));
       if (response.statusCode != 200) {
         return Result.error(ServerException(response.statusCode));
       }
       // stream to disk so a full album-side transfer never buffers in memory
+      final total = response.contentLength ?? choice.sizeBytes;
       final tempFile = File(tempPath);
       final sink = tempFile.openWrite();
-      await response.stream.pipe(sink);
+      var received = 0;
+      onProgress?.call(0, total);
+      await for (final chunk in response.stream) {
+        if (cancellation?.isCanceled ?? false) {
+          await sink.close();
+          return const Result.error(CanceledException());
+        }
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
       await sink.close();
       final bytes = await tempFile.readAsBytes();
       return await _saveBytes(
@@ -444,12 +483,20 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         mimeType: mimeType,
         bytes: bytes,
       );
+    } catch (e) {
+      if (cancellation?.isCanceled ?? false) {
+        return const Result.error(CanceledException());
+      }
+      return Result.error(AppException("Download failed: $e"));
     } finally {
       // the temp file is ours alone: the save dialog, a cancel and an
       // error all leave it behind, and it must not outlive the operation
-      try {
-        await File(tempPath).delete();
-      } catch (_) {}
+      final temp = tempPath;
+      if (temp != null) {
+        try {
+          await File(temp).delete();
+        } catch (_) {}
+      }
     }
   }
 }

@@ -6,13 +6,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:js_interop';
 import 'dart:typed_data';
 
 // web ships as a transitive dependency of flutter_web_plugins; the download
-// needs a real anchor element in the document
+// needs a real anchor element in the document and the fetch/stream API
 // ignore: depend_on_referenced_packages
 import 'package:web/web.dart' as web;
 
+import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 
@@ -34,6 +36,75 @@ bool saveFile(String url, String filename) {
     anchor.remove();
   }
   return true;
+}
+
+/// Streams the bytes behind [url] with `fetch`, reports [onProgress] per
+/// chunk, and hands the collected bytes to a Blob URL so the `download`
+/// attribute is honoured.
+///
+/// The response is cross-origin, so an anchor on the raw URL would keep the
+/// server's own name; a same-origin blob URL is the only way to give the file
+/// the name we want, and it also gives the caller a real completion signal
+/// instead of a fire-and-forget click. Aborts through [cancellation] on web
+/// abort the request itself, so a cancel stops pulling the body.
+Future<Result<void>> saveUrlToDisk({
+  required String url,
+  required String filename,
+  required String mimeType,
+  DownloadProgress? onProgress,
+  DownloadCancellation? cancellation,
+}) async {
+  final controller = web.AbortController();
+  cancellation?.bind(() => controller.abort());
+  try {
+    final response = await web.window
+        .fetch(url.toJS, web.RequestInit(signal: controller.signal))
+        .toDart;
+    if (!response.ok) return Result.error(ServerException(response.status));
+    final length = int.tryParse(response.headers.get("content-length") ?? "");
+    final body = response.body;
+    if (body == null) {
+      return const Result.error(AppException("The server sent no file"));
+    }
+    final reader = body.getReader() as web.ReadableStreamDefaultReader;
+    final builder = BytesBuilder(copy: false);
+    var received = 0;
+    onProgress?.call(0, length);
+    while (true) {
+      if (cancellation?.isCanceled ?? false) {
+        await reader.cancel().toDart; // stop pulling the body
+        return const Result.error(CanceledException());
+      }
+      final chunk = await reader.read().toDart;
+      if (chunk.done) break;
+      final value = chunk.value;
+      if (value != null) {
+        final bytes = (value as JSUint8Array).toDart;
+        builder.add(bytes);
+        received += bytes.length;
+        onProgress?.call(received, length);
+      }
+    }
+    // a same-origin blob URL is the only way to give the file the name we want
+    final blob = web.Blob(
+      [builder.takeBytes().toJS].toJS,
+      web.BlobPropertyBag(type: mimeType),
+    );
+    final objectUrl = web.URL.createObjectURL(blob);
+    try {
+      saveFile(objectUrl, filename);
+    } finally {
+      web.URL.revokeObjectURL(objectUrl);
+    }
+    return const Result.ok(null);
+  } catch (e) {
+    if (cancellation?.isCanceled ?? false) {
+      return const Result.error(CanceledException());
+    }
+    return Result.error(AppException("Download failed: $e"));
+  } finally {
+    cancellation?.unbind();
+  }
 }
 
 /// The web client saves through the URL anchor path above; there is no bytes

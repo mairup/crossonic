@@ -10,9 +10,11 @@ import 'dart:async';
 
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:material_ui/material_ui.dart';
@@ -170,6 +172,26 @@ class SongListItemViewModel extends ChangeNotifier {
       );
     }
     return downloader.downloadToFile(song);
+  }
+
+  /// Saves [song] in [choice]'s format through the shared transfer path.
+  Future<Result<String>> saveChoice(
+    DownloadChoice choice, {
+    DownloadProgress? onProgress,
+    DownloadCancellation? cancellation,
+  }) async {
+    final downloader = _downloader;
+    if (downloader == null) {
+      return const Result.error(
+        AppException("Saving files is not supported on this platform"),
+      );
+    }
+    return downloader.saveWithChoice(
+      song,
+      choice,
+      onProgress: onProgress,
+      cancellation: cancellation,
+    );
   }
 
   /// True once after a download that this item started has failed

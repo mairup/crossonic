@@ -7,6 +7,7 @@
  */
 
 import 'package:auto_route/auto_route.dart';
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/routing/router.gr.dart';
@@ -15,6 +16,7 @@ import 'package:crossonic/ui/common/cover_art.dart';
 import 'package:crossonic/ui/common/dialogs/add_to_playlist.dart';
 import 'package:crossonic/ui/common/dialogs/chooser.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
+import 'package:crossonic/ui/common/download_chooser.dart';
 import 'package:crossonic/ui/common/song_list_item_viewmodel.dart';
 import 'package:crossonic/ui/common/song_playing_indicator.dart';
 import 'package:crossonic/ui/common/toast.dart';
@@ -119,6 +121,42 @@ class _SongListItemState extends State<SongListItem> {
     viewModel.removeListener(_onViewModelChanged);
     viewModel.dispose();
     super.dispose();
+  }
+
+  Future<void> _save(BuildContext context) async {
+    final choices = downloadChoices(widget.song);
+    if (choices.length == 1) {
+      final result = widget.webDownload
+          ? await viewModel.saveToDisk()
+          : await viewModel.saveToDevice();
+      if (!context.mounted) return;
+      toastResult(
+        context,
+        result,
+        successMsg: widget.webDownload
+            ? "Saving '${widget.song.title}'"
+            : "Saved to Downloads",
+      );
+      return;
+    }
+    final box = context.findRenderObject() as RenderBox?;
+    final anchor = box == null
+        ? null
+        : box.localToGlobal(Offset.zero) & box.size;
+    final saved = await DownloadChooser.show(
+      context,
+      title: widget.song.title,
+      choices: choices,
+      anchor: anchor,
+      transfer: (choice, {onProgress, cancellation}) => viewModel.saveChoice(
+        choice,
+        onProgress: onProgress,
+        cancellation: cancellation,
+      ),
+    );
+    if (saved != null && context.mounted) {
+      Toast.show(context, "Saved ${saved.label}");
+    }
   }
 
   @override
@@ -232,15 +270,7 @@ class _SongListItemState extends State<SongListItem> {
                     ContextMenuOption(
                       icon: Icons.download,
                       title: "Download",
-                      onSelected: () async {
-                        final result = await viewModel.saveToDisk();
-                        if (!context.mounted) return;
-                        toastResult(
-                          context,
-                          result,
-                          successMsg: "Saving '${s.title}'",
-                        );
-                      },
+                      onSelected: () => _save(context),
                     )
                   else
                     ContextMenuOption(
@@ -264,15 +294,7 @@ class _SongListItemState extends State<SongListItem> {
                     ContextMenuOption(
                       icon: Icons.save_alt,
                       title: "Save to Downloads…",
-                      onSelected: () async {
-                        final result = await viewModel.saveToDevice();
-                        if (!context.mounted) return;
-                        toastResult(
-                          context,
-                          result,
-                          successMsg: "Saved to Downloads",
-                        );
-                      },
+                      onSelected: () => _save(context),
                     ),
                   ContextMenuOption(
                     icon: Icons.share,

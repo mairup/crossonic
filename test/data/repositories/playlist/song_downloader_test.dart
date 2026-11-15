@@ -6,15 +6,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter/services.dart';
@@ -39,6 +42,8 @@ Song makeSong(
   int? bitRate,
   String title = 'test',
   String displayArtist = '',
+  int? size,
+  String? suffix,
 }) => Song(
   id: id,
   coverId: '',
@@ -60,6 +65,8 @@ Song makeSong(
   sampleRate: null,
   bitDepth: null,
   bitRate: bitRate,
+  size: size,
+  suffix: suffix,
 );
 
 void main() {
@@ -311,6 +318,231 @@ void main() {
       );
 
       expect(await dl.downloadToFile(song), isA<Ok<String>>());
+    });
+  });
+
+  group('saving a song in a chosen format', () {
+    late Directory tempDir;
+    late List<({String filename, String mimeType, Uint8List bytes})> saves;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      tempDir = Directory.systemTemp.createTempSync('crossonic-choice-test');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel("plugins.flutter.io/path_provider"),
+            (call) => call.method == 'getTemporaryDirectory'
+                ? Future.value(tempDir.path)
+                : Future.value(null),
+          );
+      saves = [];
+    });
+
+    tearDown(() {
+      tempDir.deleteSync(recursive: true);
+    });
+
+    SongDownloader build(http.Client client) {
+      return SongDownloader(
+        db: MockDatabase(),
+        auth: auth,
+        subsonic: subsonic,
+        subsonicRepo: repo,
+        client: client,
+        saveBytes:
+            ({
+              required String filename,
+              required String mimeType,
+              required Uint8List bytes,
+            }) async {
+              saves.add((filename: filename, mimeType: mimeType, bytes: bytes));
+              return Result.ok(filename);
+            },
+      );
+    }
+
+    Song flacSong() => makeSong(
+      'flac1',
+      contentType: 'audio/flac',
+      bitRate: 900,
+      title: 'Song',
+      displayArtist: 'Artist',
+      size: 300,
+      suffix: 'flac',
+    );
+
+    Song mp3Song() => makeSong(
+      'mp31',
+      contentType: 'audio/mpeg',
+      bitRate: 192,
+      title: 'Song',
+      displayArtist: 'Artist',
+    );
+
+    test('the FLAC choice fetches the original file as .flac', () async {
+      final song = flacSong();
+      final bytes = List<int>.generate(300, (i) => i % 256);
+      final requests = <http.Request>[];
+      final dl = build(
+        MockClient((request) async {
+          requests.add(request);
+          return http.Response.bytes(bytes, 200);
+        }),
+      );
+
+      final result = await dl.saveWithChoice(
+        song,
+        downloadChoices(song).first,
+        cancellation: DownloadCancellation(),
+      );
+
+      expect(result, isA<Ok<String>>());
+      expect(requests.single.url.path, '/rest/download');
+      expect(requests.single.url.queryParameters['format'], isNull);
+      expect(requests.single.url.queryParameters['maxBitRate'], isNull);
+      expect(saves.single.filename, endsWith('.flac'));
+      expect(saves.single.bytes, bytes);
+    });
+
+    test('the MP3 choice requests the server-side transcode as .mp3', () async {
+      final song = flacSong();
+      final requests = <http.Request>[];
+      final dl = build(
+        MockClient((request) async {
+          requests.add(request);
+          return http.Response.bytes([7, 8, 9], 200);
+        }),
+      );
+
+      final result = await dl.saveWithChoice(
+        song,
+        downloadChoices(song).last,
+        cancellation: DownloadCancellation(),
+      );
+
+      expect(result, isA<Ok<String>>());
+      expect(requests.single.url.path, '/rest/stream');
+      expect(requests.single.url.queryParameters['format'], 'mp3');
+      expect(requests.single.url.queryParameters['maxBitRate'], '320');
+      expect(saves.single.filename, endsWith('.mp3'));
+    });
+
+    test(
+      'an mp3 source keeps its original bytes and never transcodes',
+      () async {
+        final song = mp3Song();
+        final choices = downloadChoices(song);
+        expect(choices, hasLength(1));
+        final paths = <String>[];
+        final dl = build(
+          MockClient((request) async {
+            paths.add(request.url.path);
+            return http.Response.bytes([1, 2, 3], 200);
+          }),
+        );
+
+        final result = await dl.saveWithChoice(
+          song,
+          choices.single,
+          cancellation: DownloadCancellation(),
+        );
+
+        expect(result, isA<Ok<String>>());
+        expect(paths, ['/rest/download']);
+        expect(saves.single.filename, endsWith('.mp3'));
+      },
+    );
+
+    test(
+      'progress reports the announced total from zero to complete',
+      () async {
+        final song = mp3Song();
+        final progress = <(int, int?)>[];
+        final dl = build(
+          MockClient.streaming(
+            (request, bodyStream) async => http.StreamedResponse(
+              Stream.fromIterable([
+                [1, 2, 3],
+                [4, 5, 6],
+                [7, 8, 9],
+              ]),
+              200,
+              contentLength: 9,
+            ),
+          ),
+        );
+
+        final result = await dl.saveWithChoice(
+          song,
+          downloadChoices(song).single,
+          onProgress: (received, total) => progress.add((received, total)),
+          cancellation: DownloadCancellation(),
+        );
+
+        expect(result, isA<Ok<String>>());
+        expect(progress.first, (0, 9));
+        expect(progress.last, (9, 9));
+        final received = progress.map((p) => p.$1).toList();
+        for (var i = 1; i < received.length; i++) {
+          expect(received[i], greaterThan(received[i - 1]));
+        }
+      },
+    );
+
+    test(
+      'a cancel mid-stream yields CanceledException and saves nothing',
+      () async {
+        final song = mp3Song();
+        final controller = StreamController<List<int>>();
+        final cancellation = DownloadCancellation();
+        var canceled = false;
+        final dl = build(
+          MockClient.streaming(
+            (request, bodyStream) async =>
+                http.StreamedResponse(controller.stream, 200, contentLength: 6),
+          ),
+        );
+
+        final future = dl.saveWithChoice(
+          song,
+          downloadChoices(song).single,
+          onProgress: (received, total) {
+            if (!canceled) {
+              canceled = true;
+              scheduleMicrotask(cancellation.cancel);
+            }
+          },
+          cancellation: cancellation,
+        );
+        controller.add([1, 2, 3]);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        controller.add([4, 5, 6]);
+        await controller.close();
+
+        final result = await future;
+        expect(result, isA<Err>());
+        expect((result as Err).error, isA<CanceledException>());
+        expect(saves, isEmpty);
+        expect(tempDir.listSync().toList(), isEmpty);
+      },
+    );
+
+    test('a server error is reported without saving anything', () async {
+      final song = mp3Song();
+      final dl = build(
+        MockClient((request) async => http.Response('internal error', 500)),
+      );
+
+      final result = await dl.saveWithChoice(
+        song,
+        downloadChoices(song).single,
+        cancellation: DownloadCancellation(),
+      );
+
+      expect(result, isA<Err>());
+      expect((result as Err).error, isA<ServerException>());
+      expect(saves, isEmpty);
+      expect(tempDir.listSync().toList(), isEmpty);
     });
   });
 }

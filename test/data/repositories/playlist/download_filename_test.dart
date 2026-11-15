@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -170,6 +171,31 @@ void main() {
         downloadFilename(song, DownloadMode.stream),
         'Björk - Jóga – Live.mp3',
       );
+    });
+  });
+
+  group('downloadFilenameForChoice', () {
+    test('names the flac choice .flac and the mp3 choice .mp3', () {
+      final song = makeSong(
+        displayArtist: 'Artist',
+        title: 'Title',
+        contentType: 'audio/flac',
+      );
+      final choices = downloadChoices(song);
+      expect(
+        downloadFilenameForChoice(song, choices.first),
+        'Artist - Title.flac',
+      );
+      expect(
+        downloadFilenameForChoice(song, choices.last),
+        'Artist - Title.mp3',
+      );
+    });
+
+    test('uses the choice extension for a non-flac source', () {
+      final song = makeSong(contentType: 'audio/opus');
+      final choice = downloadChoices(song).single;
+      expect(downloadFilenameForChoice(song, choice), 'Artist - Title.opus');
     });
   });
 }

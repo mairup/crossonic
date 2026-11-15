@@ -33,6 +33,8 @@ class Song {
   final int? sampleRate;
   final int? bitDepth;
   final int? bitRate;
+  final int? size;
+  final String? suffix;
 
   Song({
     required this.id,
@@ -55,6 +57,8 @@ class Song {
     required this.sampleRate,
     required this.bitDepth,
     required this.bitRate,
+    this.size,
+    this.suffix,
   });
 
   factory Song.fromJson(Map<String, dynamic> json) => _$SongFromJson(json);

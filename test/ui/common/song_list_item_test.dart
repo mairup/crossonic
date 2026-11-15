@@ -8,6 +8,7 @@
 
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -27,7 +28,7 @@ class MockSongDownloader extends Mock implements SongDownloader {}
 
 class MockCoverRepository extends Mock implements CoverRepository {}
 
-Song makeSong(String id) => Song(
+Song makeSong(String id, {String? contentType}) => Song(
   id: id,
   coverId: '',
   title: 'Song $id',
@@ -44,7 +45,7 @@ Song makeSong(String id) => Song(
   fallbackGain: null,
   originalDate: null,
   releaseDate: null,
-  contentType: null,
+  contentType: contentType,
   sampleRate: null,
   bitDepth: null,
   bitRate: null,
@@ -54,6 +55,7 @@ void main() {
   setUpAll(() {
     registerFallbackValue(FavoriteType.song);
     registerFallbackValue(makeSong('fallback'));
+    registerFallbackValue(downloadChoices(makeSong('fallback')).first);
   });
 
   late MockFavoritesRepository favorites;
@@ -99,6 +101,12 @@ void main() {
         ),
       ),
     );
+  }
+
+  void setSize(WidgetTester tester, Size size) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
   }
 
   Future<void> openMenu(WidgetTester tester) async {
@@ -214,5 +222,87 @@ void main() {
     await openMenu(tester);
     expect(find.text('Remove download'), findsOneWidget);
     expect(find.text('Download'), findsNothing);
+  });
+
+  testWidgets('a FLAC row on web opens the chooser instead of saving directly', (
+    tester,
+  ) async {
+    final song = makeSong('s1', contentType: 'audio/flac');
+    await pumpItem(tester, song, webDownload: true);
+    await openMenu(tester);
+    await tester.tap(find.text('Download'));
+    await tester.pumpAndSettle();
+    expect(find.text('FLAC'), findsOneWidget);
+    expect(find.text('MP3 320'), findsOneWidget);
+    verifyNever(() => downloader.saveToDisk(any()));
+  });
+
+  testWidgets('mp3 and unknown rows save immediately with no chooser (web and '
+      'native)', (tester) async {
+    when(() => downloader.saveToDisk(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+    when(() => downloader.downloadToFile(any()))
+        .thenAnswer((_) async => const Result<String>.ok('/tmp/song.mp3'));
+    for (final contentType in [null, 'audio/mpeg']) {
+      final song = makeSong(contentType ?? 'nonnull', contentType: contentType);
+      await pumpItem(tester, song, webDownload: true);
+      await openMenu(tester);
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+      expect(find.text('FLAC'), findsNothing);
+      expect(find.text('MP3 320'), findsNothing);
+      final saved = verify(() => downloader.saveToDisk(captureAny()))
+          .captured
+          .single as Song;
+      expect(saved.contentType, song.contentType);
+      clearInteractions(downloader);
+
+      await pumpItem(tester, song, webDownload: false);
+      await openMenu(tester);
+      await tester.tap(find.text('Save to Downloads…'));
+      await tester.pumpAndSettle();
+      expect(find.text('FLAC'), findsNothing);
+      expect(find.text('MP3 320'), findsNothing);
+      final savedNative = verify(() => downloader.downloadToFile(captureAny()))
+          .captured
+          .single as Song;
+      expect(savedNative.contentType, song.contentType);
+      clearInteractions(downloader);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('choosing MP3 320 in a FLAC row saves through saveWithChoice', (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final song = makeSong('s1', contentType: 'audio/flac');
+    final mp3 = downloadChoices(song).last;
+    when(
+      () => downloader.saveWithChoice(
+        any(),
+        any(),
+        onProgress: any(named: 'onProgress'),
+        cancellation: any(named: 'cancellation'),
+      ),
+    ).thenAnswer((_) async => const Result<String>.ok(''));
+    await pumpItem(tester, song, webDownload: true);
+    await openMenu(tester);
+    await tester.tap(find.text('Download'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MP3 320'));
+    await tester.pumpAndSettle();
+    final captured = verify(
+      () => downloader.saveWithChoice(
+        captureAny(),
+        captureAny(),
+        onProgress: any(named: 'onProgress'),
+        cancellation: any(named: 'cancellation'),
+      ),
+    ).captured;
+    expect((captured[0] as Song).contentType, 'audio/flac');
+    expect((captured[1] as DownloadChoice).label, mp3.label);
+    expect((captured[1] as DownloadChoice).params, mp3.params);
+    expect(find.text('Saved MP3 320'), findsOneWidget);
   });
 }

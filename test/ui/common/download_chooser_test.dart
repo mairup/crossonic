@@ -1,0 +1,161 @@
+/*
+ * Copyright 2024-2026 Julian Hofmann (+ Crossonic contributors).
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
+import 'package:crossonic/data/repositories/playlist/download_format.dart';
+import 'package:crossonic/ui/common/download_chooser.dart';
+import 'package:crossonic/utils/download_cancellation.dart';
+import 'package:crossonic/utils/exceptions.dart';
+import 'package:crossonic/utils/result.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+const _flacChoice = DownloadChoice(
+  format: DownloadFormat.flac,
+  mode: DownloadMode.plain,
+  params: {},
+  extension: ".flac",
+  sizeBytes: 3 * 1024 * 1024,
+  sizeIsEstimate: false,
+);
+
+const _mp3Choice = DownloadChoice(
+  format: DownloadFormat.mp3,
+  mode: DownloadMode.stream,
+  params: {"format": "mp3", "maxBitRate": "320"},
+  extension: ".mp3",
+  sizeBytes: 1024 * 1024,
+  sizeIsEstimate: true,
+);
+
+const _choices = [_flacChoice, _mp3Choice];
+
+class _FakeTransfer {
+  final List<DownloadChoice> calls = [];
+  Result<String> Function(int call)? resultFor;
+
+  Future<Result<String>> call(
+    DownloadChoice choice, {
+    DownloadProgress? onProgress,
+    DownloadCancellation? cancellation,
+  }) async {
+    calls.add(choice);
+    return resultFor?.call(calls.length) ?? const Result.ok("");
+  }
+}
+
+void main() {
+  void setSize(WidgetTester tester, Size size) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
+
+  Future<Future<DownloadChoice?>> open(
+    WidgetTester tester,
+    _FakeTransfer transfer,
+  ) async {
+    late Future<DownloadChoice?> result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () {
+                    result = DownloadChooser.show(
+                      context,
+                      title: "Song",
+                      choices: _choices,
+                      transfer: transfer.call,
+                    );
+                  },
+                  child: const Text("open"),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text("open"));
+    await tester.pumpAndSettle();
+    return result;
+  }
+
+  testWidgets("wide shows equal boxes with labels and size hints side by "
+      "side", (tester) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer();
+    await open(tester, transfer);
+
+    final flac = find.text("FLAC");
+    final mp3 = find.text("MP3 320");
+    expect(flac, findsOneWidget);
+    expect(mp3, findsOneWidget);
+    expect(find.text("3.0 MB"), findsOneWidget);
+    expect(find.text("≈1.0 MB"), findsOneWidget);
+
+    final flacRect = tester.getRect(flac);
+    final mp3Rect = tester.getRect(mp3);
+    expect(mp3Rect.center.dy, flacRect.center.dy);
+    expect(mp3Rect.center.dx, isNot(flacRect.center.dx));
+  });
+
+  testWidgets("narrow stacks the choices", (tester) async {
+    setSize(tester, const Size(400, 800));
+    final transfer = _FakeTransfer();
+    await open(tester, transfer);
+
+    final flac = find.text("FLAC");
+    final mp3 = find.text("MP3 320");
+    expect(flac, findsOneWidget);
+    expect(mp3, findsOneWidget);
+
+    final flacRect = tester.getRect(flac);
+    final mp3Rect = tester.getRect(mp3);
+    expect(mp3Rect.center.dy, greaterThan(flacRect.center.dy));
+  });
+
+  testWidgets("tapping MP3 320 transfers it and resolves with it", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer();
+    final result = await open(tester, transfer);
+
+    await tester.tap(find.text("MP3 320"));
+    await tester.pumpAndSettle();
+
+    expect(transfer.calls.single, _mp3Choice);
+    expect(await result, _mp3Choice);
+  });
+
+  testWidgets("a failure shows the message and Retry runs again", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer()
+      ..resultFor = (call) => call == 1
+          ? const Result.error(AppException("boom"))
+          : const Result.ok("");
+    final result = await open(tester, transfer);
+
+    await tester.tap(find.text("FLAC"));
+    await tester.pumpAndSettle();
+
+    expect(find.text("boom"), findsOneWidget);
+
+    await tester.tap(find.text("Retry"));
+    await tester.pumpAndSettle();
+
+    expect(transfer.calls.length, 2);
+    expect(await result, _flacChoice);
+  });
+}

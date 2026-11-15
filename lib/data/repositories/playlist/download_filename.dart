@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 
@@ -24,7 +25,7 @@ const _maxBaseLength = 120;
 String extensionFor(String? contentType, DownloadMode mode) {
   if (mode == DownloadMode.stream) return ".mp3";
   // content types may carry parameters ('audio/mpeg; charset=...')
-  switch (contentType?.split(';').first.trim().toLowerCase()) {
+  switch (normalizedContentType(contentType)) {
     case "audio/mpeg":
       return ".mp3";
     case "audio/opus":
@@ -43,6 +44,16 @@ String extensionFor(String? contentType, DownloadMode mode) {
 /// The file name a download is saved under: `<artist> - <title>` plus the
 /// extension of the file the server actually serves.
 String downloadFilename(Song song, DownloadMode mode) {
+  return "${_baseName(song)}${extensionFor(song.contentType, mode)}";
+}
+
+/// The file name for [song] in [choice]'s format, using the extension the
+/// served bytes actually have.
+String downloadFilenameForChoice(Song song, DownloadChoice choice) =>
+    "${_baseName(song)}${choice.extension}";
+
+/// The sanitized `<artist> - <title>` (or id fallback) without an extension.
+String _baseName(Song song) {
   final title = _sanitize(song.title);
   final artist = _sanitize(song.displayArtist);
   // a track with no usable title is named by its id: an empty name would
@@ -54,7 +65,7 @@ String downloadFilename(Song song, DownloadMode mode) {
   if (base.length > _maxBaseLength) {
     base = base.substring(0, _maxBaseLength).trimRight();
   }
-  return "$base${extensionFor(song.contentType, mode)}";
+  return base;
 }
 
 /// Drops the characters no file system wants and the control characters that
