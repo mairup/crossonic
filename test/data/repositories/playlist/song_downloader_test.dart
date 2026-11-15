@@ -9,7 +9,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -40,7 +39,7 @@ class MockSubsonicAuth extends Mock implements SubsonicAuth {}
 
 /// A client that answers 200 and breaks the response stream: the temp sink
 /// cleanup in the downloader has to survive this path.
-class _BrokenStreamClient extends http.Client {
+class _BrokenStreamClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async =>
       http.StreamedResponse(
