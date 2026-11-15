@@ -6,10 +6,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:typed_data';
+
 // web ships as a transitive dependency of flutter_web_plugins; the download
 // needs a real anchor element in the document
 // ignore: depend_on_referenced_packages
 import 'package:web/web.dart' as web;
+
+import 'package:crossonic/utils/exceptions.dart';
+import 'package:crossonic/utils/result.dart';
 
 /// Hands [url] to the browser as a download named [filename].
 ///
@@ -29,4 +34,16 @@ bool saveFile(String url, String filename) {
     anchor.remove();
   }
   return true;
+}
+
+/// The web client saves through the URL anchor path above; there is no bytes
+/// path here, and the native save dialog does not exist on web.
+Future<Result<String>> saveBytesToDisk({
+  required String filename,
+  required String mimeType,
+  required Uint8List bytes,
+}) async {
+  return const Result.error(
+    AppException("Saving files is not supported on this platform"),
+  );
 }

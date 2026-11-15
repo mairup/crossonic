@@ -19,6 +19,11 @@ void toastResult(
   bool logError = true,
 }) {
   if (result is Err) {
+    if (result.error is CanceledException) {
+      // the user closed a dialog without acting: there is nothing to report
+      // and nothing to log
+      return;
+    }
     if (logError) {
       Log.error("error result", e: result.error, tag: "Toast");
     }
@@ -26,6 +31,13 @@ void toastResult(
       switch (result.error) {
         case ConnectionException():
           Toast.show(context, "Failed to contact server");
+        case AppException(:final message):
+          // the message says what failed; a generic text hides it
+          if (message.isNotEmpty) {
+            Toast.show(context, message);
+          } else {
+            Toast.show(context, "An unexpected error occurred");
+          }
         default:
           Toast.show(context, "An unexpected error occurred");
       }

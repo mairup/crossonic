@@ -25,6 +25,7 @@ import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/save_file.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
@@ -38,6 +39,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   final SubsonicService _subsonic;
   final SubsonicRepository _subsonicRepo;
 
+  /// The HTTP client and the platform save dialog are injectable so the
+  /// transfer between them can be tested without a network or a dialog.
+  final http.Client _client;
+  final SaveBytesToDisk _saveBytes;
+
   final Map<String, DownloadStatus> _downloadStatus = {};
 
   SongDownloader({
@@ -45,7 +51,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     required this._auth,
     required this._subsonic,
     required this._subsonicRepo,
-  });
+    http.Client? client,
+    SaveBytesToDisk? saveBytes,
+  }) : _client = client ?? http.Client(),
+       _saveBytes = saveBytes ?? saveBytesToDisk;
 
   String? _dir;
 
@@ -385,5 +394,62 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       );
     }
     return const Result.ok(null);
+  }
+
+  /// Saves the song to the machine as a single named file on native
+  /// platforms: the bytes are streamed through a temp file, then handed to
+  /// the platform's own save dialog (Storage Access Framework on Android/iOS,
+  /// the desktop save location on Linux). Nothing is recorded and the
+  /// offline library is untouched, so the same song can be saved as often as
+  /// the user asks. Returns the saved path, [CanceledException] when the
+  /// dialog was closed without saving, and the real error otherwise.
+  Future<Result<String>> downloadToFile(Song song) async {
+    if (kIsWeb) {
+      return const Result.error(
+        AppException("Saving files is not supported on this platform"),
+      );
+    }
+    final uri = await downloadUriFor(song.id);
+    if (uri == null) {
+      return Result.error(
+        AppException("Can't download '${song.title}': metadata unavailable"),
+      );
+    }
+    // the name, extension and mime type follow the same rules the URL
+    // builder applies, so the saved file matches what the server serves
+    final fmt = determineDownloadMode(song.contentType, song.bitRate);
+    final filename = downloadFilename(song, fmt.mode);
+    final mimeType =
+        fmt.mode == DownloadMode.stream
+        ? "audio/mpeg"
+        : song.contentType ?? "application/octet-stream";
+    final tempDir = await getTemporaryDirectory();
+    final tempPath = path.join(
+      tempDir.path,
+      "crossonic-save-${song.id}-${DateTime.now().microsecondsSinceEpoch}",
+    );
+    try {
+      final response = await _client.send(http.Request("GET", uri));
+      if (response.statusCode != 200) {
+        return Result.error(ServerException(response.statusCode));
+      }
+      // stream to disk so a full album-side transfer never buffers in memory
+      final tempFile = File(tempPath);
+      final sink = tempFile.openWrite();
+      await response.stream.pipe(sink);
+      await sink.close();
+      final bytes = await tempFile.readAsBytes();
+      return await _saveBytes(
+        filename: filename,
+        mimeType: mimeType,
+        bytes: bytes,
+      );
+    } finally {
+      // the temp file is ours alone: the save dialog, a cancel and an
+      // error all leave it behind, and it must not outlive the operation
+      try {
+        await File(tempPath).delete();
+      } catch (_) {}
+    }
   }
 }

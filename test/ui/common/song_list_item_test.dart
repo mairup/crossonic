@@ -12,6 +12,7 @@ import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/ui/common/song_list_item.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -140,6 +141,67 @@ void main() {
     await tester.tap(find.text('Download'));
     await tester.pumpAndSettle();
     verify(() => downloader.toggleDownload(song)).called(1);
+  });
+
+  testWidgets('native shows the offline toggle and Save to Downloads together', (
+    tester,
+  ) async {
+    final song = makeSong('s1');
+    await pumpItem(tester, song, webDownload: false);
+    await openMenu(tester);
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Save to Downloads…'), findsOneWidget);
+  });
+
+  testWidgets('Save to Downloads saves through the downloader and toasts the saved file', (
+    tester,
+  ) async {
+    final song = makeSong('s1');
+    when(() => downloader.downloadToFile(any()))
+        .thenAnswer(
+          (_) async => const Result<String>.ok(
+            '/home/mai/Music/Artist - Song s1.mp3',
+          ),
+        );
+    await pumpItem(tester, song, webDownload: false);
+    await openMenu(tester);
+    await tester.tap(find.text('Save to Downloads…'));
+    await tester.pumpAndSettle();
+    verify(() => downloader.downloadToFile(song)).called(1);
+    verifyNever(() => downloader.toggleDownload(any()));
+    expect(find.text('Saved to Downloads'), findsOneWidget);
+  });
+
+  testWidgets('a cancelled save dialog is a clean no-op', (tester) async {
+    final song = makeSong('s1');
+    when(() => downloader.downloadToFile(any()))
+        .thenAnswer((_) async => const Result<String>.error(CanceledException()));
+    await pumpItem(tester, song, webDownload: false);
+    await openMenu(tester);
+    await tester.tap(find.text('Save to Downloads…'));
+    await tester.pumpAndSettle();
+    // no toast claiming success, no error toast for a closed dialog
+    expect(find.text('Saved to Downloads'), findsNothing);
+    expect(find.text('An unexpected error occurred'), findsNothing);
+  });
+
+  testWidgets('a failed save shows the real failure text', (tester) async {
+    final song = makeSong('s1');
+    when(() => downloader.downloadToFile(any()))
+        .thenAnswer(
+          (_) async => const Result<String>.error(
+            AppException("Can't download 'Song s1': metadata unavailable"),
+          ),
+        );
+    await pumpItem(tester, song, webDownload: false);
+    await openMenu(tester);
+    await tester.tap(find.text('Save to Downloads…'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text("Can't download 'Song s1': metadata unavailable"),
+      findsOneWidget,
+    );
+    expect(find.text('Saved to Downloads'), findsNothing);
   });
 
   testWidgets('native offers Remove download for a downloaded song', (

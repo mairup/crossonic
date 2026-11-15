@@ -1,9 +1,11 @@
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/ui/common/song_list_item_viewmodel.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -16,6 +18,8 @@ class MockPlaybackManager extends Mock implements PlaybackManager {}
 class MockPlayerManager extends Mock implements PlayerManager {}
 
 class MockQueueManager extends Mock implements QueueManager {}
+
+class MockSongDownloader extends Mock implements SongDownloader {}
 
 Song makeSong(String id) => Song(
       id: id,
@@ -249,6 +253,40 @@ void main() {
       vm.addToQueue(true);
 
       verify(() => queue.add(song, true)).called(1);
+    });
+  });
+
+  group('saveToDevice', () {
+    test('delegates to the downloader and reports the saved path', () async {
+      final song = makeSong('a');
+      final downloader = MockSongDownloader();
+      when(() => downloader.downloadToFile(song))
+          .thenAnswer((_) async => const Result<String>.ok('/saved/x.mp3'));
+
+      final vm = SongListItemViewModel(
+        favoritesRepository: favorites,
+        playbackManager: playback,
+        song: song,
+        downloader: downloader,
+        disablePlaybackStatus: true,
+      );
+
+      final result = await vm.saveToDevice();
+
+      expect(result, isA<Ok<String>>());
+      expect((result as Ok<String>).value, '/saved/x.mp3');
+      verify(() => downloader.downloadToFile(song)).called(1);
+      vm.dispose();
+    });
+
+    test('without a downloader reports the platform is unsupported', () async {
+      final vm = buildViewModel(disablePlaybackStatus: true);
+
+      final result = await vm.saveToDevice();
+
+      expect(result, isA<Err>());
+      expect((result as Err).error, isA<AppException>());
+      vm.dispose();
     });
   });
 }

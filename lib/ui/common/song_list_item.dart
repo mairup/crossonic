@@ -256,6 +256,24 @@ class _SongListItemState extends State<SongListItem> {
                         toastResult(context, result);
                       },
                     ),
+                  if (!widget.webDownload)
+                    // the save-to-disk path beside the offline toggle: the
+                    // platform's save dialog picks the location, and a closed
+                    // dialog reports CanceledException, which toastResult
+                    // keeps silent
+                    ContextMenuOption(
+                      icon: Icons.save_alt,
+                      title: "Save to Downloads…",
+                      onSelected: () async {
+                        final result = await viewModel.saveToDevice();
+                        if (!context.mounted) return;
+                        toastResult(
+                          context,
+                          result,
+                          successMsg: "Saved to Downloads",
+                        );
+                      },
+                    ),
                   ContextMenuOption(
                     icon: Icons.share,
                     title: "Share",

@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:io';
+
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -15,7 +17,10 @@ import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mocktail/mocktail.dart';
 
 class MockDatabase extends Mock implements db.Database {}
@@ -28,11 +33,17 @@ class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
 class MockSubsonicAuth extends Mock implements SubsonicAuth {}
 
-Song makeSong(String id, {String? contentType, int? bitRate}) => Song(
+Song makeSong(
+  String id, {
+  String? contentType,
+  int? bitRate,
+  String title = 'test',
+  String displayArtist = '',
+}) => Song(
   id: id,
   coverId: '',
-  title: 'test',
-  displayArtist: '',
+  title: title,
+  displayArtist: displayArtist,
   artists: [],
   album: null,
   genres: [],
@@ -138,4 +149,168 @@ void main() {
       expect(await downloader.saveToDisk(makeSong('mp31')), isA<Err>());
     },
   );
+
+  group('saving a song to a file on native', () {
+    late Directory tempDir;
+    late List<({String filename, String mimeType, Uint8List bytes})> saves;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      tempDir = Directory.systemTemp.createTempSync('crossonic-save-test');
+      // the temp dir the app asks path_provider for is a real directory on
+      // disk, so the streamed bytes and the cleanup are the real thing
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel("plugins.flutter.io/path_provider"),
+            (call) => call.method == 'getTemporaryDirectory'
+                ? Future.value(tempDir.path)
+                : Future.value(null),
+          );
+      saves = [];
+    });
+
+    tearDown(() {
+      tempDir.deleteSync(recursive: true);
+    });
+
+    /// A downloader with a canned server response and a fake save dialog.
+    /// The fake records every call and can inspect the temp directory while
+    /// the save is running, which is the point the transfer has to survive.
+    SongDownloader build({
+      required int status,
+      required List<int> body,
+      required Future<Result<String>> Function(
+        String filename,
+        String mimeType,
+        Uint8List bytes
+      )
+      save,
+    }) {
+      return SongDownloader(
+        db: MockDatabase(),
+        auth: auth,
+        subsonic: subsonic,
+        subsonicRepo: repo,
+        client: MockClient((request) async => http.Response.bytes(body, status)),
+        saveBytes:
+            ({
+              required String filename,
+              required String mimeType,
+              required Uint8List bytes,
+            }) async {
+              saves.add((filename: filename, mimeType: mimeType, bytes: bytes));
+              return save(filename, mimeType, bytes);
+            },
+      );
+    }
+
+    test(
+      'a FLAC source is saved as the server-side mp3, named from artist and title',
+      () async {
+        final song = makeSong(
+          'flac1',
+          contentType: 'audio/flac',
+          bitRate: 900,
+          title: 'Song',
+          displayArtist: 'Artist',
+        );
+        when(() => repo.getSong('flac1')).thenAnswer((_) async => Result.ok(song));
+        final bytes = List<int>.generate(300, (i) => i % 256);
+        final dl = build(
+          status: 200,
+          body: bytes,
+          save: (filename, mimeType, b) async {
+            // the streamed bytes must be on disk at the moment the dialog is
+            // handed them
+            expect(tempDir.listSync().length, 1);
+            return const Result<String>.ok('/fake/Artist - Song.mp3');
+          },
+        );
+
+        final result = await dl.downloadToFile(song);
+
+        expect(result, isA<Ok<String>>());
+        expect((result as Ok<String>).value, '/fake/Artist - Song.mp3');
+        expect(saves.length, 1);
+        expect(saves.first.filename, 'Artist - Song.mp3');
+        expect(saves.first.mimeType, 'audio/mpeg');
+        expect(saves.first.bytes, bytes);
+        expect(tempDir.listSync().toList(), isEmpty, reason: 'temp file cleaned up');
+      },
+    );
+
+    test('a lossy source keeps its own extension and mime type', () async {
+      final song = makeSong(
+        'opus1',
+        contentType: 'audio/opus',
+        bitRate: 128,
+        title: 'Song',
+        displayArtist: 'Artist',
+      );
+      when(() => repo.getSong('opus1')).thenAnswer((_) async => Result.ok(song));
+      final dl = build(
+        status: 200,
+        body: [1, 2, 3],
+        save: (filename, mimeType, b) async => const Result<String>.ok('/fake/x.opus'),
+      );
+
+      final result = await dl.downloadToFile(song);
+
+      expect(result, isA<Ok<String>>());
+      expect(saves.first.filename, 'Artist - Song.opus');
+      expect(saves.first.mimeType, 'audio/opus');
+      expect(tempDir.listSync().toList(), isEmpty);
+    },
+    );
+
+    test('a cancelled dialog reports the cancel and leaves no temp file', () async {
+      final song = makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192);
+      when(() => repo.getSong('mp31')).thenAnswer((_) async => Result.ok(song));
+      final dl = build(
+        status: 200,
+        body: [1, 2, 3],
+        save: (filename, mimeType, b) async =>
+            const Result<String>.error(CanceledException()),
+      );
+
+      final result = await dl.downloadToFile(song);
+
+      expect(result, isA<Err>());
+      expect((result as Err).error, isA<CanceledException>());
+      expect(saves.length, 1, reason: 'the dialog was reached');
+      expect(tempDir.listSync().toList(), isEmpty);
+    });
+
+    test('a server error is reported and nothing is handed to the dialog', () async {
+      final song = makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192);
+      when(() => repo.getSong('mp31')).thenAnswer((_) async => Result.ok(song));
+      final dl = build(
+        status: 500,
+        body: 'internal error'.codeUnits,
+        save: (filename, mimeType, b) async => const Result<String>.ok('/x'),
+      );
+
+      final result = await dl.downloadToFile(song);
+
+      expect(result, isA<Err>());
+      expect((result as Err).error, isA<ServerException>());
+      expect(saves, isEmpty);
+      expect(tempDir.listSync().toList(), isEmpty);
+    });
+
+    test('saving to a file touches neither the database nor the offline library', () async {
+      // MockDatabase is unstubbed: any access to its managers throws, so
+      // reaching here means the save wrote no row; the downloader is never
+      // init()ed, so it has no downloaded_songs directory to touch
+      final song = makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192);
+      when(() => repo.getSong('mp31')).thenAnswer((_) async => Result.ok(song));
+      final dl = build(
+        status: 200,
+        body: [1, 2, 3],
+        save: (filename, mimeType, b) async => const Result<String>.ok('/fake/saved.mp3'),
+      );
+
+      expect(await dl.downloadToFile(song), isA<Ok<String>>());
+    });
+  });
 }

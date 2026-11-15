@@ -157,6 +157,21 @@ class SongListItemViewModel extends ChangeNotifier {
     return downloader.saveToDisk(song);
   }
 
+  /// Saves the song to the machine as a single named file on native
+  /// platforms: the platform's own save dialog picks the location, nothing
+  /// is recorded and the offline library is untouched. Returns the saved
+  /// path, [CanceledException] when the dialog was closed, and the real
+  /// error otherwise.
+  Future<Result<String>> saveToDevice() async {
+    final downloader = _downloader;
+    if (downloader == null) {
+      return const Result.error(
+        AppException("Saving files is not supported on this platform"),
+      );
+    }
+    return downloader.downloadToFile(song);
+  }
+
   /// True once after a download that this item started has failed
   /// (e.g. the server-side transcode); the widget surfaces a toast.
   bool consumeDownloadFailure() {
