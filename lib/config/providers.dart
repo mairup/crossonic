@@ -271,6 +271,7 @@ Future<List<SingleChildWidget>> createProviders({
         config: systemIntegrationConfig,
         github: context.read(),
         keyValue: keyValueRepository,
+        settings: settings.versionChecking,
       ),
     ),
     Provider.value(value: subsonicService),

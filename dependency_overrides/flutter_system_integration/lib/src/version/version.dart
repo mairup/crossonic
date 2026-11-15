@@ -20,12 +20,18 @@ class Version implements Comparable<Version> {
 
   final bool isFullVersion;
 
+  /// Prerelease label from the version core (`0.5.3-beta+23` => `beta`), null
+  /// for a full release. Display only: [isFullVersion] and [revision] decide
+  /// the ordering.
+  final String? prerelease;
+
   const Version({
     required this.major,
     this.minor = 0,
     this.patch = 0,
     this.revision = 0,
     this.isFullVersion = true,
+    this.prerelease,
   });
 
   factory Version.parse(String version) {
@@ -41,6 +47,9 @@ class Version implements Comparable<Version> {
     final revision = int.tryParse(build ?? "") ?? 0;
     final prereleaseIndex = v.indexOf("-");
     final core = prereleaseIndex == -1 ? v : v.substring(0, prereleaseIndex);
+    final prerelease = prereleaseIndex == -1
+        ? null
+        : v.substring(prereleaseIndex + 1);
     final parts = core.split(".");
     if (parts.length > 3) {
       throw InvalidVersion(version);
@@ -55,6 +64,7 @@ class Version implements Comparable<Version> {
       patch: numbers.length > 2 ? numbers[2]! : 0,
       revision: revision,
       isFullVersion: prereleaseIndex == -1,
+      prerelease: prerelease,
     );
   }
 
@@ -98,9 +108,10 @@ class Version implements Comparable<Version> {
   @override
   String toString() {
     var v = "$major.$minor.$patch";
+    final label = prerelease;
+    if (label != null) v += "-$label";
     if (revision > 0) v += "+$revision";
-    if (isFullVersion) return v;
-    return "$v-prerelease";
+    return v;
   }
 
   factory Version.fromJson(Map<String, dynamic> json) => Version(
@@ -109,6 +120,9 @@ class Version implements Comparable<Version> {
     patch: (json["patch"] as num?)?.toInt() ?? 0,
     revision: (json["revision"] as num?)?.toInt() ?? 0,
     isFullVersion: json["isFullVersion"] as bool? ?? true,
+    // the current version is persisted as JSON between launches, so the label
+    // has to survive the round trip or a prerelease would come back full
+    prerelease: json["prerelease"] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -117,5 +131,6 @@ class Version implements Comparable<Version> {
     "patch": patch,
     "revision": revision,
     "isFullVersion": isFullVersion,
+    "prerelease": prerelease,
   };
 }

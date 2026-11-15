@@ -72,4 +72,17 @@ void main() {
       "https://git.mairup.space/mai/crossonic/releases",
     );
   });
+
+  // open beta channel: dev publishes v0.5.3-beta+<build>, which has to be
+  // newer than the previous stable build and older than its own release
+  test("fork prerelease tags order against stable builds", () {
+    final beta = Version.parse("v0.5.3-beta+23");
+    expect(beta.isFullVersion, isFalse);
+    expect(beta.revision, 23);
+    expect(beta.prerelease, "beta");
+    expect(beta.toString(), "0.5.3-beta+23");
+    expect(beta, greaterThan(Version.parse("0.5.3+22")));
+    expect(Version.parse("0.5.3+23"), greaterThan(beta));
+    expect(beta, greaterThan(Version.parse("0.5.3-beta+22")));
+  });
 }

@@ -4,6 +4,7 @@ import 'package:flutter_system_integration/src/github/github_service.dart';
 import 'package:flutter_system_integration/src/key_value_store.dart';
 import 'package:flutter_system_integration/src/log.dart';
 import 'package:flutter_system_integration/src/version/version.dart';
+import 'package:flutter_system_integration/src/version_checking/version_checking_settings.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 final _log = createLogger("VersionRepository");
@@ -11,6 +12,7 @@ final _log = createLogger("VersionRepository");
 class VersionRepository {
   static const _keyLastCheck = "version.last_check";
   static const _keyLatestVersionTag = "version.latest.tag";
+  static const _keyLatestChannel = "version.latest.prereleases";
   static const _keyLegacyLatestVersion = "version.latest";
   static const _keyCurrentVersion = "version.current";
   static const _minCheckInterval = Duration(hours: 3);
@@ -73,12 +75,18 @@ class VersionRepository {
   final SystemIntegrationConfig _config;
   final GitHubService _github;
   final KeyValueStore _keyValue;
+  final VersionCheckingSettings? _settings;
 
   VersionRepository({
     required this._config,
     required this._github,
     required this._keyValue,
+    this._settings,
   });
+
+  /// Read on every scan, so switching the channel in the settings applies to
+  /// the next check.
+  bool get _includePrereleases => _settings?.includePrereleases ?? false;
 
   Future<Version?> getLatestVersion({bool force = false}) async {
     final tag = await getLatestVersionTag(force: force);
@@ -89,10 +97,20 @@ class VersionRepository {
   }
 
   Future<String?> getLatestVersionTag({bool force = false}) async {
-    _log.finest("fetching latest version tag (force refresh: $force)");
+    final includePrereleases = _includePrereleases;
+    _log.finest(
+      "fetching latest version tag (force refresh: $force, "
+      "prereleases: $includePrereleases)",
+    );
     if (!force) {
       final lastCheck = await _keyValue.loadDateTime(_keyLastCheck);
-      if (lastCheck != null &&
+      // a tag cached for the other channel is no cache hit: it hides a newer
+      // prerelease or offers one the user has opted out of, and the switch has
+      // to show the selected channel's version right away
+      final cachedIncludePrereleases =
+          await _keyValue.loadBool(_keyLatestChannel) ?? false;
+      if (cachedIncludePrereleases == includePrereleases &&
+          lastCheck != null &&
           DateTime.now().difference(lastCheck) < _minCheckInterval) {
         final latest = await _keyValue.loadString(_keyLatestVersionTag);
         if (latest != null) {
@@ -119,7 +137,7 @@ class VersionRepository {
     for (final t in tags) {
       try {
         final v = Version.parse(t);
-        if (!v.isFullVersion) continue;
+        if (!includePrereleases && !v.isFullVersion) continue;
         if (latest == null || v > latest.$2) latest = (t, v);
       } on InvalidVersion {
         continue;
@@ -127,7 +145,10 @@ class VersionRepository {
     }
     _log.fine("Fetched latest version: $latest");
 
-    await _keyValue.store(_keyLastCheck, DateTime.now());
+    // the check timestamp is the commit marker of a scan, so it is written
+    // last: an interrupted scan leaves it stale and the next check refetches
+    // instead of serving the tag half-written for another channel
+    await _keyValue.store(_keyLatestChannel, includePrereleases);
     if (latest != null) {
       _log.finest("storing latest version tag: ${latest.$1}");
       await _keyValue.store(_keyLatestVersionTag, latest.$1);
@@ -135,6 +156,7 @@ class VersionRepository {
       _log.finest("clearing latest version tag");
       await _keyValue.remove(_keyLatestVersionTag);
     }
+    await _keyValue.store(_keyLastCheck, DateTime.now());
 
     return latest?.$1;
   }

@@ -7,6 +7,8 @@ final _log = createLogger("VersionCheckingSettings");
 
 class VersionCheckingSettings extends ChangeNotifier {
   static const String _enabledKey = "version_checking.enabled";
+  static const String _includePrereleasesKey =
+      "version_checking.include_prereleases";
 
   final SystemIntegrationConfig _config;
   final KeyValueStore _keyValue;
@@ -17,6 +19,13 @@ class VersionCheckingSettings extends ChangeNotifier {
 
   bool get enabled => _enabled;
 
+  late bool _includePrereleases = false;
+
+  /// Whether prerelease tags (the fork's open beta channel, e.g.
+  /// `v0.5.3-beta+23`) count as update candidates. Off means stable releases
+  /// only.
+  bool get includePrereleases => _includePrereleases;
+
   bool get externallyDisabled => _config.versionCheckExternallyDisabled;
 
   VersionCheckingSettings({required this._config, required this._keyValue});
@@ -26,14 +35,18 @@ class VersionCheckingSettings extends ChangeNotifier {
     _enabled =
         (await _keyValue.loadBool(_enabledKey) ?? _enabledDefault) &&
         !_config.versionCheckExternallyDisabled;
+    _includePrereleases =
+        await _keyValue.loadBool(_includePrereleasesKey) ?? false;
     notifyListeners();
   }
 
   void reset() {
     _log.fine("resetting version checking settings");
     _enabled = _enabledDefault;
+    _includePrereleases = false;
     notifyListeners();
     _keyValue.remove(_enabledKey);
+    _keyValue.remove(_includePrereleasesKey);
   }
 
   set enabled(bool enabled) {
@@ -42,5 +55,13 @@ class VersionCheckingSettings extends ChangeNotifier {
     _enabled = enabled;
     notifyListeners();
     _keyValue.store(_enabledKey, enabled);
+  }
+
+  set includePrereleases(bool includePrereleases) {
+    if (includePrereleases == _includePrereleases) return;
+    _log.fine("include prereleases: $includePrereleases");
+    _includePrereleases = includePrereleases;
+    notifyListeners();
+    _keyValue.store(_includePrereleasesKey, includePrereleases);
   }
 }

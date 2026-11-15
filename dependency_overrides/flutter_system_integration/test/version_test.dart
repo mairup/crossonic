@@ -23,6 +23,12 @@ void main() {
     test('prereleases', () {
       expect(Version.parse("1.2.3-beta.1").isFullVersion, isFalse);
       expect(Version.parse("1.2-rc").isFullVersion, isFalse);
+      final beta = Version.parse("v0.5.3-beta+23");
+      expect(beta.revision, 23);
+      expect(beta.isFullVersion, isFalse);
+      expect(beta.prerelease, "beta");
+      expect(beta.toString(), "0.5.3-beta+23");
+      expect(Version.parse("1.2.3").prerelease, isNull);
     });
 
     test('invalid versions throw', () {
@@ -65,5 +71,18 @@ void main() {
     const v = Version(major: 1, minor: 2, patch: 3, isFullVersion: false);
     expect(Version.fromJson(v.toJson()), v);
     expect(Version.fromJson({"major": 4}), const Version(major: 4));
+    // the current version is persisted between launches, so a prerelease label
+    // has to survive the round trip
+    const beta = Version(
+      major: 1,
+      minor: 2,
+      patch: 3,
+      revision: 4,
+      isFullVersion: false,
+      prerelease: "beta",
+    );
+    final restored = Version.fromJson(beta.toJson());
+    expect(restored.prerelease, "beta");
+    expect(restored.toString(), "1.2.3-beta+4");
   });
 }

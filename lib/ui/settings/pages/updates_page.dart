@@ -34,9 +34,11 @@ class _UpdatesPageState extends State<UpdatesPage> {
 
   Version? _currentVersion;
   Version? _latestVersion;
+  String? _latestTag;
   PendingUpdate? _pendingUpdate;
 
   bool _checking = false;
+  bool _checkQueued = false;
   Timer? _restartTimer;
 
   AppImageRepository? _appImageRepo;
@@ -100,7 +102,12 @@ class _UpdatesPageState extends State<UpdatesPage> {
   }
 
   Future<void> _check({bool silent = false}) async {
-    if (_checking || !mounted) return;
+    if (_checking) {
+      // a channel switch must not be lost while a check is still running
+      _checkQueued = true;
+      return;
+    }
+    if (!mounted) return;
     setState(() => _checking = true);
     try {
       if (_autoUpdateRepo != null) {
@@ -108,13 +115,20 @@ class _UpdatesPageState extends State<UpdatesPage> {
         if (mounted) {
           _pendingUpdate = pending;
           if (pending != null) {
+            _latestTag = pending.tag;
             _latestVersion = Version.parse(pending.tag);
           } else {
-            _latestVersion = await _versionRepo?.getLatestVersion(force: true);
+            // the tag is what names a beta build, the parsed version only
+            // carries the build number
+            _latestTag = await _versionRepo?.getLatestVersionTag(force: true);
+            _latestVersion = _latestTag == null
+                ? null
+                : Version.parse(_latestTag!);
           }
         }
       } else {
-        _latestVersion = await _versionRepo?.getLatestVersion(force: true);
+        _latestTag = await _versionRepo?.getLatestVersionTag(force: true);
+        _latestVersion = _latestTag == null ? null : Version.parse(_latestTag!);
       }
 
       if (!silent && mounted) {
@@ -130,6 +144,10 @@ class _UpdatesPageState extends State<UpdatesPage> {
       }
     } finally {
       if (mounted) setState(() => _checking = false);
+      if (_checkQueued && mounted) {
+        _checkQueued = false;
+        await _check(silent: silent);
+      }
     }
   }
 
@@ -182,6 +200,32 @@ class _UpdatesPageState extends State<UpdatesPage> {
         _latestVersion! > _currentVersion!;
     final canAutoUpdate =
         AutoUpdateRepository.autoUpdatesSupported(systemIntegrationConfig);
+    final isBetaUpdate = hasUpdate && !_latestVersion!.isFullVersion;
+    final isBetaChannel =
+        _settingsRepo?.versionChecking.includePrereleases ?? false;
+
+    final String statusText;
+    if (status == AutoUpdateStatus.downloading) {
+      statusText =
+          "Downloading v${_latestTag ?? _pendingUpdate?.tag ?? ''}...";
+    } else if (status == AutoUpdateStatus.installing) {
+      statusText = "Installing update...";
+    } else if (status == AutoUpdateStatus.success) {
+      statusText = Restart.supported
+          ? "Update installed! Restarting Crossonic..."
+          : "Update installed! Please restart the app.";
+    } else if (status == AutoUpdateStatus.failure) {
+      statusText = "Update failed. Check connection and retry.";
+    } else if (_checking) {
+      statusText = "Checking for new versions...";
+    } else if (isBetaUpdate) {
+      statusText =
+          "New beta version available: v${_latestTag ?? _latestVersion}";
+    } else if (hasUpdate) {
+      statusText = "New version available: v$_latestVersion";
+    } else {
+      statusText = "You have the latest version.";
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text("Updates")),
@@ -241,25 +285,30 @@ class _UpdatesPageState extends State<UpdatesPage> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      switch (status) {
-                        AutoUpdateStatus.downloading =>
-                          "Downloading v${_latestVersion ?? _pendingUpdate?.tag ?? ''}...",
-                        AutoUpdateStatus.installing => "Installing update...",
-                        AutoUpdateStatus.success => Restart.supported
-                            ? "Update installed! Restarting Crossonic..."
-                            : "Update installed! Please restart the app.",
-                        AutoUpdateStatus.failure =>
-                          "Update failed. Check connection and retry.",
-                        _ => _checking
-                            ? "Checking for new versions..."
-                            : hasUpdate
-                                ? "New version available: v$_latestVersion"
-                                : "You have the latest version.",
-                      },
+                      statusText,
                       style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                             fontWeight: FontWeight.w500,
                           ),
                     ),
+                    if (isBetaChannel) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.science_outlined,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.tertiary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              "Open Beta channel: dev builds, may be unstable",
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     if (status == AutoUpdateStatus.downloading) ...[
                       const SizedBox(height: 12),
                       StreamBuilder<double>(
@@ -355,7 +404,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
               ),
               child: Column(
                 children: [
-                  if (_settingsRepo != null)
+                  if (_settingsRepo != null) ...[
                     ListenableBuilder(
                       listenable: _settingsRepo!.versionChecking,
                       builder: (context, _) {
@@ -371,6 +420,30 @@ class _UpdatesPageState extends State<UpdatesPage> {
                         );
                       },
                     ),
+                    const Divider(height: 1),
+                    ListenableBuilder(
+                      listenable: _settingsRepo!.versionChecking,
+                      builder: (context, _) {
+                        return SwitchListTile(
+                          title: const Text("Beta updates (dev channel)"),
+                          subtitle: const Text(
+                            "Offer open beta builds from the dev branch before "
+                            "they reach a stable release",
+                          ),
+                          value:
+                              _settingsRepo!.versionChecking.includePrereleases,
+                          onChanged: (val) {
+                            _settingsRepo!
+                                .versionChecking
+                                .includePrereleases = val;
+                            // the offered version has to match the new channel
+                            // right away, so bypass the 3 hour check interval
+                            _check(silent: true);
+                          },
+                        );
+                      },
+                    ),
+                  ],
                   if (_appImageRepo != null) ...[
                     const Divider(height: 1),
                     ListTile(
