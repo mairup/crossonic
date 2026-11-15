@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
+import 'package:crossonic/data/repositories/playlist/download_subtitle.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/routing/router.gr.dart';
@@ -151,6 +152,7 @@ class _SongListItemState extends State<SongListItem> {
         ? await DownloadChooser.showSaving(
             context,
             title: widget.song.title,
+            subtitle: downloadSubtitle(widget.song),
             choices: choices,
             anchor: anchor,
             cursor: cursor,
@@ -159,6 +161,7 @@ class _SongListItemState extends State<SongListItem> {
         : await DownloadChooser.show(
             context,
             title: widget.song.title,
+            subtitle: downloadSubtitle(widget.song),
             choices: choices,
             anchor: anchor,
             cursor: cursor,

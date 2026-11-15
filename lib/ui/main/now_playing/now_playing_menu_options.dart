@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
+import 'package:crossonic/data/repositories/playlist/download_subtitle.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/common/dialogs/add_to_playlist.dart';
 import 'package:crossonic/ui/common/dialogs/chooser.dart';
@@ -142,6 +143,7 @@ Future<void> _saveToDisk(
       ? await DownloadChooser.showSaving(
           context,
           title: song.title,
+          subtitle: downloadSubtitle(song),
           choices: choices,
           cursor: PointerPositionTracker.last,
           transfer: transfer,
@@ -149,6 +151,7 @@ Future<void> _saveToDisk(
       : await DownloadChooser.show(
           context,
           title: song.title,
+          subtitle: downloadSubtitle(song),
           choices: choices,
           cursor: PointerPositionTracker.last,
           transfer: transfer,

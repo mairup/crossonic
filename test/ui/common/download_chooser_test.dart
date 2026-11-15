@@ -14,6 +14,7 @@ import 'package:crossonic/ui/common/download_chooser.dart';
 import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -67,6 +68,7 @@ void main() {
     WidgetTester tester,
     _FakeTransfer transfer, {
     Offset? cursor,
+    String? subtitle,
   }) async {
     late Future<DownloadChoice?> result;
     await tester.pumpWidget(
@@ -80,6 +82,7 @@ void main() {
                     result = DownloadChooser.show(
                       context,
                       title: "Song",
+                      subtitle: subtitle,
                       choices: _choices,
                       transfer: transfer.call,
                       cursor: cursor,
@@ -196,6 +199,86 @@ void main() {
     expect(await result, isNull);
   });
 
+  testWidgets("the subtitle sits muted under the title, one line", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer();
+    await open(tester, transfer, subtitle: "Artist · Album");
+
+    final title = find.text("Song");
+    final subtitle = find.text("Artist · Album");
+    expect(title, findsOneWidget);
+    expect(subtitle, findsOneWidget);
+
+    // the header column holds both lines, the subtitle below the title
+    final header = find
+        .ancestor(of: title, matching: find.byType(Column))
+        .first;
+    expect(
+      find.descendant(of: header, matching: find.byType(Text)),
+      findsNWidgets(2),
+    );
+    expect(
+      tester.getRect(subtitle).top,
+      greaterThanOrEqualTo(tester.getRect(title).bottom),
+    );
+
+    final theme = Theme.of(tester.element(subtitle));
+    final text = tester.widget<Text>(subtitle);
+    expect(text.maxLines, 1);
+    expect(text.overflow, TextOverflow.ellipsis);
+    expect(text.style?.color, theme.colorScheme.onSurfaceVariant);
+    expect(text.style?.fontSize, theme.textTheme.bodySmall?.fontSize);
+
+    // the title stays the primary line and the close button the last widget
+    expect(tester.widget<Text>(title).style, theme.textTheme.titleSmall);
+    expect(find.byIcon(Icons.close), findsOneWidget);
+  });
+
+  testWidgets("a song without artist and album keeps the title alone", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    await open(tester, _FakeTransfer());
+
+    final title = find.text("Song");
+    final header = find
+        .ancestor(of: title, matching: find.byType(Column))
+        .first;
+    expect(
+      find.descendant(of: header, matching: find.byType(Text)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets("a long subtitle ellipsises instead of crowding the close", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    const subtitle =
+        "The Very Long Artist Collective Of Somewhere · An Album Title That "
+        "Keeps Going And Going For A While Longer";
+    await open(tester, _FakeTransfer(), subtitle: subtitle);
+
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.text(subtitle),
+    );
+    expect(paragraph.didExceedMaxLines, isTrue);
+
+    final card = tester.getRect(
+      find.byWidgetPredicate(
+        (w) => w is ConstrainedBox && w.constraints.maxWidth == 420,
+      ),
+    );
+    final close = tester.getRect(find.byIcon(Icons.close));
+    expect(card.contains(close.center), isTrue);
+    expect(
+      card.contains(tester.getRect(find.text(subtitle)).centerLeft),
+      isTrue,
+    );
+  });
+
   testWidgets("no close button while a transfer is in flight, Cancel is", (
     tester,
   ) async {
@@ -248,8 +331,9 @@ void main() {
 
   Future<Future<DownloadChoice?>> openSaving(
     WidgetTester tester,
-    _FakeTransfer transfer,
-  ) async {
+    _FakeTransfer transfer, {
+    String? subtitle,
+  }) async {
     late Future<DownloadChoice?> result;
     await tester.pumpWidget(
       MaterialApp(
@@ -262,6 +346,7 @@ void main() {
                     result = DownloadChooser.showSaving(
                       context,
                       title: "Song",
+                      subtitle: subtitle,
                       choices: const [_mp3Choice],
                       transfer: transfer.call,
                     );
@@ -312,6 +397,45 @@ void main() {
     // there is no choice left to offer after a cancel: the card is gone
     expect(find.text("Cancel"), findsNothing);
     expect(await result, isNull);
+  });
+
+  testWidgets("the saving card keeps the artist and album line", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer()..inFlight = Completer<Result<String>>();
+    final result = await openSaving(
+      tester,
+      transfer,
+      subtitle: "Artist · Album",
+    );
+
+    expect(find.text("Artist · Album"), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.text("Cancel"), findsOneWidget);
+
+    transfer.inFlight!.complete(const Result.ok(""));
+    await tester.pumpAndSettle();
+    expect(await result, _mp3Choice);
+  });
+
+  testWidgets("the chooser keeps the subtitle once the transfer starts", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer()..inFlight = Completer<Result<String>>();
+    await open(tester, transfer, subtitle: "Artist · Album");
+
+    await tester.tap(find.text("FLAC"));
+    await tester.pump();
+
+    // the format label takes the primary line, the song's identity stays under
+    expect(find.text("FLAC"), findsOneWidget);
+    expect(find.text("Artist · Album"), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsNothing);
+
+    transfer.inFlight!.complete(const Result.ok(""));
+    await tester.pumpAndSettle();
   });
 
   testWidgets("a failed single-choice save offers the retry", (tester) async {

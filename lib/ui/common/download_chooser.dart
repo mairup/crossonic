@@ -20,9 +20,13 @@ class DownloadChooser {
   /// [cursor] is the global position of the pointer press that opened the
   /// chooser; it is used by the wide layout only (the narrow bottom sheet is
   /// unaffected).
+  ///
+  /// [subtitle] is the muted attribution line under [title] (`Artist · Album`),
+  /// omitted when the song names neither.
   static Future<DownloadChoice?> show(
     BuildContext context, {
     required String title,
+    String? subtitle,
     required List<DownloadChoice> choices,
     required DownloadTransfer transfer,
     Rect? anchor,
@@ -31,6 +35,7 @@ class DownloadChooser {
     return _show(
       context,
       title: title,
+      subtitle: subtitle,
       choices: choices,
       transfer: transfer,
       anchor: anchor,
@@ -47,6 +52,7 @@ class DownloadChooser {
   static Future<DownloadChoice?> showSaving(
     BuildContext context, {
     required String title,
+    String? subtitle,
     required List<DownloadChoice> choices,
     required DownloadTransfer transfer,
     Rect? anchor,
@@ -56,6 +62,7 @@ class DownloadChooser {
     return _show(
       context,
       title: title,
+      subtitle: subtitle,
       choices: choices,
       transfer: transfer,
       anchor: anchor,
@@ -67,6 +74,7 @@ class DownloadChooser {
   static Future<DownloadChoice?> _show(
     BuildContext context, {
     required String title,
+    String? subtitle,
     required List<DownloadChoice> choices,
     required DownloadTransfer transfer,
     Rect? anchor,
@@ -85,6 +93,7 @@ class DownloadChooser {
         builder: (context) {
           return _DownloadChooserContent(
             title: title,
+            subtitle: subtitle,
             choices: choices,
             transfer: transfer,
             wide: false,
@@ -106,6 +115,7 @@ class DownloadChooser {
           anchor: anchor,
           child: _DownloadChooserContent(
             title: title,
+            subtitle: subtitle,
             choices: choices,
             transfer: transfer,
             wide: true,
@@ -198,6 +208,10 @@ class _OverlayPositionDelegate extends SingleChildLayoutDelegate {
 
 class _DownloadChooserContent extends StatefulWidget {
   final String title;
+
+  /// The muted attribution line under the title (`Artist · Album`), null when
+  /// the song names neither.
+  final String? subtitle;
   final List<DownloadChoice> choices;
   final DownloadTransfer transfer;
 
@@ -210,6 +224,7 @@ class _DownloadChooserContent extends StatefulWidget {
 
   const _DownloadChooserContent({
     required this.title,
+    this.subtitle,
     required this.choices,
     required this.transfer,
     required this.wide,
@@ -312,11 +327,19 @@ class _DownloadChooserContentState extends State<_DownloadChooserContent> {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  widget.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    if (widget.subtitle case final subtitle?)
+                      _subtitleLine(context, subtitle),
+                  ],
                 ),
               ),
               IconButton(
@@ -340,6 +363,23 @@ class _DownloadChooserContentState extends State<_DownloadChooserContent> {
       case DownloadChooserPhase.error:
         return _buildError(context);
     }
+  }
+
+  /// The muted attribution line under the title: one line, so a long
+  /// artist/album ellipsises instead of wrapping or crowding the close button.
+  Widget _subtitleLine(BuildContext context, String subtitle) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
   }
 
   Widget _choiceBox(BuildContext context, DownloadChoice choice, Widget label) {
@@ -430,6 +470,9 @@ class _DownloadChooserContentState extends State<_DownloadChooserContent> {
         overflow: TextOverflow.ellipsis,
         style: theme.textTheme.titleSmall,
       ),
+      // the card keeps the song's identity while the bytes arrive
+      if (widget.subtitle case final subtitle?)
+        _subtitleLine(context, subtitle),
       const SizedBox(height: 12),
       ClipRRect(
         borderRadius: BorderRadius.circular(4),
