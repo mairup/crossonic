@@ -94,13 +94,27 @@ void main() {
       expect(vm.oldDescription, '');
     });
 
-    test('_load success does NOT notify listeners', () async {
+    test('_load success notifies listeners so the page can fill the form',
+        () async {
       when(() => repo.getPlaylist('pl-1')).thenAnswer(
         (_) async => Result.ok((
           playlist: makePlaylist(name: 'Test'),
           tracks: const [],
         )),
       );
+
+      final vm = buildViewModel();
+      var notifyCount = 0;
+      vm.addListener(() => notifyCount++);
+
+      await settle();
+
+      expect(notifyCount, 1);
+    });
+
+    test('failed load does NOT notify listeners', () async {
+      when(() => repo.getPlaylist('pl-1'))
+          .thenAnswer((_) async => const Result.ok(null));
 
       final vm = buildViewModel();
       var notifyCount = 0;

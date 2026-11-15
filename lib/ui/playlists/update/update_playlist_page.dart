@@ -39,6 +39,8 @@ class _UpdatePlaylistPageState extends State<UpdatePlaylistPage> {
 
   late final UpdatePlaylistViewModel _viewModel;
 
+  bool _loadedValuesApplied = false;
+
   @override
   void initState() {
     super.initState();
@@ -46,12 +48,32 @@ class _UpdatePlaylistPageState extends State<UpdatePlaylistPage> {
       playlistRepository: context.read(),
       playlistId: widget.playlistId,
     );
+    // initialValues only cover the args path of an in-app push. On a cold
+    // boot of /playlist/update/<id> the args are empty, so the form gets
+    // filled from the playlist the view model loads.
+    _viewModel.addListener(_applyLoadedValues);
   }
 
   @override
   void dispose() {
+    _viewModel.removeListener(_applyLoadedValues);
     _viewModel.dispose();
     super.dispose();
+  }
+
+  void _applyLoadedValues() {
+    if (_loadedValuesApplied || _viewModel.loading) {
+      return;
+    }
+    final form = _formKey.currentState;
+    if (form == null) {
+      return;
+    }
+    _loadedValuesApplied = true;
+    form.patchValue({
+      "name": _viewModel.oldName,
+      "description": _viewModel.oldDescription,
+    });
   }
 
   @override

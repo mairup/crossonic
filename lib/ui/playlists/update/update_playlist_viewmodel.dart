@@ -45,6 +45,9 @@ class UpdatePlaylistViewModel extends ChangeNotifier {
     }
     _oldName = result.value!.playlist.name;
     _oldDescription = result.value!.playlist.comment ?? "";
+    // A cold boot on /playlist/update/<id> has no name/description args,
+    // so the page can only fill the form from these values after the load.
+    notifyListeners();
   }
 
   Future<Result<void>> update(String name, String description) async {
