@@ -18,7 +18,6 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as path;
 
@@ -347,10 +346,14 @@ class AudioPlayerMediaKit extends AudioPlayer {
     await super.dispose();
   }
 
-  Future<void> _onError(String msg) async {
-    throw PlatformException(
-      code: "media_kit:error",
-      message: SubsonicService.sanitizeText(msg),
-    );
+  /// media_kit surfaces every mpv error log entry through this stream, including
+  /// failures of a playlist entry that is only being prefetched: with gapless
+  /// playback enabled the next track is opened before the current one ends, so
+  /// an unreachable next track reports an error while the current one plays
+  /// fine. Throwing from a stream listener escapes as an uncaught exception
+  /// (offline playback of a downloaded song used to fail that way), so this is
+  /// a normal log path and never an exception.
+  void _onError(String msg) {
+    Log.warn("media kit error: ${SubsonicService.sanitizeText(msg)}");
   }
 }

@@ -208,4 +208,47 @@ void main() {
     expect(repository.removed, [key]);
     expect(tracked(provider), isFalse);
   });
+
+  group("cache cleanup at startup", () {
+    // The mocked application cache directory has no covers/ subdirectory: that
+    // is the normal first-run state (and reproduced here on purpose), so cache
+    // cleanup must not throw while the directory does not exist.
+    TestCoverRepository startRepository() {
+      final auth = MockAuthRepository();
+      when(() => auth.isAuthenticated).thenReturn(true);
+      return TestCoverRepository(
+        authRepository: auth,
+        subsonicRepository: MockSubsonicRepository(),
+        database: db,
+      );
+    }
+
+    test("tolerates a missing cover cache directory", () async {
+      // A throwing constructor cleanup would surface as an unhandled async
+      // error and fail this test.
+      startRepository();
+      await pumpEventQueue();
+
+      expect(await db.managers.coverCacheTable.count(), 0);
+    });
+
+    test("drops stale incomplete rows while the directory is missing", () async {
+      await db.managers.coverCacheTable.create(
+        (o) => o(
+          coverId: "stale",
+          size: 256,
+          fileFullyWritten: false,
+          downloadTime: DateTime.now().subtract(const Duration(minutes: 5)),
+          validTill: DateTime.now(),
+          fileSizeKB: 10,
+        ),
+      );
+      expect(await db.managers.coverCacheTable.count(), 1);
+
+      startRepository();
+      await pumpEventQueue();
+
+      expect(await db.managers.coverCacheTable.count(), 0);
+    });
+  });
 }

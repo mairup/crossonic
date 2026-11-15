@@ -162,7 +162,12 @@ abstract class AudioPlayer {
   Uri? constructStreamUri(Song? s, {Duration? pos}) {
     if (s == null) return null;
 
-    if ((pos == null || pos == Duration.zero) && supportsFilePlayback) {
+    // A downloaded song always plays from its local file, whatever position is
+    // requested: the file is fully seekable, so the position is applied by the
+    // player itself instead of by the server's time offset. Building a stream
+    // URL here because of a non-zero position would make an offline play of a
+    // song that is already on disk hit the network and fail.
+    if (supportsFilePlayback) {
       final path = _downloader.getPath(s.id);
       if (path != null) return path.toFileUri();
     }
