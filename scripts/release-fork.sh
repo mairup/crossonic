@@ -105,10 +105,11 @@ KEYPASS="$HOME/keystores/crossonic-fork.password"
 # must serve /.well-known/assetlinks.json for the fork signing cert.
 APP_HOST_DEV=config/app_host.json
 APP_HOST_PROD=config/app_host.prod.json
-# a dev beta release carries 4 files (3 APKs + the AppImage) under the tag's
-# names and the same 4 under the names the updater derives from the parsed
-# version, so "is the beta published" is answered by this count
-BETA_ASSETS=8
+# a dev beta release carries the 4 files the updater asks for (3 APKs + the
+# AppImage) and nothing else: the names the release ships are exactly the names
+# UpdaterAndroid/UpdaterLinuxAppImage build from the tag, so "is the beta
+# published" is answered by this count
+BETA_ASSETS=4
 
 mkdir -p "$STATE"
 exec > >(tee -a "$LOG") 2>&1
@@ -567,25 +568,20 @@ publish_dev_beta() { # open beta channel: the Forgejo prerelease of the dev buil
   local tag=$DEV_BETA_TAG
   local ver=${tag#v}                 # 0.5.3-beta+23, the tag's own form
   local out="$STATE/$tag"
-  # The updater derives asset names from the PARSED version, and
-  # Version.toString() prints the build as revision with a -prerelease suffix,
-  # not in the tag's form. Both spellings are attached: the tag's for the
-  # release page, the parsed one for anything that looks the name up by tag.
-  local ver_upd="${ver%%-*}+${ver##*+}-prerelease"
+  # The assets are named from the tag and NOTHING else: the updater builds
+  # "<app>-<Version.toString()>-android-<arch>.apk" out of the tag it found, and
+  # Version.toString() prints the prerelease label before the build
+  # (0.5.3-beta+23), so the tag's own form IS what it asks for. A second copy
+  # under a different spelling is dead weight: the release page then shows two
+  # copies of every file and nobody can tell which one updates a phone.
   # the build names itself the prerelease (0.5.3-beta) while the tag carries the
   # build number
-  local bname="${ver%%+*}"
+  local bname=${ver%%+*}
   # a beta build is the dev app: the dev host config drives the link builder and
   # the intent filter, and crossonic.mairup.space is the host that serves the
   # matching assetlinks.json
   build_apks "$APP_HOST_DEV" "$ver" "$out" "$tag" "$bname" || return 1
   build_appimage "$APP_HOST_DEV" "$ver" "$out" "$tag" "$bname" || return 1
-
-  local a n
-  for a in "$out"/Crossonic-$ver-android-*.apk "$out"/Crossonic-$ver-linux-x86-64.AppImage; do
-    n=$(basename "$a")
-    cp "$a" "$out/${n/$ver/$ver_upd}" || { log "FATAL: could not copy $n to the parsed-version asset name"; return 1; }
-  done
 
   if [ "$DRY" -eq 1 ]; then log "DRY: beta $tag built, not published"; return 0; fi
   # the tag carries the dev commit, so it is pushed before the release: the
