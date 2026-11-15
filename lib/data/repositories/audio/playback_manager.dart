@@ -118,6 +118,13 @@ class PlaybackManager {
     });
 
     _player.advance.listen((_) async {
+      final unplayable = _unplayableNextSongId;
+      _unplayableNextSongId = null;
+      if (unplayable != null &&
+          _queue.currentAndNext.value.next?.id == unplayable) {
+        await _playNextAvailable();
+        return;
+      }
       await _queue.advance();
     });
 
@@ -141,6 +148,8 @@ class PlaybackManager {
         play: _player.playbackStatus.value == PlaybackStatus.playing,
       ),
     );
+
+    _player.unplayableMedia.listen(_onUnplayableMedia);
   }
 
   static const double _volumeKeyStep = 0.03;
@@ -269,6 +278,50 @@ class PlaybackManager {
       Log.trace("next song changed: ${event.next?.id}");
       await _player.setNext(event.next);
     }
+  }
+
+  /// The queue entry the player reported it cannot open. Offline that is a song
+  /// that is not downloaded while the server is unreachable: the queue must not
+  /// advance onto it when the current song ends.
+  String? _unplayableNextSongId;
+
+  /// Keeps the queue from advancing onto an entry the player cannot open.
+  ///
+  /// The player is handed no next entry in that case, because with gapless
+  /// playback it would try to open the unavailable one and then neither advance
+  /// nor complete at the end of the current song, which leaves playback waiting
+  /// for a media that never starts.
+  Future<void> _onUnplayableMedia(Song song) async {
+    if (_queue.currentAndNext.value.next?.id != song.id) return;
+    Log.warn(
+      "next song ${song.id} is not available, continuing with the next "
+      "playable queue entry after ${_queue.current.value?.id}",
+    );
+    _unplayableNextSongId = song.id;
+    await _player.setNext(null);
+  }
+
+  /// Starts the first queue entry behind the current song that can be played
+  /// from local storage, skipping the entries that cannot. Advancing off the end
+  /// of the queue instead stops playback like a finished queue does.
+  Future<void> _playNextAvailable() async {
+    // A looping queue wraps around to the same entry again, so the loop is
+    // bounded by its length rather than by the queue reaching its end.
+    final limit = _queue.length + _queue.priorityLength + 1;
+    for (var step = 0; step < limit; step++) {
+      await _queue.advance();
+      final current = _queue.current.value;
+      if (current == null) return;
+      if (!_player.canPlayLocally(current)) {
+        Log.warn("skipping unavailable queue entry ${current.id}");
+        continue;
+      }
+      Log.warn("playing available queue entry ${current.id}");
+      _player.playOnNextMediaChange();
+      await _player.setCurrent(current, next: _queue.currentAndNext.value.next);
+      return;
+    }
+    Log.warn("no queue entry behind the current one is available locally");
   }
 
   bool? _wasAuthenticated;

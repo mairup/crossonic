@@ -79,6 +79,15 @@ class PlayerManager {
 
   Stream<void> get advance => _advanceStream.stream;
 
+  final StreamController<Song> _unplayableMediaStream =
+      StreamController.broadcast();
+
+  /// Emitted when the active player could not open the media of a song.
+  Stream<Song> get unplayableMedia => _unplayableMediaStream.stream;
+
+  /// Whether [song] can be played from local storage, i.e. without the server.
+  bool canPlayLocally(Song song) => _player.canPlayLocally(song);
+
   final StreamController<Duration> _restartPlayback =
       StreamController.broadcast();
 
@@ -95,11 +104,13 @@ class PlayerManager {
   StreamSubscription? _restartPlaybackSub;
   StreamSubscription? _playerEventsSub;
   StreamSubscription? _positionDiscontinuitySub;
+  StreamSubscription? _unplayableMediaSub;
 
   void cancelPlayerStreams() {
     _restartPlaybackSub?.cancel();
     _playerEventsSub?.cancel();
     _positionDiscontinuitySub?.cancel();
+    _unplayableMediaSub?.cancel();
   }
 
   void connectPlayerStreams() async {
@@ -112,6 +123,9 @@ class PlayerManager {
     );
     _positionDiscontinuitySub = _player.positionDiscontinuityStream.listen(
       (pos) => _updatePosition(pos),
+    );
+    _unplayableMediaSub = _player.unplayableMedia.listen(
+      _unplayableMediaStream.add,
     );
   }
 

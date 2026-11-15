@@ -11,7 +11,9 @@ import 'dart:io';
 import 'package:auto_route/auto_route.dart';
 import 'package:crypto/crypto.dart';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
+import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/main.dart' as app;
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/auth/connect_server/connect_server_page.dart';
@@ -99,6 +101,54 @@ Future<void> _printFfprobe(String path) async {
     // ffprobe is optional; the harness runs it itself.
   }
 }
+
+/// The media duration ffprobe reports for [path], or null when it is not
+/// available. The test queues the song itself, so it needs the real length to
+/// seek to the end of it.
+Future<Duration?> _probeDuration(String path) async {
+  try {
+    final result = await Process.run('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration',
+      '-of',
+      'default=noprint_wrappers=1:nokey=1',
+      path,
+    ]);
+    if (result.exitCode != 0) return null;
+    final seconds = double.tryParse('${result.stdout}'.trim());
+    if (seconds == null) return null;
+    return Duration(milliseconds: (seconds * 1000).round());
+  } catch (_) {
+    return null;
+  }
+}
+
+/// A queue entry for the harness. Only the fields the player and the queue read
+/// are filled in; the song row itself comes from the app's database.
+Song _song(String id, Duration? duration) => Song(
+  id: id,
+  coverId: id,
+  title: 'Test song $id',
+  displayArtist: 'Test artist',
+  artists: const [],
+  album: null,
+  genres: const [],
+  duration: duration,
+  bpm: null,
+  trackNr: null,
+  discNr: null,
+  trackGain: null,
+  albumGain: null,
+  fallbackGain: null,
+  originalDate: null,
+  releaseDate: null,
+  contentType: null,
+  sampleRate: null,
+  bitDepth: null,
+  bitRate: null,
+);
 
 /// Waits until the player has switched to the downloaded local file, then
 /// samples the play position twice a few seconds apart and asserts it
@@ -370,47 +420,139 @@ void main() {
       return;
     }
 
-    // Offline leg: the song is already downloaded from a previous run and the
-    // queue is restored from the app database. Start playback from the
-    // restored now-playing controls instead of the album row (the album page
-    // needs the server). The control is play_arrow/pause in the collapsed bar
-    // and play_circle/pause_circle in the desktop layout, so match either.
-    final playButton = find.byWidgetPredicate(
-      (w) =>
-          w is Icon &&
-          (w.icon == Icons.play_arrow || w.icon == Icons.play_circle),
-    );
-    final pauseIcon = find.byWidgetPredicate(
-      (w) =>
-          w is Icon && (w.icon == Icons.pause || w.icon == Icons.pause_circle),
-    );
-    var started = false;
-    for (var attempt = 0; attempt < 10; attempt++) {
-      await tester.pump(const Duration(milliseconds: 500));
-      if (pauseIcon.evaluate().isNotEmpty) {
-        // already playing
-        started = true;
-        break;
-      }
-      if (playButton.evaluate().isNotEmpty) {
-        await tester.tap(playButton.last);
-        // the playing-equalizer animation never settles: pump a few frames
-        await tester.pump(const Duration(milliseconds: 300));
-        started = true;
-        break;
-      }
-      await Future<void>.delayed(const Duration(seconds: 1));
-    }
-    expect(started, isTrue, reason: 'queue was not restored in time');
+    // Offline leg: queue a downloaded song, an entry that is NOT downloaded, a
+    // second downloaded song behind it and another entry that is not downloaded
+    // at the end. The server is unreachable, so the middle entries cannot be
+    // opened at all; when a song ends playback has to continue with the next
+    // downloaded one instead of idling on the entry that failed to open, and it
+    // has to stop cleanly once nothing playable is left. The queue is written
+    // through the same manager call the UI uses (playOnNextMediaChange +
+    // replace); the album page would need the server.
+    final secondSongId = _requiredEnv('CROSSONIC_TEST_SONG2');
+    final missingSongId = _requiredEnv('CROSSONIC_TEST_MISSING');
 
-    final offlinePath = downloader.getPath(songId);
-    expect(offlinePath, isNotNull, reason: 'Downloaded path is null');
-    await _assertLocalPlayback(
-      tester,
-      playback,
-      offlinePath!,
-      label: '(OFFLINE)',
+    final firstPath = downloader.getPath(songId);
+    final secondPath = downloader.getPath(secondSongId);
+    expect(firstPath, isNotNull, reason: 'first song is not downloaded');
+    expect(secondPath, isNotNull, reason: 'second song is not downloaded');
+    expect(
+      downloader.isDownloaded(missingSongId),
+      isFalse,
+      reason: 'the middle queue entry must not be downloaded',
     );
-    await _stopPlayback(tester);
+
+    final firstDuration =
+        await _probeDuration(firstPath!) ?? const Duration(seconds: 200);
+    final secondDuration =
+        await _probeDuration(secondPath!) ?? const Duration(seconds: 200);
+    _record(
+      'OFFLINE QUEUE $songId(downloaded) $missingSongId(missing) '
+      '$secondSongId(downloaded) firstDuration=$firstDuration',
+    );
+
+    // Uncaught asynchronous errors reach FlutterError.onError; the app runs on
+    // the real event loop here, so record them and keep the binding's own
+    // handler in place. Restored before the test body ends: the binding fails
+    // the test if it still finds its handler replaced.
+    final uncaught = <String>[];
+    final defaultOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      uncaught.add('${details.exception}');
+      defaultOnError?.call(details);
+    };
+
+    try {
+      playback.player.playOnNextMediaChange();
+      await playback.queue.replace([
+        _song(songId, firstDuration),
+        _song(missingSongId, null),
+        _song(secondSongId, secondDuration),
+        // nothing playable behind the second downloaded song: the queue has to
+        // run off its end and stop instead of waiting for an entry it cannot
+        // open
+        _song(missingSongId, null),
+      ], 0);
+
+      var started = false;
+      for (var attempt = 0; attempt < 10; attempt++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        if (playback.queue.current.value?.id == songId) {
+          started = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      expect(started, isTrue, reason: 'queue did not start on the first song');
+
+      await _assertLocalPlayback(
+        tester,
+        playback,
+        firstPath,
+        label: '(OFFLINE)',
+      );
+
+      // Jump to the end of the first song: its successor cannot be opened, so
+      // the end of the track is where the queue has to prove what it does.
+      final seekTo = firstDuration - const Duration(seconds: 4);
+      await playback.player.seek(seekTo);
+      _record('SEEKED FIRST SONG TO $seekTo');
+
+      final advanced = await _waitFor(
+        tester,
+        () => tester.pump(const Duration(milliseconds: 250)),
+        () => playback.queue.current.value?.id == secondSongId,
+        timeout: const Duration(seconds: 90),
+      );
+      _record(
+        'AFTER FIRST SONG: current=${playback.queue.current.value?.id} '
+        'status=${playback.player.playbackStatus.value.name} '
+        'local=${playback.player.playingLocalFile} '
+        'position=${playback.player.position.inMilliseconds}',
+      );
+      expect(
+        advanced,
+        isTrue,
+        reason:
+            'playback did not continue with the second downloaded song after '
+            'the first one ended (queue is at '
+            '${playback.queue.current.value?.id}, status '
+            '${playback.player.playbackStatus.value.name})',
+      );
+
+      await _assertLocalPlayback(
+        tester,
+        playback,
+        secondPath,
+        label: '(OFFLINE, SECOND)',
+      );
+
+      // Behind the second downloaded song there is nothing that can be played:
+      // the queue has to run off its own end and stop cleanly instead of
+      // waiting for an entry that cannot be opened.
+      await playback.player.seek(secondDuration - const Duration(seconds: 4));
+      final stopped = await _waitFor(
+        tester,
+        () => tester.pump(const Duration(milliseconds: 250)),
+        () => playback.player.playbackStatus.value == PlaybackStatus.stopped,
+        timeout: const Duration(seconds: 90),
+      );
+      _record(
+        'AFTER SECOND SONG: current=${playback.queue.current.value?.id} '
+        'status=${playback.player.playbackStatus.value.name}',
+      );
+      expect(
+        stopped,
+        isTrue,
+        reason:
+            'playback did not stop at the end of the last available song '
+            '(status ${playback.player.playbackStatus.value.name})',
+      );
+
+      _record('UNCAUGHT EXCEPTIONS ${uncaught.length}');
+      expect(uncaught, isEmpty, reason: 'uncaught errors: $uncaught');
+      await _stopPlayback(tester);
+    } finally {
+      FlutterError.onError = defaultOnError;
+    }
   }, timeout: const Timeout(Duration(minutes: 6)));
 }

@@ -29,6 +29,16 @@ abstract class AudioPlayer {
 
   Stream<void> get restartPlayback => restartPlaybackStream.stream;
 
+  @protected
+  final StreamController<Song> unplayableMediaStream =
+      StreamController.broadcast();
+
+  /// Emitted when the player could not open the media of a song at all, e.g. a
+  /// queue entry that is not downloaded while the server is unreachable.
+  /// Gapless playback opens the next entry before the current one ends, so the
+  /// failure is usually reported for a song that is not playing yet.
+  Stream<Song> get unplayableMedia => unplayableMediaStream.stream;
+
   StreamSubscription? _eventStreamSub;
 
   AudioPlayer({required this._downloader});
@@ -157,6 +167,10 @@ abstract class AudioPlayer {
 
   bool _isLocalFile(Song? s) =>
       s != null && supportsFilePlayback && _downloader.isDownloaded(s.id);
+
+  /// Whether [song] can be played from local storage, i.e. without asking the
+  /// server for it.
+  bool canPlayLocally(Song song) => _isLocalFile(song);
 
   @protected
   Uri? constructStreamUri(Song? s, {Duration? pos}) {

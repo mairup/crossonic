@@ -355,5 +355,20 @@ class AudioPlayerMediaKit extends AudioPlayer {
   /// a normal log path and never an exception.
   void _onError(String msg) {
     Log.warn("media kit error: ${SubsonicService.sanitizeText(msg)}");
+    final song = failedMediaSong(msg, [currentSong.value, nextSong.value]);
+    if (song != null) unplayableMediaStream.add(song);
   }
+}
+
+/// The song whose stream URL [message] names, if it names one of [candidates].
+/// A player reports a media it could not open together with that media's URL,
+/// which is what attributes such a failure to a queue entry.
+@visibleForTesting
+Song? failedMediaSong(String message, Iterable<Song?> candidates) {
+  for (final song in candidates) {
+    if (song == null) continue;
+    final id = RegExp(r'[?&]id=' + RegExp.escape(song.id) + r'(?:[&\s]|$)');
+    if (id.hasMatch(message)) return song;
+  }
+  return null;
 }

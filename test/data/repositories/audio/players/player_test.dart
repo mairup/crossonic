@@ -170,4 +170,17 @@ void main() {
     await p.setCurrent(makeSong("streamed"), next: null);
     expect(p.playingLocalFile, isFalse);
   });
+
+  test("only a downloaded song is playable locally", () async {
+    final p = await configured();
+
+    expect(p.canPlayLocally(makeSong("downloaded")), isTrue);
+    expect(p.canPlayLocally(makeSong("streamed")), isFalse);
+  });
+
+  test("a platform without file playback cannot play anything locally", () async {
+    final p = await configured(filePlayback: false);
+
+    expect(p.canPlayLocally(makeSong("downloaded")), isFalse);
+  });
 }
