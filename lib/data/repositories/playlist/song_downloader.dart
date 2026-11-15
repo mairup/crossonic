@@ -349,12 +349,12 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     notifyListeners();
   }
 
-  /// Builds the download URL for a song. FLAC sources are transcoded
-  /// server-side to mp3 at 320 kbps (the highest the server produces on the
-  /// fly); every other source is fetched as the original file so nothing is
-  /// re-encoded needlessly. When [choice] is given the URL is built straight
-  /// from its mode and params, with no metadata round-trip. Returns null when
-  /// the song metadata can't be resolved from the server.
+  /// Builds the download URL for a song. An mp3 source is fetched as the
+  /// original file; every other source is transcoded server-side to mp3 at
+  /// 320 kbps (the highest the server produces on the fly), so a saved file is
+  /// never a format a player cannot open. When [choice] is given the URL is
+  /// built straight from its mode and params, with no metadata round-trip.
+  /// Returns null when the song metadata can't be resolved from the server.
   Future<Uri?> downloadUriFor(String id, {DownloadChoice? choice}) async {
     if (choice != null) {
       return _downloadUri(id, choice.mode, choice.params);
@@ -367,7 +367,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       case Ok():
     }
     final song = result.value;
-    final fmt = determineDownloadMode(song.contentType, song.bitRate);
+    final fmt = determineDownloadMode(
+      song.contentType,
+      song.bitRate,
+      suffix: song.suffix,
+    );
     return _downloadUri(id, fmt.mode, fmt.params);
   }
 

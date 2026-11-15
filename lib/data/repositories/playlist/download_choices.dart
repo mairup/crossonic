@@ -6,7 +6,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 
@@ -23,6 +22,12 @@ class DownloadChoice {
   final String extension;
   final int? sizeBytes;
   final bool sizeIsEstimate;
+
+  /// Overrides [label] where the format alone would promise more than the
+  /// server delivers: a lossy source comes back as mp3 at its own bit rate
+  /// (the server never up-samples), so it is 'MP3', not 'MP3 320'.
+  final String? labelOverride;
+
   const DownloadChoice({
     required this.format,
     required this.mode,
@@ -30,23 +35,29 @@ class DownloadChoice {
     required this.extension,
     required this.sizeBytes,
     required this.sizeIsEstimate,
+    this.labelOverride,
   });
 
   /// Shown in the chooser: 'FLAC', 'MP3 320', or the source format in upper
   /// case.
-  String get label => switch (format) {
-    DownloadFormat.flac => 'FLAC',
-    DownloadFormat.mp3 => 'MP3 320',
-    DownloadFormat.original => extension.replaceFirst('.', '').toUpperCase(),
-  };
+  String get label {
+    final override = labelOverride;
+    if (override != null) return override;
+    return switch (format) {
+      DownloadFormat.flac => 'FLAC',
+      DownloadFormat.mp3 => 'MP3 320',
+      DownloadFormat.original => extension.replaceFirst('.', '').toUpperCase(),
+    };
+  }
 }
 
 /// The formats worth offering for [song]. A FLAC source can be saved losslessly
-/// or as the server's 320 kbps mp3 transcode, so it gets two choices. Every
-/// other source has exactly one: its own bytes, untouched (re-encoding an
-/// already lossy file would only lose quality), so the UI skips the chooser.
+/// or as the server's 320 kbps mp3 transcode, so it gets two choices. An mp3
+/// source has exactly one: its own bytes, untouched. Every other source is
+/// transcoded to mp3 on the fly and also saves in one press: opus, m4a and wav
+/// are the formats a player may refuse, and the server clamps the transcode to
+/// the source bit rate (never above 320 kbps), so nothing is up-sampled.
 List<DownloadChoice> downloadChoices(Song song) {
-  final extension = extensionFor(song.contentType, DownloadMode.plain);
   if (isFlacSource(song.contentType, song.suffix)) {
     return [
       DownloadChoice(
@@ -67,21 +78,44 @@ List<DownloadChoice> downloadChoices(Song song) {
       ),
     ];
   }
+  if (isMp3Source(song.contentType, song.suffix)) {
+    return [
+      DownloadChoice(
+        format: DownloadFormat.original,
+        mode: DownloadMode.plain,
+        params: const {},
+        extension: '.mp3',
+        sizeBytes: song.size,
+        sizeIsEstimate: false,
+      ),
+    ];
+  }
   return [
     DownloadChoice(
-      format: DownloadFormat.original,
-      mode: DownloadMode.plain,
-      params: const {},
-      extension: extension,
-      sizeBytes: song.size,
-      sizeIsEstimate: false,
+      format: DownloadFormat.mp3,
+      mode: DownloadMode.stream,
+      params: const {'format': 'mp3', 'maxBitRate': '320'},
+      extension: '.mp3',
+      sizeBytes: _transcodeSize(song.duration, _transcodeBitRate(song)),
+      sizeIsEstimate: true,
+      labelOverride: 'MP3',
     ),
   ];
 }
 
-/// 320 kbps is 40 kB/s; the estimate is only a hint next to the format name.
-int? _transcodeSize(Duration? duration) =>
-    duration == null ? null : duration.inMilliseconds * 40960 ~/ 1000;
+/// The bit rate the server transcodes [song] to: its own, clamped to the 320
+/// kbps the server is asked for (a ceiling, the server never up-samples).
+int _transcodeBitRate(Song song) {
+  final bitRate = song.bitRate;
+  if (bitRate == null || bitRate > 320) return 320;
+  return bitRate;
+}
+
+/// An estimate of a transcode's size at [kbps]: at 320 kbps this is the 40 kB/s
+/// the lossless transcode was always estimated with. The estimate is only a
+/// hint next to the format name.
+int? _transcodeSize(Duration? duration, [int kbps = 320]) =>
+    duration == null ? null : duration.inMilliseconds * kbps * 128 ~/ 1000;
 
 /// The choice that keeps the previous single-click behaviour: the last entry
 /// (the FLAC source's mp3 transcode, or the only choice for anything else).

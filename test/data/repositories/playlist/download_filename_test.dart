@@ -192,10 +192,16 @@ void main() {
       );
     });
 
-    test('uses the choice extension for a non-flac source', () {
+    test('names a transcoded lossy source .mp3', () {
       final song = makeSong(contentType: 'audio/opus');
       final choice = downloadChoices(song).single;
-      expect(downloadFilenameForChoice(song, choice), 'Artist - Title.opus');
+      expect(downloadFilenameForChoice(song, choice), 'Artist - Title.mp3');
+    });
+
+    test('names an mp3 source .mp3', () {
+      final song = makeSong(contentType: 'audio/mpeg');
+      final choice = downloadChoices(song).single;
+      expect(downloadFilenameForChoice(song, choice), 'Artist - Title.mp3');
     });
   });
 }

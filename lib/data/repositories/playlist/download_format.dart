@@ -20,23 +20,38 @@ bool isFlacSource(String? contentType, String? suffix) {
   return suffix?.trim().toLowerCase() == "flac";
 }
 
+/// Whether the source file is mp3, from the content type or the file suffix:
+/// mp3 is the only source saved as its untouched original bytes.
+bool isMp3Source(String? contentType, String? suffix) {
+  final type = normalizedContentType(contentType);
+  if (type == "audio/mpeg" ||
+      type == "audio/mp3" ||
+      type == "audio/x-mpeg" ||
+      type == "audio/mpeg3") {
+    return true;
+  }
+  return suffix?.trim().toLowerCase() == "mp3";
+}
+
 /// Determines how a song should be downloaded, from its server-reported
-/// metadata only. FLAC is transcoded server-side to mp3 at 320 kbps (the
-/// highest the server produces on the fly); everything else is taken as the
-/// original file, so sources that are already mp3 at or below 320 kbps, and
-/// lossy formats like opus, are never re-encoded. A source without metadata
-/// is taken as-is.
+/// metadata only. mp3 is taken as the original file. Every other source is
+/// transcoded server-side to mp3 at 320 kbps (the highest the server produces
+/// on the fly): a FLAC download as mp3 is what the small format is for, and
+/// opus, m4a, wav and unknown formats are exactly the files a player may
+/// refuse to open. A source without metadata is transcoded too, because a file
+/// of unknown format is worse than a transcode.
 ///
 /// Pure function: no network, no exceptions.
 ({DownloadMode mode, Map<String, String> params}) determineDownloadMode(
   String? contentType,
-  int? bitRate,
-) {
-  if (isFlacSource(contentType, null)) {
-    return (
-      mode: DownloadMode.stream,
-      params: {'format': 'mp3', 'maxBitRate': '320'},
-    );
+  int? bitRate, {
+  String? suffix,
+}) {
+  if (isMp3Source(contentType, suffix)) {
+    return (mode: DownloadMode.plain, params: <String, String>{});
   }
-  return (mode: DownloadMode.plain, params: <String, String>{});
+  return (
+    mode: DownloadMode.stream,
+    params: {'format': 'mp3', 'maxBitRate': '320'},
+  );
 }

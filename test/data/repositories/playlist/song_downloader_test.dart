@@ -246,7 +246,7 @@ void main() {
       },
     );
 
-    test('a lossy source keeps its own extension and mime type', () async {
+    test('a lossy source is saved as the server-side mp3 transcode', () async {
       final song = makeSong(
         'opus1',
         contentType: 'audio/opus',
@@ -258,17 +258,22 @@ void main() {
       final dl = build(
         status: 200,
         body: [1, 2, 3],
-        save: (filename, mimeType, b) async => const Result<String>.ok('/fake/x.opus'),
+        save: (filename, mimeType, b) async =>
+            const Result<String>.ok('/fake/x.mp3'),
       );
+
+      final uri = await downloader.downloadUriFor('opus1');
+      expect(uri!.path, '/rest/stream');
+      expect(uri.queryParameters['format'], 'mp3');
+      expect(uri.queryParameters['maxBitRate'], '320');
 
       final result = await dl.downloadToFile(song);
 
       expect(result, isA<Ok<String>>());
-      expect(saves.first.filename, 'Artist - Song.opus');
-      expect(saves.first.mimeType, 'audio/opus');
+      expect(saves.first.filename, 'Artist - Song.mp3');
+      expect(saves.first.mimeType, 'audio/mpeg');
       expect(tempDir.listSync().toList(), isEmpty);
-    },
-    );
+    });
 
     test('a cancelled dialog reports the cancel and leaves no temp file', () async {
       final song = makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192);

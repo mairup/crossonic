@@ -17,6 +17,7 @@ Song makeSong({
   String? suffix,
   int? size,
   Duration? duration,
+  int? bitRate,
 }) => Song(
   id: id,
   coverId: '',
@@ -37,7 +38,7 @@ Song makeSong({
   contentType: contentType,
   sampleRate: null,
   bitDepth: null,
-  bitRate: null,
+  bitRate: bitRate,
   size: size,
   suffix: suffix,
 );
@@ -91,24 +92,86 @@ void main() {
     });
   });
 
-  group('downloadChoices for any other source', () {
-    for (final (contentType, extension) in [
-      ('audio/mpeg', '.mp3'),
-      ('audio/opus', '.opus'),
-      ('audio/ogg', '.ogg'),
-      ('audio/x-wav', '.audio'),
-      (null, '.audio'),
+  group('downloadChoices for an mp3 source', () {
+    test('offers the untouched original in one choice', () {
+      final choices = downloadChoices(
+        makeSong(contentType: 'audio/mpeg', size: 3565158, bitRate: 192),
+      );
+      expect(choices.length, 1);
+      final choice = choices.single;
+      expect(choice.format, DownloadFormat.original);
+      expect(choice.mode, DownloadMode.plain);
+      expect(choice.params, isEmpty);
+      expect(choice.extension, '.mp3');
+      expect(choice.sizeBytes, 3565158);
+      expect(choice.sizeIsEstimate, isFalse);
+      expect(choice.label, 'MP3');
+    });
+
+    test('an mp3 suffix with no content type is an mp3 source', () {
+      final choice = downloadChoices(makeSong(suffix: 'mp3')).single;
+      expect(choice.format, DownloadFormat.original);
+      expect(choice.mode, DownloadMode.plain);
+      expect(choice.extension, '.mp3');
+    });
+  });
+
+  group('downloadChoices for a source that is neither flac nor mp3', () {
+    for (final (contentType, suffix) in [
+      ('audio/opus', 'opus'),
+      ('audio/ogg', null),
+      ('audio/mp4', 'm4a'),
+      ('audio/x-wav', 'wav'),
+      (null, null),
     ]) {
-      test('$contentType offers exactly its original bytes', () {
-        final choices = downloadChoices(makeSong(contentType: contentType));
+      test('$contentType is saved as a single mp3 transcode', () {
+        final choices = downloadChoices(
+          makeSong(contentType: contentType, suffix: suffix, bitRate: 179),
+        );
         expect(choices.length, 1);
         final choice = choices.single;
-        expect(choice.format, DownloadFormat.original);
-        expect(choice.mode, DownloadMode.plain);
-        expect(choice.params, isEmpty);
-        expect(choice.extension, extension);
+        expect(choice.format, DownloadFormat.mp3);
+        expect(choice.mode, DownloadMode.stream);
+        expect(choice.params, {'format': 'mp3', 'maxBitRate': '320'});
+        expect(choice.extension, '.mp3');
+        expect(choice.sizeIsEstimate, isTrue);
+        expect(choice.label, 'MP3');
       });
     }
+
+    test('the size estimate follows the source bit rate', () {
+      final lossy = downloadChoices(
+        makeSong(
+          contentType: 'audio/ogg',
+          suffix: 'opus',
+          bitRate: 179,
+          duration: const Duration(minutes: 3),
+        ),
+      ).single;
+      // 179 kbps is below the 320 kbps ceiling and is never up-sampled
+      expect(lossy.sizeBytes, 3 * 60 * 179 * 128);
+    });
+
+    test('a source above the ceiling is estimated at 320 kbps', () {
+      final loud = downloadChoices(
+        makeSong(
+          contentType: 'audio/mp4',
+          bitRate: 1505,
+          duration: const Duration(minutes: 3),
+        ),
+      ).single;
+      expect(loud.sizeBytes, 3 * 60 * 40960);
+    });
+
+    test('with no bit rate the estimate stays at the 40 kB/s fallback', () {
+      final choice = downloadChoices(
+        makeSong(
+          contentType: 'audio/opus',
+          duration: const Duration(minutes: 3),
+        ),
+      ).single;
+      expect(choice.sizeBytes, 3 * 60 * 40960);
+    });
   });
 
   group('downloadSizeHint', () {
@@ -142,12 +205,20 @@ void main() {
       final choice = defaultDownloadChoice(makeSong(contentType: 'audio/flac'));
       expect(choice.format, DownloadFormat.mp3);
       expect(choice.mode, DownloadMode.stream);
+      expect(choice.label, 'MP3 320');
     });
 
     test('an mp3 source defaults to its single original choice', () {
       final choice = defaultDownloadChoice(makeSong(contentType: 'audio/mpeg'));
       expect(choice.format, DownloadFormat.original);
       expect(choice.mode, DownloadMode.plain);
+    });
+
+    test('a lossy source defaults to its single mp3 transcode', () {
+      final choice = defaultDownloadChoice(makeSong(contentType: 'audio/opus'));
+      expect(choice.format, DownloadFormat.mp3);
+      expect(choice.mode, DownloadMode.stream);
+      expect(choice.label, 'MP3');
     });
   });
 }

@@ -60,16 +60,36 @@ void main() {
       expect(r.params, isEmpty);
     });
 
-    test('lossy formats like opus are taken as the original file', () {
+    test('a lossy source is transcoded to mp3 on the fly', () {
       final r = determineDownloadMode('audio/opus', 128);
+      expect(r.mode, DownloadMode.stream);
+      expect(r.params, {'format': 'mp3', 'maxBitRate': '320'});
+    });
+
+    test('m4a, aac and wav sources are transcoded too', () {
+      for (final type in ['audio/mp4', 'audio/aac', 'audio/x-wav']) {
+        final r = determineDownloadMode(type, 1500);
+        expect(r.mode, DownloadMode.stream, reason: type);
+      }
+    });
+
+    test('an mp3 suffix with no content type stays the original file', () {
+      final r = determineDownloadMode(null, 192, suffix: 'mp3');
       expect(r.mode, DownloadMode.plain);
       expect(r.params, isEmpty);
     });
 
-    test('a source without metadata is taken as the original file', () {
+    test('mp3 content type variants are the original file', () {
+      for (final type in ['audio/mp3', 'audio/x-mpeg', 'audio/mpeg3']) {
+        final r = determineDownloadMode(type, 192);
+        expect(r.mode, DownloadMode.plain, reason: type);
+      }
+    });
+
+    test('a source without metadata is transcoded, never a bare file', () {
       final r = determineDownloadMode(null, null);
-      expect(r.mode, DownloadMode.plain);
-      expect(r.params, isEmpty);
+      expect(r.mode, DownloadMode.stream);
+      expect(r.params, {'format': 'mp3', 'maxBitRate': '320'});
     });
 
     test('a flac content type with parameters is transcoded', () {
@@ -108,6 +128,22 @@ void main() {
     });
   });
 
+  group('isMp3Source', () {
+    test('recognizes mp3 content types and suffixes', () {
+      expect(isMp3Source('audio/mpeg', null), isTrue);
+      expect(isMp3Source('AUDIO/MPEG', null), isTrue);
+      expect(isMp3Source('audio/mpeg; charset=binary', null), isTrue);
+      expect(isMp3Source(null, 'mp3'), isTrue);
+      expect(isMp3Source(null, 'MP3'), isTrue);
+    });
+
+    test('does not treat other sources as mp3', () {
+      expect(isMp3Source('audio/flac', 'flac'), isFalse);
+      expect(isMp3Source('audio/ogg', 'opus'), isFalse);
+      expect(isMp3Source(null, null), isFalse);
+    });
+  });
+
   group('the file extension follows the download mode', () {
     test('a flac source downloads as an mp3 and is named .mp3', () {
       final song = makeSong('audio/flac', 900);
@@ -125,11 +161,11 @@ void main() {
       expect(downloadFilename(song, r.mode), endsWith('.mp3'));
     });
 
-    test('opus is taken as the original file and named .opus', () {
+    test('opus is transcoded and named .mp3', () {
       final song = makeSong('audio/opus', 128);
       final r = determineDownloadMode(song.contentType, song.bitRate);
-      expect(r.mode, DownloadMode.plain);
-      expect(downloadFilename(song, r.mode), endsWith('.opus'));
+      expect(r.mode, DownloadMode.stream);
+      expect(downloadFilename(song, r.mode), endsWith('.mp3'));
     });
   });
 }
