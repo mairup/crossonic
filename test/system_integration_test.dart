@@ -6,9 +6,39 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:convert';
+
 import 'package:crossonic/system_integration.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+class _MemoryKeyValueStore implements KeyValueStore {
+  final Map<String, Object?> values = {};
+
+  @override
+  Future<void> store<T>(String key, T value) async => values[key] = value;
+
+  @override
+  Future<void> remove(String key) async => values.remove(key);
+
+  @override
+  Future<String?> loadString(String key) async => values[key] as String?;
+
+  @override
+  Future<bool?> loadBool(String key) async => values[key] as bool?;
+
+  @override
+  Future<DateTime?> loadDateTime(String key) async => values[key] as DateTime?;
+
+  @override
+  Future<T?> loadObject<T>(
+    String key,
+    T Function(Map<String, dynamic>) fromJson,
+  ) async => values[key] as T?;
+}
 
 void main() {
   // guards the vendored flutter_system_integration patches: the fork counts
@@ -84,5 +114,136 @@ void main() {
     expect(beta, greaterThan(Version.parse("0.5.3+22")));
     expect(Version.parse("0.5.3+23"), greaterThan(beta));
     expect(beta, greaterThan(Version.parse("0.5.3-beta+22")));
+  });
+
+  // the vendored tag scan must page: Forgejo lists tags by commit date,
+  // newest first, and every dev publish adds a beta tag, so the newest page
+  // can be all prereleases and a single-page scan would hide the newest
+  // release from every stable install
+  group('tag scan pages past dev beta tags', () {
+    late _MemoryKeyValueStore keyValue;
+    late List<http.Request> requests;
+    // page contents by page number (1-based); a page not listed is empty
+    late Map<int, List<String>> pages;
+
+    setUpAll(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      // GitHubService sends a User-Agent built from the current version
+      PackageInfo.setMockInitialValues(
+        appName: 'crossonic',
+        packageName: 'org.crossonic.app',
+        version: '0.5.3',
+        buildNumber: '22',
+        buildSignature: '',
+      );
+    });
+
+    setUp(() {
+      keyValue = _MemoryKeyValueStore();
+      requests = [];
+      pages = {};
+    });
+
+    VersionRepository buildScan() {
+      final client = MockClient((request) async {
+        requests.add(request);
+        final page = int.parse(request.url.queryParameters['page'] ?? '1');
+        return http.Response(
+          jsonEncode([
+            for (final t in pages[page] ?? const <String>[]) {"name": t},
+          ]),
+          200,
+        );
+      });
+      return VersionRepository(
+        config: systemIntegrationConfig,
+        github: GitHubService(
+          config: systemIntegrationConfig,
+          httpClient: client,
+        ),
+        keyValue: keyValue,
+      );
+    }
+
+    // a full page of prerelease tags, newest first
+    List<String> betaPage(int newest, [int count = 30]) => [
+          for (int i = 0; i < count; i++) "v0.5.3-beta+${newest - i}",
+        ];
+
+    test('release on page 2 is found after a full page of betas', () async {
+      pages[1] = betaPage(52); // 30 dev betas, +52 down to +23
+      pages[2] = ["v0.5.3+22", "v0.5.3+21"];
+      final repo = buildScan();
+
+      expect(await repo.getLatestVersionTag(), "v0.5.3+22");
+      expect(requests, hasLength(2));
+      expect(requests[0].url.path, "/api/v1/repos/mai/crossonic/tags");
+      // page 1 stays the plain per_page request
+      expect(requests[0].url.queryParameters, {"per_page": "30"});
+      expect(requests[1].url.queryParameters, {"per_page": "30", "page": "2"});
+    });
+
+    test('stops at the first page that holds a release', () async {
+      // a full page so only the found-release rule can stop the scan
+      pages[1] = ["v0.5.3-beta+25", "v0.5.3+22", ...betaPage(24, 28)];
+      pages[2] = ["v0.5.3+21"];
+      final repo = buildScan();
+
+      expect(await repo.getLatestVersionTag(), "v0.5.3+22");
+      expect(requests, hasLength(1));
+    });
+
+    test('bounded when no page holds a release', () async {
+      for (int p = 1; p <= 6; p++) {
+        pages[p] = betaPage(30 * p); // every page is full
+      }
+      final repo = buildScan();
+
+      expect(await repo.getLatestVersionTag(), isNull);
+      expect(requests, hasLength(5));
+      expect(
+        requests.map((r) => r.url.queryParameters["page"]),
+        [null, "2", "3", "4", "5"],
+      );
+    });
+
+    test('the live tag list: newest release found under two fresh betas',
+        () async {
+      // captured 2026-11-15 from
+      // https://git.mairup.space/api/v1/repos/mai/crossonic/tags?per_page=30
+      // (24 tags, newest = v0.5.3-beta+23); the two betas on top are the
+      // next dev publishes, exactly the case the paging fix is for
+      pages[1] = [
+        "v0.5.3-beta+25",
+        "v0.5.3-beta+24",
+        "v0.5.3-beta+23",
+        "v0.5.3+22",
+        "v0.5.3+21",
+        "v0.5.3+20",
+        "v0.5.3+19",
+        "v0.5.3",
+        "v0.5.2",
+        "v0.5.1",
+        "v0.5.0",
+        "v0.4.0",
+        "v0.3.0",
+        "v0.2.2",
+        "v0.2.1",
+        "v0.2.0",
+        "v0.1.0",
+        "v0.0.9",
+        "v0.0.8",
+        "v0.0.7",
+        "v0.0.6",
+        "v0.0.5",
+        "v0.0.4",
+        "v0.0.3",
+        "v0.0.2",
+        "v0.0.1",
+      ];
+      final repo = buildScan();
+
+      expect(await repo.getLatestVersionTag(), "v0.5.3+22");
+    });
   });
 }

@@ -16,6 +16,10 @@ class VersionRepository {
   static const _keyLegacyLatestVersion = "version.latest";
   static const _keyCurrentVersion = "version.current";
   static const _minCheckInterval = Duration(hours: 3);
+  // the tag scan reads pages of this size newest-first, bounded so a scan
+  // never walks the whole tag list
+  static const _tagPageSize = 30;
+  static const _maxTagPages = 5;
 
   static Version? _currentVersion;
   static Future<Version?>? _previousVersion;
@@ -126,22 +130,32 @@ class VersionRepository {
     }
 
     _log.finest("fetching latest version tag from GitHub...");
-    final tags =
-        await _github.getRepositoryTagNames(
-          owner: _config.githubOwner,
-          repo: _config.githubRepo,
-          pageSize: 30,
-        ) ??
-        [];
+    // Forgejo lists tags by commit date, newest first, and the dev beta
+    // channel adds a beta tag on every dev publish, so the newest page can
+    // be all prereleases: a single-page scan would find no full version and
+    // every stable install would conclude it is up to date forever. Page
+    // until a page yields a version for this channel, stop at the first
+    // page that does, and stop at a page shorter than the page size, which
+    // is the last page.
     (String, Version)? latest;
-    for (final t in tags) {
-      try {
-        final v = Version.parse(t);
-        if (!includePrereleases && !v.isFullVersion) continue;
-        if (latest == null || v > latest.$2) latest = (t, v);
-      } on InvalidVersion {
-        continue;
+    for (int page = 1; page <= _maxTagPages; page++) {
+      final tags = await _github.getRepositoryTagNames(
+        owner: _config.githubOwner,
+        repo: _config.githubRepo,
+        pageSize: _tagPageSize,
+        page: page == 1 ? null : page,
+      );
+      if (tags == null) break; // 304 Not Modified: nothing to scan
+      for (final t in tags) {
+        try {
+          final v = Version.parse(t);
+          if (!includePrereleases && !v.isFullVersion) continue;
+          if (latest == null || v > latest.$2) latest = (t, v);
+        } on InvalidVersion {
+          continue;
+        }
       }
+      if (latest != null || tags.length < _tagPageSize) break;
     }
     _log.fine("Fetched latest version: $latest");
 

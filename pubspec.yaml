@@ -115,6 +115,10 @@ dependency_overrides:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # justified: the tag-scan test sets PackageInfo mock values; this pins the
+  # transitive dependency of the vendored flutter_system_integration, no new
+  # package in the tree
+  package_info_plus: ^10.1.0
   # justified: SDK-shipped integration-test harness for the native desktop
   # download path; no external dependency
   integration_test:
