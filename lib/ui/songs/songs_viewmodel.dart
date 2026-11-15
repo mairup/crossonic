@@ -11,6 +11,7 @@ import 'dart:math';
 
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -25,6 +26,7 @@ class SongsViewModel extends ChangeNotifier {
   final SubsonicRepository _subsonic;
   final PlaybackManager _playbackManager;
   final SongDownloader _songDownloader;
+  final SongRepository _songRepository;
 
   static final int _pageSize = 500;
 
@@ -35,6 +37,12 @@ class SongsViewModel extends ChangeNotifier {
   /// Whether every favorite song is kept in the offline library. It belongs to
   /// the favorites list as a whole, like a downloaded playlist.
   bool get download => _download;
+
+  bool _offline = false;
+
+  /// The favorites list is drawn from the local offline library because the
+  /// server could not be reached. Same state the playlists list reports.
+  bool get offline => _offline;
 
   Future<Result<void>> toggleDownload() =>
       _songDownloader.setFavoritesDownload(!_download);
@@ -79,6 +87,7 @@ class SongsViewModel extends ChangeNotifier {
     required SubsonicRepository subsonic,
     required this._playbackManager,
     required this._songDownloader,
+    required this._songRepository,
     required SongsPageMode mode,
     required MusicFoldersRepository musicFolders,
     String? initialSeed,
@@ -105,6 +114,7 @@ class SongsViewModel extends ChangeNotifier {
     required this._subsonic,
     required this._playbackManager,
     required this._songDownloader,
+    required this._songRepository,
     required MusicFoldersRepository musicFolders,
     required this._genre,
   }) : _initialSeed = null {
@@ -220,15 +230,40 @@ class SongsViewModel extends ChangeNotifier {
     }
     switch (result) {
       case Err():
+        // the favorites are the list the user deliberately keeps offline, so
+        // a phone without a connection has to fall back to the local library;
+        // the other modes have no local equivalent
+        if (_mode == SongsPageMode.favorites) {
+          final local = await _localFavorites();
+          if (local.isNotEmpty) {
+            songs.addAll(local);
+            _offline = true;
+            _reachedEnd = true;
+            _status = FetchStatus.success;
+            notifyListeners();
+            return;
+          }
+        }
         _status = FetchStatus.failure;
         notifyListeners();
         return;
       case Ok():
     }
+    _offline = false;
     _status = FetchStatus.success;
     _reachedEnd = result.value.length < _pageSize;
     songs.addAll(result.value);
     notifyListeners();
+  }
+
+  /// The favorites the local library can play without a connection: the rows
+  /// it holds, filtered to the songs whose file is on disk, so a row in the
+  /// offline list is never one that would need the server. Mirrors how the
+  /// playlists list filters to downloaded entries when offline.
+  Future<List<Song>> _localFavorites() async {
+    return (await _songRepository.localFavoriteSongs())
+        .where((s) => _songDownloader.isDownloaded(s.id))
+        .toList();
   }
 
   @override

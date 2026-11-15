@@ -4,6 +4,7 @@ import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -31,6 +32,8 @@ class MockPlayerManager extends Mock implements PlayerManager {}
 class MockQueueManager extends Mock implements QueueManager {}
 
 class MockSongDownloader extends Mock implements SongDownloader {}
+
+class MockSongRepository extends Mock implements SongRepository {}
 
 Song makeSong(String id) => Song(
       id: id,
@@ -69,6 +72,7 @@ void main() {
   late MockPlayerManager player;
   late MockQueueManager queue;
   late MockSongDownloader songDownloader;
+  late MockSongRepository songRepository;
   late StreamController<void> debounced;
 
   void stubGetRandomSongs({List<Song>? songs}) {
@@ -94,9 +98,12 @@ void main() {
     player = MockPlayerManager();
     queue = MockQueueManager();
     songDownloader = MockSongDownloader();
+    songRepository = MockSongRepository();
     debounced = StreamController<void>.broadcast();
 
     when(() => songDownloader.downloadFavorites).thenReturn(false);
+    when(() => songRepository.localFavoriteSongs())
+        .thenAnswer((_) async => <Song>[]);
 
     when(() => musicFolders.debounced).thenAnswer((_) => debounced.stream);
     when(() => subsonic.supports).thenReturn(supports);
@@ -156,6 +163,7 @@ void main() {
         subsonic: subsonic,
         playbackManager: playback,
         songDownloader: songDownloader,
+        songRepository: songRepository,
         mode: mode,
         musicFolders: musicFolders,
         initialSeed: initialSeed,
@@ -168,6 +176,7 @@ void main() {
           subsonic: subsonic,
           playbackManager: playback,
           songDownloader: songDownloader,
+          songRepository: songRepository,
           mode: SongsPageMode.genre,
           musicFolders: musicFolders,
         ),
@@ -325,6 +334,7 @@ void main() {
         subsonic: subsonic,
         playbackManager: playback,
         songDownloader: songDownloader,
+        songRepository: songRepository,
         musicFolders: musicFolders,
         genre: 'jazz',
       );
@@ -339,6 +349,117 @@ void main() {
         ),
       ).captured;
       expect(captured.single, 'jazz');
+    });
+  });
+
+  group('offline favorites fallback', () {
+    void stubFavoritesOffline() {
+      when(() => subsonic.getStarredSongs())
+          .thenAnswer((_) async => Result.error(Exception('no connection')));
+    }
+
+    test('a failed favorites fetch renders the local favorites', () async {
+      stubFavoritesOffline();
+      when(() => songRepository.localFavoriteSongs()).thenAnswer(
+        (_) async => [makeSong('1'), makeSong('2')],
+      );
+      when(() => songDownloader.isDownloaded(any())).thenReturn(true);
+
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+
+      expect(vm.songs.map((s) => s.id), ['1', '2']);
+      expect(vm.offline, isTrue);
+      expect(vm.status, FetchStatus.success);
+    });
+
+    test('only downloaded songs are listed offline', () async {
+      stubFavoritesOffline();
+      when(() => songRepository.localFavoriteSongs()).thenAnswer(
+        (_) async => [makeSong('1'), makeSong('2')],
+      );
+      when(() => songDownloader.isDownloaded('1')).thenReturn(true);
+      when(() => songDownloader.isDownloaded('2')).thenReturn(false);
+
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+
+      expect(vm.songs.map((s) => s.id), ['1']);
+    });
+
+    test('a failed fetch with nothing downloaded keeps the failure state',
+        () async {
+      stubFavoritesOffline();
+
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+
+      expect(vm.songs, isEmpty);
+      expect(vm.offline, isFalse);
+      expect(vm.status, FetchStatus.failure);
+      verify(() => songRepository.localFavoriteSongs()).called(1);
+    });
+
+    test('playing from the offline list queues the local songs, no server call',
+        () async {
+      stubFavoritesOffline();
+      when(() => songRepository.localFavoriteSongs()).thenAnswer(
+        (_) async => [makeSong('1')],
+      );
+      when(() => songDownloader.isDownloaded(any())).thenReturn(true);
+
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+      clearInteractions(subsonic);
+
+      vm.play();
+
+      final captured = verify(() => queue.replace(captureAny())).captured;
+      expect((captured.single as List<Song>).map((s) => s.id), ['1']);
+      verifyNever(() => subsonic.getStarredSongs());
+    });
+
+    test('a successful server fetch replaces the offline list', () async {
+      stubFavoritesOffline();
+      when(() => songRepository.localFavoriteSongs()).thenAnswer(
+        (_) async => [makeSong('1')],
+      );
+      when(() => songDownloader.isDownloaded(any())).thenReturn(true);
+
+      final vm = buildViewModel(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+      expect(vm.offline, isTrue);
+
+      when(() => subsonic.getStarredSongs())
+          .thenAnswer((_) async => Result.ok([makeSong('9')]));
+
+      await vm.refresh();
+
+      expect(vm.offline, isFalse);
+      expect(vm.songs.map((s) => s.id), ['9']);
+    });
+
+    test('the fallback is favorites-only: a failed random fetch stays a failure',
+        () async {
+      when(() => supports.randomSeed).thenReturn(true);
+      when(
+        () => subsonic.getRandomSongs(
+          count: any(named: 'count'),
+          offset: any(named: 'offset'),
+          seed: any(named: 'seed'),
+        ),
+      ).thenAnswer((_) async => Result.error(Exception('no connection')));
+      when(() => songRepository.localFavoriteSongs()).thenAnswer(
+        (_) async => [makeSong('1')],
+      );
+      when(() => songDownloader.isDownloaded(any())).thenReturn(true);
+
+      final vm = buildViewModel(mode: SongsPageMode.random);
+      await Future.delayed(Duration.zero);
+
+      expect(vm.songs, isEmpty);
+      expect(vm.offline, isFalse);
+      expect(vm.status, FetchStatus.failure);
     });
   });
 
@@ -630,6 +751,7 @@ void main() {
         subsonic: subsonic,
         playbackManager: playback,
         songDownloader: songDownloader,
+        songRepository: songRepository,
         musicFolders: musicFolders,
         genre: 'rock',
       );
@@ -676,6 +798,7 @@ void main() {
         subsonic: subsonic,
         playbackManager: playback,
         songDownloader: songDownloader,
+        songRepository: songRepository,
         musicFolders: musicFolders,
         genre: 'blues',
       );

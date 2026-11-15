@@ -56,6 +56,7 @@ class _SongsPageState extends State<SongsPage> {
         playbackManager: context.read(),
         subsonic: context.read(),
         songDownloader: context.read(),
+        songRepository: context.read(),
         musicFolders: context.read(),
         genre: widget.genre!,
       )..nextPage();
@@ -64,6 +65,7 @@ class _SongsPageState extends State<SongsPage> {
         playbackManager: context.read(),
         subsonic: context.read(),
         songDownloader: context.read(),
+        songRepository: context.read(),
         musicFolders: context.read(),
         mode: SongsPageMode.values
             .where((m) => m != SongsPageMode.genre)
@@ -126,51 +128,89 @@ class _SongsPageState extends State<SongsPage> {
                 SliverPadding(
                   padding: const EdgeInsets.all(8.0),
                   sliver: SliverToBoxAdapter(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Row(
-                        spacing: 8,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: DropdownMenu<SongsPageMode>(
-                              initialSelection: _viewModel.mode,
-                              requestFocusOnTap: false,
-                              leadingIcon: const Icon(Icons.sort),
-                              label: const Text("Sort/Filter"),
-                              enableSearch: false,
-                              width: isDesktop ? 190 : null,
-                              expandedInsets: !isDesktop
-                                  ? EdgeInsets.zero
-                                  : null,
-                              dropdownMenuEntries: [
-                                if (_viewModel.supportsAllMode)
-                                  const DropdownMenuEntry(
-                                    value: SongsPageMode.all,
-                                    label: "All",
-                                  ),
-                                const DropdownMenuEntry(
-                                  value: SongsPageMode.favorites,
-                                  label: "Favorites",
+                    child: Column(
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            spacing: 8,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: DropdownMenu<SongsPageMode>(
+                                  initialSelection: _viewModel.mode,
+                                  requestFocusOnTap: false,
+                                  leadingIcon: const Icon(Icons.sort),
+                                  label: const Text("Sort/Filter"),
+                                  enableSearch: false,
+                                  width: isDesktop ? 190 : null,
+                                  expandedInsets: !isDesktop
+                                      ? EdgeInsets.zero
+                                      : null,
+                                  dropdownMenuEntries: [
+                                    if (_viewModel.supportsAllMode)
+                                      const DropdownMenuEntry(
+                                        value: SongsPageMode.all,
+                                        label: "All",
+                                      ),
+                                    const DropdownMenuEntry(
+                                      value: SongsPageMode.favorites,
+                                      label: "Favorites",
+                                    ),
+                                    const DropdownMenuEntry(
+                                      value: SongsPageMode.random,
+                                      label: "Random",
+                                    ),
+                                  ],
+                                  onSelected: (SongsPageMode? sortMode) {
+                                    if (sortMode == null) return;
+                                    _viewModel.mode = sortMode;
+                                  },
                                 ),
-                                const DropdownMenuEntry(
-                                  value: SongsPageMode.random,
-                                  label: "Random",
+                              ),
+                              if (isDesktop)
+                                IconButton(
+                                  onPressed: () => _viewModel.refresh(),
+                                  icon: const Icon(Icons.refresh),
                                 ),
-                              ],
-                              onSelected: (SongsPageMode? sortMode) {
-                                if (sortMode == null) return;
-                                _viewModel.mode = sortMode;
-                              },
-                            ),
+                            ],
                           ),
-                          if (isDesktop)
-                            IconButton(
-                              onPressed: () => _viewModel.refresh(),
-                              icon: const Icon(Icons.refresh),
-                            ),
-                        ],
-                      ),
+                        ),
+                        ListenableBuilder(
+                          listenable: _viewModel,
+                          builder: (context, _) {
+                            // the list is drawn from the offline library, so
+                            // the user has to see that the server is not part
+                            // of what is on screen
+                            if (!_viewModel.offline) {
+                              return const SizedBox.shrink();
+                            }
+                            final muted = Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant;
+                            return Align(
+                              alignment: Alignment.centerLeft,
+                              child: Row(
+                                spacing: 6,
+                                children: [
+                                  Icon(
+                                    Icons.wifi_off,
+                                    size: 18,
+                                    color: muted,
+                                  ),
+                                  Text(
+                                    "Offline - showing downloaded favorites",
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium!
+                                        .copyWith(color: muted),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
                     ),
                   ),
                 ),

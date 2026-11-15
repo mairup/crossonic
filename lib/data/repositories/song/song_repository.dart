@@ -82,6 +82,25 @@ class SongRepository {
     return songs;
   }
 
+  /// The favorite songs the local library can render on its own: every
+  /// `favorites` row of type song joined with its `song_table` metadata.
+  /// Asked for when the server is unreachable, so nothing here touches it.
+  /// Ordered by the starred date, which is the order the server's favorites
+  /// list arrives in.
+  Future<List<Song>> localFavoriteSongs() async {
+    return (await (_db.select(_db.songTable).join([
+      innerJoin(
+        _db.favoritesTable,
+        _db.favoritesTable.id.equalsExp(_db.songTable.id) &
+            _db.favoritesTable.type.equals(FavoriteType.song.name),
+      ),
+    ])
+          ..orderBy([OrderingTerm.desc(_db.favoritesTable.starred)]))
+        .map((row) => songFromDBModel(row.readTable(_db.songTable)))
+        .get())
+        .toList();
+  }
+
   void _updateSongFavorites(Iterable<ChildModel>? songs) {
     _favorites.updateAll(
       (songs ?? []).map(

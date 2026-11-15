@@ -284,6 +284,7 @@ Future<List<SingleChildWidget>> createProviders({
     ChangeNotifierProvider.value(value: queuePrefetcher),
     Provider.value(value: compositeLocalSource),
     Provider.value(value: subsonicRepository),
+    Provider.value(value: songRepository),
     Provider.value(value: settings),
     Provider.value(value: coverRepository),
     Provider(
