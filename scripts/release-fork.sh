@@ -29,7 +29,9 @@
 #   matched EXACTLY by the in-app updater; every APK must verify CN=Crossonic Fork.
 # A deploy is DONE only when the public host serves the deployed build: the pod unit
 # is restarted, the served ?v= is read back from the container port and then from
-# the public flutter_bootstrap.js, and the host's assetlinks.json is asserted. An
+# the public flutter_bootstrap.js, the public version.json is asserted to name the
+# deployed commit (it is stamped there at deploy time — the +build alone cannot
+# identify a build), and the host's assetlinks.json is asserted. An
 # HTTP 200 from a build that is not the deployed one is a FAIL and the state file
 # stays unwritten, so the next fire retries the deploy.
 #
@@ -224,6 +226,45 @@ served_sha() { # $1 = URL of flutter_bootstrap.js -> the entry ref that host is 
   curl -s --max-time 15 "$1" | grep -o 'main\.dart\.js?v=[0-9a-f]\{3,\}' | head -1
 }
 
+stamp_version() { # $1 = remote dir, $2 = sha the deployed build was made from
+  # version.json ships from pubspec, so it cannot tell two builds of the same
+  # +build apart, and the +build is a release counter, not a recency measure.
+  # Stamp the deployed commit into the file at deploy time so "which build is
+  # this host serving" is answered by the deploy itself.
+  local rdir=$1 sha=$2 out="$STATE/version-$(basename "$rdir").json"
+  if ! python3 - build/web/version.json "$out" "$sha" <<'PY'
+import datetime, json, sys
+
+src, dst, sha = sys.argv[1:4]
+try:
+    data = json.load(open(src))
+except Exception:
+    data = {}
+data["git_sha"] = sha
+data["git_sha_short"] = sha[:7]
+data["deployed_at"] = datetime.datetime.now(
+    datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+json.dump(data, open(dst, "w"), sort_keys=True)
+PY
+  then
+    log "FATAL: could not stamp $STATE/version.json from build/web/version.json"
+    return 1
+  fi
+  scp -q "$out" "$MAI_AI:$rdir/web/version.json" || {
+    log "FATAL: scp of stamped version.json to $rdir/web failed"; return 1; }
+}
+
+assert_version_json() { # $1 = public base URL, $2 = sha, $3 = label
+  local body
+  body=$(curl -s --max-time 15 "${1}version.json")
+  if ! printf '%s' "$body" | grep -q "\"git_sha\": \"$2\""; then
+    log "FATAL: $3 version.json does not name the deployed commit $2 (served: ${body:-nothing})"
+    notify "⚠️ crossonic pipeline: $3 version.json does not carry the deployed sha"
+    return 1
+  fi
+  log "$3 version.json names git_sha=$2 (${body})"
+}
+
 assert_assetlinks() { # $1 = public base URL, $2 = label
   # A stale or malformed app-link file silently breaks every share link, so it is
   # asserted like the served build. Android requires: HTTP 200, NO redirect (the
@@ -295,6 +336,8 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
   if ! ssh -n "$MAI_AI" "cd $rdir && sha256sum -c 'Crossonic-$VER-SHA256SUMS.txt' && unzip -oq 'Crossonic-$VER-web.zip' -d web"; then
     log "FATAL: $label deploy to mai-ai failed"; notify "⚠️ crossonic pipeline: $label web deploy failed"; return 1
   fi
+  stamp_version "$rdir" "$sha" || return 1
+  log "$label version.json stamped with the deployed commit ${sha:0:7}"
   if ! bust_bootstrap "$rdir" "$sha"; then
     log "WARN: $label cache-bust patch failed"; notify "⚠️ crossonic pipeline: $label cache-bust failed"
   else
@@ -340,6 +383,7 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
     return 1
   fi
   log "$label content check: ${url} serves main.dart.js?v=$sha"
+  assert_version_json "$url" "$sha" "$label" || return 1
   assert_assetlinks "$url" "$label" || return 1
   echo "$sha" > "$STATE/$statef"
   log "$label web $VER deployed from $label ${sha:0:7}"
