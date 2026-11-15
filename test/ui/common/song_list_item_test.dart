@@ -15,6 +15,7 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/ui/common/song_list_item.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
@@ -114,6 +115,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Runs [body] as a desktop build. The override has to be cleared inside the
+  /// test body: the binding's invariant check runs before tearDown.
+  Future<void> onDesktop(Future<void> Function() body) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await body();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  }
+
   testWidgets('web shows Download and never Remove download', (tester) async {
     final song = makeSong('s1');
     when(() => downloader.getStatus(any()))
@@ -138,81 +150,26 @@ void main() {
     expect(find.text("Saving 'Song s1'"), findsOneWidget);
   });
 
-  testWidgets('native keeps the offline download entry', (tester) async {
+  testWidgets('mobile offers a single Download that saves a file', (
+    tester,
+  ) async {
     final song = makeSong('s1');
-    when(() => downloader.toggleDownload(any()))
-        .thenAnswer((_) async => const Result.ok(null));
+    when(() => downloader.downloadToFile(any())).thenAnswer(
+      (_) async =>
+          const Result<String>.ok('/storage/emulated/0/Download/song.mp3'),
+    );
     await pumpItem(tester, song, webDownload: false);
     await openMenu(tester);
     expect(find.text('Download'), findsOneWidget);
-    expect(find.text('Remove download'), findsNothing);
+    expect(find.text('Save to Downloads…'), findsNothing);
     await tester.tap(find.text('Download'));
-    await tester.pumpAndSettle();
-    verify(() => downloader.toggleDownload(song)).called(1);
-  });
-
-  testWidgets('native shows the offline toggle and Save to Downloads together', (
-    tester,
-  ) async {
-    final song = makeSong('s1');
-    await pumpItem(tester, song, webDownload: false);
-    await openMenu(tester);
-    expect(find.text('Download'), findsOneWidget);
-    expect(find.text('Save to Downloads…'), findsOneWidget);
-  });
-
-  testWidgets('Save to Downloads saves through the downloader and toasts the saved file', (
-    tester,
-  ) async {
-    final song = makeSong('s1');
-    when(() => downloader.downloadToFile(any()))
-        .thenAnswer(
-          (_) async => const Result<String>.ok(
-            '/home/mai/Music/Artist - Song s1.mp3',
-          ),
-        );
-    await pumpItem(tester, song, webDownload: false);
-    await openMenu(tester);
-    await tester.tap(find.text('Save to Downloads…'));
     await tester.pumpAndSettle();
     verify(() => downloader.downloadToFile(song)).called(1);
     verifyNever(() => downloader.toggleDownload(any()));
     expect(find.text('Saved to Downloads'), findsOneWidget);
   });
 
-  testWidgets('a cancelled save dialog is a clean no-op', (tester) async {
-    final song = makeSong('s1');
-    when(() => downloader.downloadToFile(any()))
-        .thenAnswer((_) async => const Result<String>.error(CanceledException()));
-    await pumpItem(tester, song, webDownload: false);
-    await openMenu(tester);
-    await tester.tap(find.text('Save to Downloads…'));
-    await tester.pumpAndSettle();
-    // no toast claiming success, no error toast for a closed dialog
-    expect(find.text('Saved to Downloads'), findsNothing);
-    expect(find.text('An unexpected error occurred'), findsNothing);
-  });
-
-  testWidgets('a failed save shows the real failure text', (tester) async {
-    final song = makeSong('s1');
-    when(() => downloader.downloadToFile(any()))
-        .thenAnswer(
-          (_) async => const Result<String>.error(
-            AppException("Can't download 'Song s1': metadata unavailable"),
-          ),
-        );
-    await pumpItem(tester, song, webDownload: false);
-    await openMenu(tester);
-    await tester.tap(find.text('Save to Downloads…'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text("Can't download 'Song s1': metadata unavailable"),
-      findsOneWidget,
-    );
-    expect(find.text('Saved to Downloads'), findsNothing);
-  });
-
-  testWidgets('native offers Remove download for a downloaded song', (
+  testWidgets('mobile offers no offline entry, not even for a downloaded song', (
     tester,
   ) async {
     final song = makeSong('s1');
@@ -220,8 +177,119 @@ void main() {
         .thenReturn(DownloadStatus.downloaded);
     await pumpItem(tester, song, webDownload: false);
     await openMenu(tester);
-    expect(find.text('Remove download'), findsOneWidget);
-    expect(find.text('Download'), findsNothing);
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Remove download'), findsNothing);
+  });
+
+  testWidgets('a FLAC row on mobile opens the chooser from Download', (
+    tester,
+  ) async {
+    final song = makeSong('s1', contentType: 'audio/flac');
+    await pumpItem(tester, song, webDownload: false);
+    await openMenu(tester);
+    await tester.tap(find.text('Download'));
+    await tester.pumpAndSettle();
+    expect(find.text('FLAC'), findsOneWidget);
+    expect(find.text('MP3'), findsOneWidget);
+    verifyNever(() => downloader.downloadToFile(any()));
+  });
+
+  testWidgets('desktop keeps the offline download entry', (tester) async {
+    await onDesktop(() async {
+      final song = makeSong('s1');
+      when(() => downloader.toggleDownload(any()))
+          .thenAnswer((_) async => const Result.ok(null));
+      await pumpItem(tester, song, webDownload: false);
+      await openMenu(tester);
+      expect(find.text('Download'), findsOneWidget);
+      expect(find.text('Remove download'), findsNothing);
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+      verify(() => downloader.toggleDownload(song)).called(1);
+    });
+  });
+
+  testWidgets('desktop shows the offline toggle and Save to Downloads together', (
+    tester,
+  ) async {
+    await onDesktop(() async {
+      final song = makeSong('s1');
+      await pumpItem(tester, song, webDownload: false);
+      await openMenu(tester);
+      expect(find.text('Download'), findsOneWidget);
+      expect(find.text('Save to Downloads…'), findsOneWidget);
+    });
+  });
+
+  testWidgets('Save to Downloads saves through the downloader and toasts the saved file', (
+    tester,
+  ) async {
+    await onDesktop(() async {
+      final song = makeSong('s1');
+      when(() => downloader.downloadToFile(any()))
+          .thenAnswer(
+            (_) async => const Result<String>.ok(
+              '/home/mai/Music/Artist - Song s1.mp3',
+            ),
+          );
+      await pumpItem(tester, song, webDownload: false);
+      await openMenu(tester);
+      await tester.tap(find.text('Save to Downloads…'));
+      await tester.pumpAndSettle();
+      verify(() => downloader.downloadToFile(song)).called(1);
+      verifyNever(() => downloader.toggleDownload(any()));
+      expect(find.text('Saved to Downloads'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a cancelled save dialog is a clean no-op', (tester) async {
+    await onDesktop(() async {
+      final song = makeSong('s1');
+      when(() => downloader.downloadToFile(any()))
+          .thenAnswer((_) async => const Result<String>.error(CanceledException()));
+      await pumpItem(tester, song, webDownload: false);
+      await openMenu(tester);
+      await tester.tap(find.text('Save to Downloads…'));
+      await tester.pumpAndSettle();
+      // no toast claiming success, no error toast for a closed dialog
+      expect(find.text('Saved to Downloads'), findsNothing);
+      expect(find.text('An unexpected error occurred'), findsNothing);
+    });
+  });
+
+  testWidgets('a failed save shows the real failure text', (tester) async {
+    await onDesktop(() async {
+      final song = makeSong('s1');
+      when(() => downloader.downloadToFile(any()))
+          .thenAnswer(
+            (_) async => const Result<String>.error(
+              AppException("Can't download 'Song s1': metadata unavailable"),
+            ),
+          );
+      await pumpItem(tester, song, webDownload: false);
+      await openMenu(tester);
+      await tester.tap(find.text('Save to Downloads…'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Can't download 'Song s1': metadata unavailable"),
+        findsOneWidget,
+      );
+      expect(find.text('Saved to Downloads'), findsNothing);
+    });
+  });
+
+  testWidgets('desktop offers Remove download for a downloaded song', (
+    tester,
+  ) async {
+    await onDesktop(() async {
+      final song = makeSong('s1');
+      when(() => downloader.getStatus(any()))
+          .thenReturn(DownloadStatus.downloaded);
+      await pumpItem(tester, song, webDownload: false);
+      await openMenu(tester);
+      expect(find.text('Remove download'), findsOneWidget);
+      expect(find.text('Download'), findsNothing);
+    });
   });
 
   testWidgets('a FLAC row on web opens the chooser instead of saving directly', (
@@ -259,7 +327,7 @@ void main() {
 
       await pumpItem(tester, song, webDownload: false);
       await openMenu(tester);
-      await tester.tap(find.text('Save to Downloads…'));
+      await tester.tap(find.text('Download'));
       await tester.pumpAndSettle();
       expect(find.text('FLAC'), findsNothing);
       expect(find.text('MP3'), findsNothing);

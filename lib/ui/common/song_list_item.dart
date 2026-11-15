@@ -184,6 +184,14 @@ class _SongListItemState extends State<SongListItem> {
         final dlStatus = widget.downloadStatus != DownloadStatus.none
             ? widget.downloadStatus
             : viewModel.downloadStatus;
+        // a phone's save dialog hands the file to the system file manager, so
+        // an offline library copy beside it is the same download twice: the row
+        // carries one Download there. Desktop keeps the offline toggle, which
+        // is the only library copy those builds have.
+        final singleDownload =
+            !widget.webDownload &&
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.iOS);
         final item = ClickableListItemWithContextMenu(
           title: widget.song.title,
           titleBold: viewModel.playbackStatus != null,
@@ -270,7 +278,7 @@ class _SongListItemState extends State<SongListItem> {
                       );
                     },
                   ),
-                  if (widget.webDownload)
+                  if (widget.webDownload || singleDownload)
                     ContextMenuOption(
                       icon: Icons.download,
                       title: "Download",
@@ -290,7 +298,7 @@ class _SongListItemState extends State<SongListItem> {
                         toastResult(context, result);
                       },
                     ),
-                  if (!widget.webDownload)
+                  if (!widget.webDownload && !singleDownload)
                     // the save-to-disk path beside the offline toggle: the
                     // platform's save dialog picks the location, and a closed
                     // dialog reports CanceledException, which toastResult
