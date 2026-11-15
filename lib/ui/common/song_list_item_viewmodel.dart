@@ -140,8 +140,11 @@ class SongListItemViewModel extends ChangeNotifier {
   Future<Result<void>> toggleDownload() async {
     if (_downloader == null) return const Result.ok(null);
     final result = await _downloader.toggleDownload(song);
-    if (result is Ok && downloadStatus == DownloadStatus.enqueued) {
-      _pendingDownload = true;
+    if (result is Ok) {
+      // The toggle is symmetric: an Ok result that leaves no enqueued status
+      // means the download was REMOVED, and clearing the status must not read
+      // as a failure in _onDownloadStatusChanged.
+      _pendingDownload = downloadStatus == DownloadStatus.enqueued;
     }
     return result;
   }

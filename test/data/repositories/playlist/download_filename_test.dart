@@ -17,6 +17,7 @@ Song makeSong({
   String title = 'Title',
   String displayArtist = 'Artist',
   String? contentType,
+  String? suffix,
 }) => Song(
   id: id,
   coverId: '',
@@ -38,6 +39,7 @@ Song makeSong({
   sampleRate: null,
   bitDepth: null,
   bitRate: null,
+  suffix: suffix,
 );
 
 void main() {
@@ -70,6 +72,16 @@ void main() {
         extensionFor('application/octet-stream', DownloadMode.plain),
         '.audio',
       );
+    });
+
+    test('mp3 aliases and x-flac keep their real extension', () {
+      expect(extensionFor('audio/mp3', DownloadMode.plain), '.mp3');
+      expect(extensionFor('audio/x-mpeg', DownloadMode.plain), '.mp3');
+      expect(
+        extensionFor('AUDIO/MP3; charset=binary', DownloadMode.plain),
+        '.mp3',
+      );
+      expect(extensionFor('audio/x-flac', DownloadMode.plain), '.flac');
     });
   });
 
@@ -133,6 +145,16 @@ void main() {
       expect(name.length, 124);
       expect(name.endsWith('.mp3'), isTrue);
       expect(name.startsWith('A - xx'), isTrue);
+    });
+
+    test('a song identified only by its suffix keeps that extension', () {
+      final song = makeSong(
+        displayArtist: 'A',
+        title: 'B',
+        contentType: null,
+        suffix: 'mp3',
+      );
+      expect(downloadFilename(song, DownloadMode.plain), 'A - B.mp3');
     });
 
     test('a song with no usable title is named by its id', () {

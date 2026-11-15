@@ -22,20 +22,20 @@ const _maxBaseLength = 120;
 
 /// The extension the saved file actually has: a transcoded download is always
 /// served as mp3, otherwise the extension follows the served content type.
-String extensionFor(String? contentType, DownloadMode mode) {
+String extensionFor(String? contentType, DownloadMode mode, {String? suffix}) {
   if (mode == DownloadMode.stream) return ".mp3";
+  // the chooser and the extension use the same predicates, so the x-* aliases
+  // and the file suffix are handled in one place
+  if (isMp3Source(contentType, suffix)) return ".mp3";
+  if (isFlacSource(contentType, suffix)) return ".flac";
   // content types may carry parameters ('audio/mpeg; charset=...')
   switch (normalizedContentType(contentType)) {
-    case "audio/mpeg":
-      return ".mp3";
     case "audio/opus":
       return ".opus";
     case "audio/ogg":
       return ".ogg";
     case "audio/aac" || "audio/mp4":
       return ".m4a";
-    case "audio/flac":
-      return ".flac";
     default:
       return ".audio";
   }
@@ -44,7 +44,7 @@ String extensionFor(String? contentType, DownloadMode mode) {
 /// The file name a download is saved under: `<artist> - <title>` plus the
 /// extension of the file the server actually serves.
 String downloadFilename(Song song, DownloadMode mode) {
-  return "${_baseName(song)}${extensionFor(song.contentType, mode)}";
+  return "${_baseName(song)}${extensionFor(song.contentType, mode, suffix: song.suffix)}";
 }
 
 /// The file name for [song] in [choice]'s format, using the extension the
@@ -63,7 +63,13 @@ String _baseName(Song song) {
       : (artist.isEmpty ? title : "$artist - $title");
   if (base.isEmpty) base = "download";
   if (base.length > _maxBaseLength) {
-    base = base.substring(0, _maxBaseLength).trimRight();
+    var cut = base.substring(0, _maxBaseLength);
+    // the cut can land inside an emoji pair, leaving a lone high surrogate
+    final last = cut.codeUnitAt(cut.length - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) {
+      cut = cut.substring(0, cut.length - 1);
+    }
+    base = cut.trimRight();
   }
   return base;
 }

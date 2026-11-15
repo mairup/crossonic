@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -20,6 +21,7 @@ import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -35,6 +37,17 @@ class MockSubsonicService extends Mock implements SubsonicService {}
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
 class MockSubsonicAuth extends Mock implements SubsonicAuth {}
+
+/// A client that answers 200 and breaks the response stream: the temp sink
+/// cleanup in the downloader has to survive this path.
+class _BrokenStreamClient extends http.Client {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(
+        Stream.error(http.ClientException('stream broke')),
+        200,
+      );
+}
 
 Song makeSong(
   String id, {
@@ -310,6 +323,33 @@ void main() {
       expect(tempDir.listSync().toList(), isEmpty);
     });
 
+    test('a stream error closes the temp sink and leaves no temp file', () async {
+      final song = makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192);
+      when(() => repo.getSong('mp31')).thenAnswer((_) async => Result.ok(song));
+      // MockClient only returns whole responses; this client answers 200 and
+      // breaks the response stream, the path the sink cleanup has to survive
+      final dl = SongDownloader(
+        db: MockDatabase(),
+        auth: auth,
+        subsonic: subsonic,
+        subsonicRepo: repo,
+        client: _BrokenStreamClient(),
+        saveBytes:
+            ({
+              required String filename,
+              required String mimeType,
+              required Uint8List bytes,
+            }) async => const Result<String>.ok(''),
+      );
+
+      final result = await dl.downloadToFile(song);
+
+      expect(result, isA<Err>());
+      expect(saves, isEmpty);
+      // the sink was opened and must have been closed and cleaned by the finally
+      expect(tempDir.listSync().toList(), isEmpty);
+    });
+
     test('saving to a file touches neither the database nor the offline library', () async {
       // MockDatabase is unstubbed: any access to its managers throws, so
       // reaching here means the save wrote no row; the downloader is never
@@ -548,6 +588,51 @@ void main() {
       expect((result as Err).error, isA<ServerException>());
       expect(saves, isEmpty);
       expect(tempDir.listSync().toList(), isEmpty);
+    });
+  });
+
+  group('enqueuing an offline download', () {
+    late db.Database memoryDb;
+
+    setUp(() async {
+      memoryDb = db.Database(NativeDatabase.memory());
+    });
+
+    tearDown(() async {
+      await memoryDb.close();
+    });
+
+    SongDownloader makeDownloader(bool enqueueResult) => SongDownloader(
+      db: memoryDb,
+      auth: auth,
+      subsonic: subsonic,
+      subsonicRepo: repo,
+      enqueue: (task) async => enqueueResult,
+    );
+
+    test('a failed enqueue deletes the row it inserted', () async {
+      when(() => repo.getSong('mp31')).thenAnswer(
+        (_) async =>
+            Result.ok(makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192)),
+      );
+      final result = await makeDownloader(false).toggleDownload(
+        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+      );
+      expect(result, isA<Err>());
+      // A row with no download task would make _update() re-enqueue forever.
+      expect(await memoryDb.managers.songDownloadTable.get(), isEmpty);
+    });
+
+    test('a successful enqueue keeps the row', () async {
+      when(() => repo.getSong('mp31')).thenAnswer(
+        (_) async =>
+            Result.ok(makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192)),
+      );
+      final result = await makeDownloader(true).toggleDownload(
+        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+      );
+      expect(result, isA<Ok>());
+      expect(await memoryDb.managers.songDownloadTable.get(), hasLength(1));
     });
   });
 }

@@ -46,6 +46,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   final http.Client _client;
   final SaveBytesToDisk _saveBytes;
 
+  /// The enqueue call is injectable so the cleanup after a failed enqueue can
+  /// be tested without a real FileDownloader.
+  final Future<bool> Function(DownloadTask) _enqueue;
+
   final Map<String, DownloadStatus> _downloadStatus = {};
 
   SongDownloader({
@@ -55,8 +59,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     required this._subsonicRepo,
     http.Client? client,
     SaveBytesToDisk? saveBytes,
+    Future<bool> Function(DownloadTask)? enqueue,
   }) : _client = client ?? http.Client(),
-       _saveBytes = saveBytes ?? saveBytesToDisk;
+       _saveBytes = saveBytes ?? saveBytesToDisk,
+       _enqueue = enqueue ?? ((task) => FileDownloader().enqueue(task));
 
   String? _dir;
 
@@ -218,6 +224,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     }
 
     final tasks = <DownloadTask>[];
+    final taskIds = <String>[];
     for (final id in songIds) {
       final uri = await downloadUriFor(id);
       // a song whose metadata can't be resolved this round is skipped;
@@ -240,11 +247,14 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           retries: 5,
         ),
       );
+      taskIds.add(id);
     }
 
     final result = await FileDownloader().enqueueAll(tasks);
     _downloadStatus.addEntries(
-      songIds.indexed
+      // taskIds is built alongside tasks, so the enqueue result indexes line
+      // up with the ids; indexing songIds would shift after a skipped song.
+      taskIds.indexed
           .where((i) => result[i.$1] && !_downloadStatus.containsKey(i.$2))
           .map((i) => MapEntry(i.$2, DownloadStatus.enqueued)),
     );
@@ -310,7 +320,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     await _db.managers.songDownloadTable.create(
       (o) => o(songId: song.id, added: DateTime.now()),
     );
-    final enqueued = await FileDownloader().enqueue(
+    final enqueued = await _enqueue(
       DownloadTask(
         group: _taskGroup,
         url: uri.toString(),
@@ -326,6 +336,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       ),
     );
     if (!enqueued) {
+      // The row is inserted before the enqueue; a row with no task would make
+      // _update() re-enqueue this song forever, showing a phantom download state.
+      await _db.managers.songDownloadTable
+          .filter((f) => f.songId(song.id))
+          .delete();
       return const Result.error(AppException("Failed to schedule download"));
     }
     _downloadStatus[song.id] = DownloadStatus.enqueued;
@@ -392,12 +407,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// default choice. Nothing is recorded, so the same song can be saved as
   /// often as the user asks.
   Future<Result<void>> saveToDisk(Song song) async {
-    final uri = await downloadUriFor(song.id);
-    if (uri == null) {
-      return Result.error(
-        AppException("Can't download '${song.title}': metadata unavailable"),
-      );
-    }
+    // saveWithChoice resolves the URL and reports the same metadata failure,
+    // so no pre-resolution is needed here
     final result = await saveWithChoice(song, defaultDownloadChoice(song));
     return switch (result) {
       Ok() => const Result.ok(null),
@@ -455,6 +466,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // the temp dir is asked for inside the transfer so a platform without a
     // temporary directory fails like any other transfer error
     String? tempPath;
+    IOSink? sink;
     try {
       final tempDir = await getTemporaryDirectory();
       tempPath = path.join(
@@ -468,12 +480,12 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       // stream to disk so a full album-side transfer never buffers in memory
       final total = response.contentLength ?? choice.sizeBytes;
       final tempFile = File(tempPath);
-      final sink = tempFile.openWrite();
+      sink = tempFile.openWrite();
       var received = 0;
       onProgress?.call(0, total);
       await for (final chunk in response.stream) {
         if (cancellation?.isCanceled ?? false) {
-          await sink.close();
+          // the finally closes the sink and deletes the temp file
           return const Result.error(CanceledException());
         }
         sink.add(chunk);
@@ -481,6 +493,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         onProgress?.call(received, total);
       }
       await sink.close();
+      sink = null;
       final bytes = await tempFile.readAsBytes();
       return await _saveBytes(
         filename: filename,
@@ -493,6 +506,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       }
       return Result.error(AppException("Download failed: $e"));
     } finally {
+      // a stream error exits through the catch with the sink still open; on
+      // Windows the delete below would then fail and leak the temp file
+      if (sink != null) {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
       // the temp file is ours alone: the save dialog, a cancel and an
       // error all leave it behind, and it must not outlive the operation
       final temp = tempPath;

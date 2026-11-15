@@ -255,4 +255,78 @@ void main() {
     });
   });
 
+  group('offline download status', () {
+    /// A downloader mock that records the listener the view model registers,
+    /// so a test can fire a status change the way the real downloader does.
+    /// [status] is the live download status the mock reports.
+    (MockSongDownloader, void Function()) buildDownloader(
+      DownloadStatus Function() status,
+    ) {
+      final downloader = MockSongDownloader();
+      void Function()? registered;
+      when(() => downloader.addListener(any())).thenAnswer((i) {
+        registered = i.positionalArguments[0] as void Function();
+      });
+      when(() => downloader.removeListener(any())).thenReturn(null);
+      when(() => downloader.getStatus(any())).thenAnswer((_) => status());
+      return (
+        downloader,
+        () => registered!(),
+      );
+    }
+
+    test('removing an enqueued download is not reported as a failure', () async {
+      var status = DownloadStatus.none;
+      final (downloader, fire) = buildDownloader(() => status);
+      // the toggle is symmetric: the second call models removing the download
+      when(() => downloader.toggleDownload(any())).thenAnswer((_) async {
+        status = status == DownloadStatus.none
+            ? DownloadStatus.enqueued
+            : DownloadStatus.none;
+        return const Result.ok(null);
+      });
+
+      final vm = SongListItemViewModel(
+        favoritesRepository: favorites,
+        playbackManager: playback,
+        song: makeSong('dl1'),
+        downloader: downloader,
+      );
+      addTearDown(vm.dispose);
+
+      await vm.toggleDownload();
+      expect(vm.downloadStatus, DownloadStatus.enqueued);
+      await vm.toggleDownload();
+      expect(vm.downloadStatus, DownloadStatus.none);
+      // the removal cleared the status; that is a user action, not a failure
+      fire();
+      expect(vm.consumeDownloadFailure(), isFalse);
+    });
+
+    test('a download that vanishes without a file is reported as a failure',
+        () async {
+      var status = DownloadStatus.none;
+      final (downloader, fire) = buildDownloader(() => status);
+      when(() => downloader.toggleDownload(any())).thenAnswer((_) async {
+        status = DownloadStatus.enqueued;
+        return const Result.ok(null);
+      });
+
+      final vm = SongListItemViewModel(
+        favoritesRepository: favorites,
+        playbackManager: playback,
+        song: makeSong('dl2'),
+        downloader: downloader,
+      );
+      addTearDown(vm.dispose);
+
+      await vm.toggleDownload();
+      expect(vm.downloadStatus, DownloadStatus.enqueued);
+      // the transcode failed on the server: status clears with no file
+      status = DownloadStatus.none;
+      fire();
+      expect(vm.consumeDownloadFailure(), isTrue);
+    });
+  });
+
 }
