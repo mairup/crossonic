@@ -277,29 +277,38 @@ void main() {
     expect(titles.contains("Download"), false);
   });
 
-  testWidgets('Download saves one file and reports the save started', (
+  testWidgets('Download saves one file through the shared transfer', (
     tester,
   ) async {
     final song = makeSong('s1');
     currentSubject.add(song);
     final vm = buildViewModel();
-    when(() => downloader.saveToDisk(any()))
-        .thenAnswer((_) async => const Result.ok(null));
+    when(
+      () => downloader.saveWithChoice(
+        any(),
+        any(),
+        onProgress: any(named: 'onProgress'),
+        cancellation: any(named: 'cancellation'),
+      ),
+    ).thenAnswer((_) async => const Result<String>.ok(''));
 
     final options = await menuFor(tester, vm, webDownload: true);
     options.firstWhere((o) => o.title == "Download").onSelected!();
     await tester.pumpAndSettle();
 
-    final saved = verify(() => downloader.saveToDisk(captureAny()))
-        .captured
-        .single as Song;
-    expect(saved.id, 's1');
-    // one file, no offline state: the row's toggle must stay untouched
-    verifyNever(() => downloader.saveWithChoice(any(), any(),
+    final captured = verify(
+      () => downloader.saveWithChoice(
+        captureAny(),
+        captureAny(),
         onProgress: any(named: 'onProgress'),
-        cancellation: any(named: 'cancellation')));
+        cancellation: any(named: 'cancellation'),
+      ),
+    ).captured;
+    expect((captured[0] as Song).id, 's1');
+    expect((captured[1] as DownloadChoice).label, 'MP3');
+    // one file, no offline state: the row's toggle must stay untouched
     verifyNever(() => downloader.toggleDownload(any()));
-    expect(find.text("Saving 'T'"), findsOneWidget);
+    expect(find.text('Saved MP3'), findsOneWidget);
     expect(find.text('Remove download'), findsNothing);
   });
 
@@ -308,7 +317,14 @@ void main() {
   ) async {
     currentSubject.add(makeSong('s1'));
     final vm = buildViewModel();
-    when(() => downloader.saveToDisk(any())).thenAnswer(
+    when(
+      () => downloader.saveWithChoice(
+        any(),
+        any(),
+        onProgress: any(named: 'onProgress'),
+        cancellation: any(named: 'cancellation'),
+      ),
+    ).thenAnswer(
       (_) async => const Result.error(AppException('server said no')),
     );
 
@@ -316,7 +332,9 @@ void main() {
     options.firstWhere((o) => o.title == "Download").onSelected!();
     await tester.pumpAndSettle();
 
+    // the card is the error surface, with a retry the user can press
     expect(find.text('server said no'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
   });
 
   testWidgets('a FLAC track asks for the format before anything is saved', (

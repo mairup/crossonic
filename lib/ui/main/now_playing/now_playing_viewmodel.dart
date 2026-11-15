@@ -161,23 +161,6 @@ class NowPlayingViewModel extends ChangeNotifier {
     _playbackManager.queue.add(_song!, priority);
   }
 
-  /// Saves the current song to the machine as a single file, for the web
-  /// client: the browser's own download UI is the progress and nothing is kept
-  /// for offline playback.
-  Future<Result<void>> saveToDisk() async {
-    final downloader = _downloader;
-    if (downloader == null) {
-      return const Result.error(
-        AppException("Saving files is not supported on this platform"),
-      );
-    }
-    final song = _song;
-    if (song == null) {
-      return const Result.error(AppException("No song is playing"));
-    }
-    return downloader.saveToDisk(song);
-  }
-
   /// Saves the current song in [choice]'s format through the shared transfer
   /// path the download chooser drives.
   Future<Result<String>> saveChoice(

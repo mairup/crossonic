@@ -146,34 +146,6 @@ class SongListItemViewModel extends ChangeNotifier {
     return result;
   }
 
-  /// Saves the song to the machine as a single file, for the web client: the
-  /// browser's own download UI is the progress and nothing is kept for offline
-  /// playback.
-  Future<Result<void>> saveToDisk() async {
-    final downloader = _downloader;
-    if (downloader == null) {
-      return const Result.error(
-        AppException("Saving files is not supported on this platform"),
-      );
-    }
-    return downloader.saveToDisk(song);
-  }
-
-  /// Saves the song to the machine as a single named file on native
-  /// platforms: the platform's own save dialog picks the location, nothing
-  /// is recorded and the offline library is untouched. Returns the saved
-  /// path, [CanceledException] when the dialog was closed, and the real
-  /// error otherwise.
-  Future<Result<String>> saveToDevice() async {
-    final downloader = _downloader;
-    if (downloader == null) {
-      return const Result.error(
-        AppException("Saving files is not supported on this platform"),
-      );
-    }
-    return downloader.downloadToFile(song);
-  }
-
   /// Saves [song] in [choice]'s format through the shared transfer path.
   Future<Result<String>> saveChoice(
     DownloadChoice choice, {

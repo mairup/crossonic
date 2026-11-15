@@ -21,6 +21,7 @@ import 'package:crossonic/ui/common/song_list_item_viewmodel.dart';
 import 'package:crossonic/ui/common/song_playing_indicator.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
+import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/format.dart';
 import 'package:crossonic/utils/pointer_position.dart';
 import 'package:crossonic/utils/result.dart';
@@ -126,38 +127,43 @@ class _SongListItemState extends State<SongListItem> {
 
   Future<void> _save(BuildContext context) async {
     final choices = downloadChoices(widget.song);
-    if (choices.length == 1) {
-      final result = widget.webDownload
-          ? await viewModel.saveToDisk()
-          : await viewModel.saveToDevice();
-      if (!context.mounted) return;
-      toastResult(
-        context,
-        result,
-        successMsg: widget.webDownload
-            ? "Saving '${widget.song.title}'"
-            : "Saved to Downloads",
-      );
-      return;
-    }
     final box = context.findRenderObject() as RenderBox?;
     final anchor = box == null
         ? null
         : box.localToGlobal(Offset.zero) & box.size;
-    final saved = await DownloadChooser.show(
-      context,
-      title: widget.song.title,
-      choices: choices,
-      anchor: anchor,
-      // the press that picked the menu item is what the popup follows; the row
-      // rect stays as the fallback for a press that was never recorded
-      cursor: PointerPositionTracker.last,
-      transfer: (choice, {onProgress, cancellation}) => viewModel.saveChoice(
-        choice,
-        onProgress: onProgress,
-        cancellation: cancellation,
-      ),
+    // one card for both saves: it asks for a format when there is a choice to
+    // make, and opens straight into the transfer when there is not, so the
+    // bytes arriving (including a server-side transcode) are visible before the
+    // platform save dialog can show up
+    Future<Result<String>> transfer(
+      DownloadChoice choice, {
+      DownloadProgress? onProgress,
+      DownloadCancellation? cancellation,
+    }) => viewModel.saveChoice(
+      choice,
+      onProgress: onProgress,
+      cancellation: cancellation,
     );
+    // the press that picked the menu item is what the popup follows; the row
+    // rect stays as the fallback for a press that was never recorded
+    final cursor = PointerPositionTracker.last;
+    final saved = choices.length == 1
+        ? await DownloadChooser.showSaving(
+            context,
+            title: widget.song.title,
+            choices: choices,
+            anchor: anchor,
+            cursor: cursor,
+            transfer: transfer,
+          )
+        : await DownloadChooser.show(
+            context,
+            title: widget.song.title,
+            choices: choices,
+            anchor: anchor,
+            cursor: cursor,
+            transfer: transfer,
+          );
     if (saved != null && context.mounted) {
       Toast.show(context, "Saved ${saved.label}");
     }

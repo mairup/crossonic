@@ -245,4 +245,86 @@ void main() {
     expect(rect.top, greaterThanOrEqualTo(8));
     expect(rect.bottom, lessThanOrEqualTo(800 - 8));
   });
+
+  Future<Future<DownloadChoice?>> openSaving(
+    WidgetTester tester,
+    _FakeTransfer transfer,
+  ) async {
+    late Future<DownloadChoice?> result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () {
+                    result = DownloadChooser.showSaving(
+                      context,
+                      title: "Song",
+                      choices: const [_mp3Choice],
+                      transfer: transfer.call,
+                    );
+                  },
+                  child: const Text("open"),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text("open"));
+    // no settle: the transfer is in flight and its bar is indeterminate
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    return result;
+  }
+
+  testWidgets("a single choice starts on open and keeps showing the transfer", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer()..inFlight = Completer<Result<String>>();
+    final result = await openSaving(tester, transfer);
+
+    // no box to press: the transfer runs from the moment the card is up
+    expect(transfer.calls.single, _mp3Choice);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.text("Cancel"), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsNothing);
+
+    transfer.inFlight!.complete(const Result.ok(""));
+    await tester.pumpAndSettle();
+    expect(await result, _mp3Choice);
+  });
+
+  testWidgets("cancelling a single-choice save closes it with nothing saved", (
+    tester,
+  ) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer()..inFlight = Completer<Result<String>>();
+    final result = await openSaving(tester, transfer);
+
+    await tester.tap(find.text("Cancel"));
+    await tester.pumpAndSettle();
+
+    // there is no choice left to offer after a cancel: the card is gone
+    expect(find.text("Cancel"), findsNothing);
+    expect(await result, isNull);
+  });
+
+  testWidgets("a failed single-choice save offers the retry", (tester) async {
+    setSize(tester, const Size(1200, 800));
+    final transfer = _FakeTransfer()
+      ..resultFor = (_) => const Result.error(AppException("server said no"));
+    await openSaving(tester, transfer);
+
+    expect(find.text("server said no"), findsOneWidget);
+    expect(find.text("Retry"), findsOneWidget);
+
+    await tester.tap(find.text("Retry"));
+    await tester.pumpAndSettle();
+    expect(transfer.calls.length, 2);
+  });
 }

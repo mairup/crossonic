@@ -28,17 +28,67 @@ class DownloadChooser {
     Rect? anchor,
     Offset? cursor,
   }) {
+    return _show(
+      context,
+      title: title,
+      choices: choices,
+      transfer: transfer,
+      anchor: anchor,
+      cursor: cursor,
+    );
+  }
+
+  /// One format on offer, so there is nothing to choose: the card opens
+  /// straight into the transfer and stays up while the bytes arrive. Without it
+  /// a single-choice save is silent until the platform save dialog appears, and
+  /// a server-side transcode leaves the user looking at an unchanged screen for
+  /// as long as the transfer takes. Cancel, the retry after a failure and the
+  /// byte progress are the same card as the chooser's.
+  static Future<DownloadChoice?> showSaving(
+    BuildContext context, {
+    required String title,
+    required List<DownloadChoice> choices,
+    required DownloadTransfer transfer,
+    Rect? anchor,
+    Offset? cursor,
+  }) {
+    assert(choices.length == 1);
+    return _show(
+      context,
+      title: title,
+      choices: choices,
+      transfer: transfer,
+      anchor: anchor,
+      cursor: cursor,
+      autoStart: choices.first,
+    );
+  }
+
+  static Future<DownloadChoice?> _show(
+    BuildContext context, {
+    required String title,
+    required List<DownloadChoice> choices,
+    required DownloadTransfer transfer,
+    Rect? anchor,
+    Offset? cursor,
+    DownloadChoice? autoStart,
+  }) {
     final width = MediaQuery.sizeOf(context).width;
+    // a transfer in flight is not a question to dismiss with a stray tap
+    final dismissible = autoStart == null;
     if (width < _wideBreakpoint) {
       return showModalBottomSheet<DownloadChoice>(
         context: context,
         backgroundColor: Colors.transparent,
+        isDismissible: dismissible,
+        enableDrag: dismissible,
         builder: (context) {
           return _DownloadChooserContent(
             title: title,
             choices: choices,
             transfer: transfer,
             wide: false,
+            autoStart: autoStart,
           );
         },
       );
@@ -46,7 +96,7 @@ class DownloadChooser {
 
     return showGeneralDialog<DownloadChoice>(
       context: context,
-      barrierDismissible: true,
+      barrierDismissible: dismissible,
       barrierLabel: title,
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 150),
@@ -59,6 +109,7 @@ class DownloadChooser {
             choices: choices,
             transfer: transfer,
             wide: true,
+            autoStart: autoStart,
           ),
         );
       },
@@ -153,11 +204,16 @@ class _DownloadChooserContent extends StatefulWidget {
   /// Wide: equal boxes side by side. Narrow: full-width rows stacked.
   final bool wide;
 
+  /// Starts the transfer as soon as the card is up (single-choice saves have
+  /// nothing to ask first).
+  final DownloadChoice? autoStart;
+
   const _DownloadChooserContent({
     required this.title,
     required this.choices,
     required this.transfer,
     required this.wide,
+    this.autoStart,
   });
 
   @override
@@ -177,6 +233,12 @@ class _DownloadChooserContentState extends State<_DownloadChooserContent> {
       transfer: widget.transfer,
     );
     _viewModel.addListener(_onChanged);
+    final autoStart = widget.autoStart;
+    if (autoStart != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _viewModel.save(autoStart);
+      });
+    }
   }
 
   @override
@@ -188,6 +250,15 @@ class _DownloadChooserContentState extends State<_DownloadChooserContent> {
 
   void _onChanged() {
     if (!mounted) return;
+    if (widget.autoStart != null &&
+        _viewModel.phase == DownloadChooserPhase.idle) {
+      // the transfer was cancelled: there is no choice left to offer
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).pop();
+      });
+      return;
+    }
     setState(() {});
     if (_viewModel.phase == DownloadChooserPhase.done) {
       final choice = _viewModel.choice;

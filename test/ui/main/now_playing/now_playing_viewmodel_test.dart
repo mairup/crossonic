@@ -8,7 +8,6 @@ import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
 import 'package:crossonic/utils/download_cancellation.dart';
-import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -565,59 +564,6 @@ void main() {
   });
 
   group('save to disk', () {
-    test('saves the current song through the downloader', () async {
-      final vm = await buildViewModel();
-      currentSubject.add(makeSong('s1'));
-      await Future.delayed(Duration.zero);
-      when(() => downloader.saveToDisk(any()))
-          .thenAnswer((_) async => const Result.ok(null));
-
-      final result = await vm.saveToDisk();
-
-      expect(result, isA<Ok>());
-      final saved = verify(() => downloader.saveToDisk(captureAny()))
-          .captured
-          .single as Song;
-      expect(saved.id, 's1');
-      verifyNever(() => downloader.toggleDownload(any()));
-    });
-
-    test('reports the downloader failure as the result', () async {
-      final vm = await buildViewModel();
-      currentSubject.add(makeSong('s1'));
-      await Future.delayed(Duration.zero);
-      when(() => downloader.saveToDisk(any())).thenAnswer(
-        (_) async => const Result.error(AppException('server said no')),
-      );
-
-      final result = await vm.saveToDisk();
-
-      expect(result, isA<Err>());
-      expect((result as Err).error, isA<AppException>());
-    });
-
-    test('saves nothing while no song is playing', () async {
-      final vm = await buildViewModel();
-
-      final result = await vm.saveToDisk();
-
-      expect(result, isA<Err>());
-      verifyNever(() => downloader.saveToDisk(any()));
-    });
-
-    test('reports an unsupported platform without a downloader', () async {
-      final vm = NowPlayingViewModel(
-        favoritesRepository: favorites,
-        playbackManager: playback,
-      );
-      currentSubject.add(makeSong('s1'));
-      await Future.delayed(Duration.zero);
-
-      final result = await vm.saveToDisk();
-
-      expect(result, isA<Err>());
-    });
-
     test('saveChoice hands the chosen format to the shared transfer', () async {
       final vm = await buildViewModel();
       currentSubject.add(makeSong('s1'));

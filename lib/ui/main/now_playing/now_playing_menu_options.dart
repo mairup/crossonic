@@ -16,9 +16,9 @@ import 'package:crossonic/ui/common/download_chooser.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
+import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/pointer_position.dart';
 import 'package:crossonic/utils/result.dart';
-import 'package:crossonic/utils/result_toast.dart';
 import 'package:crossonic/utils/share_link.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -120,7 +120,8 @@ List<ContextMenuOption> getNowPlayingMenuOptions(
 
 /// Saves the current song as one file, exactly the way a song row does: a song
 /// with more than one format on offer (a FLAC source) opens the format chooser,
-/// everything else saves in one press.
+/// everything else saves in one press — with the same card showing the transfer
+/// until the file is saved.
 Future<void> _saveToDisk(
   BuildContext context,
   NowPlayingViewModel viewModel,
@@ -128,25 +129,30 @@ Future<void> _saveToDisk(
   final song = viewModel.song;
   if (song == null) return;
   final choices = downloadChoices(song);
-  if (choices.length == 1) {
-    final result = await viewModel.saveToDisk();
-    if (!context.mounted) return;
-    // the browser's own download UI is the only progress there is, so this
-    // reports that a save started, not that the file landed
-    toastResult(context, result, successMsg: "Saving '${song.title}'");
-    return;
-  }
-  final saved = await DownloadChooser.show(
-    context,
-    title: song.title,
-    choices: choices,
-    cursor: PointerPositionTracker.last,
-    transfer: (choice, {onProgress, cancellation}) => viewModel.saveChoice(
-      choice,
-      onProgress: onProgress,
-      cancellation: cancellation,
-    ),
+  Future<Result<String>> transfer(
+    DownloadChoice choice, {
+    DownloadProgress? onProgress,
+    DownloadCancellation? cancellation,
+  }) => viewModel.saveChoice(
+    choice,
+    onProgress: onProgress,
+    cancellation: cancellation,
   );
+  final saved = choices.length == 1
+      ? await DownloadChooser.showSaving(
+          context,
+          title: song.title,
+          choices: choices,
+          cursor: PointerPositionTracker.last,
+          transfer: transfer,
+        )
+      : await DownloadChooser.show(
+          context,
+          title: song.title,
+          choices: choices,
+          cursor: PointerPositionTracker.last,
+          transfer: transfer,
+        );
   if (saved != null && context.mounted) {
     Toast.show(context, "Saved ${saved.label}");
   }
