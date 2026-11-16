@@ -125,13 +125,27 @@ void main() {
     expect(unplayable, ["2"]);
   });
 
-  test("playerError for an unknown media id is ignored", () async {
+  test("playerError for an unresolvable media id falls back to the current song", () async {
     final player = await configured();
     final unplayable = <String>[];
     player.unplayableMedia.listen((song) => unplayable.add(song.id));
     await player.setCurrent(makeSong("1"), next: makeSong("2"));
 
+    // The Java side reports the id of the item the player was loading. An id
+    // the notifiers no longer name is that entry, so it must reach the app as
+    // the current song, not be dropped.
     onEvent("playerError", {"mediaId": "3"});
+    await Future.delayed(Duration.zero);
+
+    expect(unplayable, ["1"]);
+  });
+
+  test("playerError with no data is ignored", () async {
+    final player = await configured();
+    final unplayable = <String>[];
+    player.unplayableMedia.listen((song) => unplayable.add(song.id));
+    await player.setCurrent(makeSong("1"), next: makeSong("2"));
+
     onEvent("playerError", null);
     await Future.delayed(Duration.zero);
 

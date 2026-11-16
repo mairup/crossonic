@@ -60,12 +60,14 @@ class AudioPlayerAndroid extends AudioPlayer {
         }
         // The native player names the queue entry whose media it could not open
         // after the finite load retries. PlaybackManager consumes it from the
-        // same unplayableMedia stream that the mpv player feeds.
+        // same unplayableMedia stream that the mpv player feeds. An id the app
+        // cannot resolve is the entry that was loading, which is the current
+        // song: dropping it would leave the suppressed stop unhandled.
         final song = mediaId == currentSong.value?.id
             ? currentSong.value
             : mediaId == nextSong.value?.id
             ? nextSong.value
-            : null;
+            : currentSong.value;
         if (song != null) {
           unplayableMediaStream.add(song);
         }
