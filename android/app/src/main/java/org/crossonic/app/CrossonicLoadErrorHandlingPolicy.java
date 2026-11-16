@@ -24,9 +24,14 @@ import static java.lang.Math.min;
 
 @UnstableApi
 public class CrossonicLoadErrorHandlingPolicy extends DefaultLoadErrorHandlingPolicy {
+    // Finite so that a stream which cannot be reached gives up: the load error
+    // then reaches the app, which skips that queue entry. With infinite retries
+    // ExoPlayer buffers an unreachable stream forever and the queue never
+    // continues past it (offline playback of a downloaded song stalled on the
+    // next entry, which was not downloaded).
     @Override
     public int getMinimumLoadableRetryCount(int dataType) {
-        return Integer.MAX_VALUE;
+        return 5;
     }
 
     @Override

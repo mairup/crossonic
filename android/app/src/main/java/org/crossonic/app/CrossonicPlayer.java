@@ -58,6 +58,11 @@ public class CrossonicPlayer implements Player {
 
     private boolean enabled = true;
 
+    // set when a player error was reported to the app: the resulting idle state
+    // must not reach the app as a stop, because the app is handling the failed
+    // item and its own stop path reports the idle state later
+    private boolean playerErrorPending = false;
+
     private double targetVolume = 1;
     private double replayGain = 1;
 
@@ -256,7 +261,10 @@ public class CrossonicPlayer implements Player {
         androidPlayer.setMediaItem(currentMediaItem, canSeek(streamUri) ? pos : C.TIME_UNSET);
         positionOffsetMs = !canSeek(streamUri) ? pos : 0;
 
-        if (androidPlayer.getPlaybackState() == STATE_IDLE) {
+        if (androidPlayer.getPlaybackState() == STATE_IDLE
+                || androidPlayer.getPlaybackState() == STATE_ENDED) {
+            // after the end of a playlist the player is ENDED, not IDLE, and a
+            // new media item needs an explicit prepare to start loading
             androidPlayer.prepare();
         }
 
@@ -1234,15 +1242,27 @@ public class CrossonicPlayer implements Player {
             }
             if (enabled) {
                 switch (playbackState) {
-                    case STATE_IDLE, STATE_ENDED -> FlutterIntegration.sendEvent("state", Map.of(
-                            "state", "stopped"
-                    ));
+                    case STATE_IDLE -> {
+                        if (playerErrorPending) {
+                            // the app is handling the reported player error; a stop
+                            // here would clear the queue and wedge the skip
+                            playerErrorPending = false;
+                        } else {
+                            FlutterIntegration.sendEvent("state", Map.of(
+                                    "state", "stopped"
+                            ));
+                        }
+                    }
                     case STATE_BUFFERING -> FlutterIntegration.sendEvent("state", Map.of(
                             "state", "loading"
                     ));
                     case STATE_READY -> FlutterIntegration.sendEvent("state", Map.of(
                             "state", player.isPlaying() ? "playing" : "paused"
                     ));
+                    case STATE_ENDED ->
+                            // the end of the playlist is the end of the last track:
+                            // as in mpv, the app decides what comes next
+                            FlutterIntegration.sendEvent("advance", null);
                 }
             }
             listeners.forEach(listener -> listener.onPlaybackStateChanged(playbackState));
@@ -1282,6 +1302,20 @@ public class CrossonicPlayer implements Player {
         @Override
         public void onPlayerError(@NonNull PlaybackException error) {
             CLog.error("CrossonicPlayer.CrossonicListener.onPlayerError", "A player error occured", error);
+            playerErrorPending = true;
+            // The item whose media could not be loaded is the next one when the
+            // player is playing (the preload of the next item failed), and the
+            // current one otherwise (the player advanced to it and its load
+            // failed after the finite retries of CrossonicLoadErrorHandlingPolicy).
+            // The app skips that queue entry through the same unplayableMedia
+            // protocol the mpv player uses.
+            @Nullable MediaItem failedItem =
+                    player.isPlaying() && player.hasNextMediaItem()
+                            ? player.getMediaItemAt(player.getNextMediaItemIndex())
+                            : player.getCurrentMediaItem();
+            if (failedItem != null) {
+                FlutterIntegration.sendEvent("playerError", Map.of("mediaId", failedItem.mediaId));
+            }
             listeners.forEach(listener -> listener.onPlayerError(error));
         }
 

@@ -53,6 +53,22 @@ class AudioPlayerAndroid extends AudioPlayer {
     switch (event) {
       case "advance":
         advance();
+      case "playerError":
+        final mediaId = data?["mediaId"] as String?;
+        if (mediaId == null) {
+          return;
+        }
+        // The native player names the queue entry whose media it could not open
+        // after the finite load retries. PlaybackManager consumes it from the
+        // same unplayableMedia stream that the mpv player feeds.
+        final song = mediaId == currentSong.value?.id
+            ? currentSong.value
+            : mediaId == nextSong.value?.id
+            ? nextSong.value
+            : null;
+        if (song != null) {
+          unplayableMediaStream.add(song);
+        }
       case "state":
         eventStream.add(switch (data!["state"] as String) {
           "playing" => AudioPlayerEvent.playing,

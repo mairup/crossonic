@@ -292,6 +292,15 @@ class PlaybackManager {
   /// nor complete at the end of the current song, which leaves playback waiting
   /// for a media that never starts.
   Future<void> _onUnplayableMedia(Song song) async {
+    final current = _queue.current.value;
+    if (current != null && current.id == song.id) {
+      // The player failed on the queue entry it is on: it advanced to an entry
+      // it cannot open (the load failed after the finite retries). Skip that
+      // entry and start the next one the player can play.
+      Log.warn("current queue entry ${song.id} is not available, skipping it");
+      await _playNextAvailable();
+      return;
+    }
     if (_queue.currentAndNext.value.next?.id != song.id) return;
     Log.warn(
       "next song ${song.id} is not available, continuing with the next "
