@@ -158,9 +158,15 @@ release_asset_count() { # $1 = tag -> number of assets on that tag's release
 beta_complete() { # $1 = tag -> 0 when the beta release exists with every asset
   local code count
   code=$(release_lookup "$1")
-  if [ "$code" != "200" ]; then
-    [ "$code" = "404" ] || log "WARN: Forgejo release lookup for $1 answered ${code:-000} — the beta is retried after the release work"
+  if [ "$code" = "404" ]; then
     return 1
+  fi
+  if [ "$code" != "200" ]; then
+    # release_lookup's contract: only 404 means missing. A 5xx/000 answer is
+    # a transient API failure, not an absent release — rebuilding every APK
+    # on it spends a full build to republish a release that already exists.
+    log "WARN: Forgejo release lookup for $1 answered ${code:-000} — not rebuilding the beta this run"
+    return 0
   fi
   count=$(release_asset_count "$1")
   if [ "${count:-0}" -lt "$BETA_ASSETS" ]; then
@@ -585,12 +591,17 @@ publish_dev_beta() { # open beta channel: the Forgejo prerelease of the dev buil
 
   if [ "$DRY" -eq 1 ]; then log "DRY: beta $tag built, not published"; return 0; fi
   # the tag carries the dev commit, so it is pushed before the release: the
-  # download URLs are tag-based and a release page needs a commit to point at
+  # download URLs are tag-based and a release page needs a commit to point at.
+  # The push is unconditional: a run that created the tag and died before the
+  # push would leave the local ref standing, and a guard on the local ref
+  # alone would never push it — the release then 404s on every asset.
   if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-    git tag -a "$tag" -m "Crossonic fork dev beta $tag" "$DEV_SHA" && git push -q origin "$tag" \
-      || { log "FATAL: could not push tag $tag"; notify "⚠️ crossonic pipeline: beta tag push failed ($tag)"; return 1; }
+    git tag -a "$tag" -m "Crossonic fork dev beta $tag" "$DEV_SHA" \
+      || { log "FATAL: could not create tag $tag"; notify "⚠️ crossonic pipeline: beta tag creation failed ($tag)"; return 1; }
     log "created tag $tag on ${DEV_SHA:0:7}"
   fi
+  git push -q origin "$tag" \
+    || { log "FATAL: could not push tag $tag"; notify "⚠️ crossonic pipeline: beta tag push failed ($tag)"; return 1; }
   # an existing release is COMPLETED, never recreated: Forgejo rejects a
   # duplicate tag_name, and a run that died in the middle of the asset upload
   # would otherwise leave a beta that no run can ever finish

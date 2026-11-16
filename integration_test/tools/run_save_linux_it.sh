@@ -55,8 +55,9 @@ export CROSSONIC_TEST_EVIDENCE="$EVIDENCE"
 export CROSSONIC_TEST_DRIVER_LOG="$DRIVER_LOG"
 
 # each session gets its own Xvfb — display numbers are shared
-if [ ! -e "/tmp/.X11-unix/X97" ]; then
-  Xvfb "$DISPLAY_NUM" -screen 0 1280x900x24 -ac -nolisten tcp > "$RUNS/xvfb97.log" 2>&1 &
+XNUM=${DISPLAY_NUM#:}
+if [ ! -e "/tmp/.X11-unix/X$XNUM" ]; then
+  Xvfb "$DISPLAY_NUM" -screen 0 1280x900x24 -ac -nolisten tcp > "$RUNS/xvfb$XNUM.log" 2>&1 &
   sleep 2
 fi
 
