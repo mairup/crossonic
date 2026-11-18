@@ -71,6 +71,12 @@ class _SettingsPageState extends State<SettingsPage> {
             trailing: const Icon(Icons.arrow_forward_ios),
             onTap: () => context.router.push(const TranscodingRoute()),
           ),
+          if (!kIsWeb)
+            ListTile(
+              title: const Text("Local Synchronization"),
+              trailing: const Icon(Icons.arrow_forward_ios),
+              onTap: () => context.router.push(const SyncRoute()),
+            ),
           ListTile(
             title: const Text("Replay Gain"),
             trailing: const Icon(Icons.arrow_forward_ios),

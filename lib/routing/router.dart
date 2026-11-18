@@ -332,6 +332,12 @@ class AppRouter extends RootStackRouter {
       restorationId: (match) => match.fullPath,
     ),
     AutoRoute(
+      path: "/settings/sync",
+      page: SyncRoute.page,
+      title: (context, data) => "Local Synchronization",
+      restorationId: (match) => match.fullPath,
+    ),
+    AutoRoute(
       path: "/settings/replayGain",
       page: ReplayGainRoute.page,
       title: (context, data) => "Replay Gain",
