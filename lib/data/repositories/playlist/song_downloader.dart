@@ -14,6 +14,7 @@ import 'package:crossonic/data/repositories/audio/players/local_song_source.dart
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
+import 'package:crossonic/data/repositories/playlist/download_failure_cooldown.dart';
 import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
@@ -101,6 +102,18 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// be tested without a real FileDownloader.
   final Future<bool> Function(DownloadTask) _enqueue;
 
+  /// The local format lookup is injectable so the sync's format decision can
+  /// be tested without a database. The default reads the metadata the sync
+  /// already cached in the `song` table.
+  final Future<({DownloadMode mode, Map<String, String> params})?> Function(
+    String songId
+  )
+  _localFormat;
+
+  /// Songs whose last transfer failed are kept out of the queue for a while,
+  /// so a song the server cannot serve is not re-enqueued on every sync pass.
+  final DownloadFailureCooldown _failures = DownloadFailureCooldown();
+
   final Map<String, DownloadStatus> _downloadStatus = {};
 
   SongDownloader({
@@ -113,9 +126,14 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     http.Client? client,
     SaveBytesToDisk? saveBytes,
     Future<bool> Function(DownloadTask)? enqueue,
+    Future<({DownloadMode mode, Map<String, String> params})?> Function(
+      String songId
+    )?
+    localFormat,
   }) : _client = client ?? http.Client(),
        _saveBytes = saveBytes ?? saveBytesToDisk,
-       _enqueue = enqueue ?? ((task) => FileDownloader().enqueue(task)) {
+       _enqueue = enqueue ?? ((task) => FileDownloader().enqueue(task)),
+       _localFormat = localFormat ?? ((id) => _localSongFormat(_db, id)) {
     // a song starred while favorites download is enabled belongs in the
     // offline library too, and no page has to be open for that to happen
     _favorites.addListener(_onFavoritesChanged);
@@ -291,7 +309,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
     final tasks = <DownloadTask>[];
     final taskIds = <String>[];
+    final now = DateTime.now();
     for (final id in songIds) {
+      if (_failures.active(id, now)) {
+        // a song whose last transfer failed is left out of this pass; the
+        // cooldown expires and the next update() retries it
+        continue;
+      }
       final uri = await downloadUriFor(id);
       // a song whose metadata can't be resolved this round is skipped;
       // the next update() retries it
@@ -468,8 +492,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       case TaskStatus.running:
         _downloadStatus[status.task.taskId] = DownloadStatus.downloading;
       case TaskStatus.complete:
+        // a success ends any cooldown: the next failure starts a fresh window
+        _failures.clear(status.task.taskId);
         _downloadStatus[status.task.taskId] = DownloadStatus.downloaded;
       case TaskStatus.notFound || TaskStatus.failed || TaskStatus.canceled:
+        // a deliberate cancel (the song left the library) is not a failure;
+        // only a transfer the server refused keeps the song out of the queue
+        if (status.status != TaskStatus.canceled) {
+          _failures.mark(status.task.taskId);
+        }
         // a failed transcode must not leave a partial file behind;
         // download files are keyed by taskId
         _deletePartialFile(status.task.taskId);
@@ -563,6 +594,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     } catch (_) {}
     Log.trace("clearing download status");
     _downloadStatus.clear();
+    // the library is gone, so nothing has failed; a fresh library starts
+    // with every song eligible again
+    _failures.clearAll();
     notifyListeners();
   }
 
@@ -578,12 +612,24 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// where an mp3 source is fetched as its own bytes and every other source is
   /// transcoded server-side to mp3 at 320 kbps (the highest the server
   /// produces on the fly), so a saved file is never a format a player cannot
-  /// open. When [choice] is given the URL is built straight from its mode and
-  /// params, with no metadata round-trip. Returns null when the song metadata
-  /// can't be resolved from the server.
+  /// open. The format is decided from the metadata the sync already cached in
+  /// the `song` table; the server is asked only for a song whose row is
+  /// missing, so a collection sync makes no metadata request per song. When
+  /// [choice] is given the URL is built straight from its mode and params,
+  /// with no metadata round-trip. Returns null when the song metadata can't be
+  /// resolved from the server.
   Future<Uri?> downloadUriFor(String id, {DownloadChoice? choice}) async {
     if (choice != null) {
       return _downloadUri(id, choice.mode, choice.params);
+    }
+    if (_syncQuality == SyncQuality.best) {
+      // the original bytes are the same request for every source, so 'best'
+      // needs no metadata at all
+      return _downloadUri(id, DownloadMode.plain, const {});
+    }
+    final cached = await _localFormat(id);
+    if (cached != null) {
+      return _downloadUri(id, cached.mode, cached.params);
     }
     final result = await _subsonicRepo.getSong(id);
     switch (result) {
@@ -755,4 +801,22 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       }
     }
   }
+}
+
+/// The format the sync already decided for [id] from its own cache: the
+/// playlist and favorites sync store `contentType` and `bitRate` for every
+/// song the app has seen, which is exactly what [determineDownloadMode] needs.
+/// `suffix` is not stored, so a row without a content type is not trusted and
+/// the server is asked. Pure: one indexed read, no network.
+Future<({DownloadMode mode, Map<String, String> params})?> _localSongFormat(
+  db.Database database,
+  String id,
+) async {
+  final row = await database.managers.songTable
+      .filter((f) => f.id(id))
+      .getSingleOrNull();
+  if (row == null || row.contentType == null) {
+    return null;
+  }
+  return determineDownloadMode(row.contentType, row.bitRate);
 }

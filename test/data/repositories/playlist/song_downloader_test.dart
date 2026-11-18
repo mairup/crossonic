@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
@@ -22,6 +23,7 @@ import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart'
@@ -132,6 +134,9 @@ void main() {
       subsonicRepo: repo,
       keyValue: keyValue,
       favorites: favorites,
+      // no database behind this downloader: the local format cache is stubbed
+      // off, so these tests exercise the server path
+      localFormat: (id) async => null,
     );
   });
 
@@ -674,6 +679,8 @@ void main() {
         subsonicRepo: repo,
         keyValue: keyValue,
         favorites: favorites,
+        // no database: the local format cache is stubbed off
+        localFormat: (id) async => null,
       );
     });
 
@@ -699,6 +706,9 @@ void main() {
         expect(uri!.path, '/rest/download', reason: id);
         expect(uri.queryParameters['format'], isNull, reason: id);
         expect(uri.queryParameters['maxBitRate'], isNull, reason: id);
+        // 'best' is the same request for every source, so the URL is built
+        // without reading the metadata at all
+        verifyNever(() => repo.getSong(id));
       }
     });
 
@@ -759,5 +769,164 @@ void main() {
       expect(mp3Uri!.path, '/rest/stream');
       expect(mp3Uri.queryParameters['format'], 'mp3');
     });
+  });
+
+  group('the sync format from the local cache', () {
+    // the playlist and favorites sync store contentType and bitRate for every
+    // song the app has seen; the sync must decide the format from that cache
+    // and ask the server only for a song it has never seen
+    late db.Database localDb;
+    late KeyValueRepository localKeyValue;
+
+    setUp(() async {
+      localDb = db.Database(NativeDatabase.memory());
+      localKeyValue = KeyValueRepository(database: localDb);
+    });
+
+    tearDown(() async {
+      await localDb.close();
+    });
+
+    Future<void> cacheSong(
+      String id, {
+      String? contentType,
+      int? bitRate,
+    }) => localDb.managers.songTable.create(
+      (o) => o(
+        id: id,
+        coverId: '',
+        title: id,
+        displayArtist: '',
+        updated: DateTime.now(),
+        contentType: Value(contentType),
+        bitRate: Value(bitRate),
+      ),
+    );
+
+    SongDownloader cached({
+      Future<bool> Function(DownloadTask)? enqueue,
+    }) => SongDownloader(
+      db: localDb,
+      auth: auth,
+      subsonic: subsonic,
+      subsonicRepo: repo,
+      keyValue: localKeyValue,
+      favorites: favorites,
+      enqueue: enqueue,
+    );
+
+    test(
+      'a cached flac row is served as the transcode, with no metadata call',
+      () async {
+        await cacheSong('flac1', contentType: 'audio/flac', bitRate: 900);
+        final uri = await cached().downloadUriFor('flac1');
+        expect(uri!.path, '/rest/stream');
+        expect(uri.queryParameters['id'], 'flac1');
+        expect(uri.queryParameters['format'], 'mp3');
+        expect(uri.queryParameters['maxBitRate'], '320');
+        // the format came from the cache: the server was never asked
+        verifyNever(() => repo.getSong('flac1'));
+      },
+    );
+
+    test(
+      'a cached mp3 row is served as its own bytes, with no metadata call',
+      () async {
+        await cacheSong('mp31', contentType: 'audio/mpeg', bitRate: 192);
+        final uri = await cached().downloadUriFor('mp31');
+        expect(uri!.path, '/rest/download');
+        expect(uri.queryParameters['format'], isNull);
+        verifyNever(() => repo.getSong('mp31'));
+      },
+    );
+
+    test('a song the app has not cached falls back to the server', () async {
+      when(
+        () => repo.getSong('new1'),
+      ).thenAnswer(
+        (_) async => Result.ok(makeSong('new1', contentType: 'audio/opus', bitRate: 128)),
+      );
+      final uri = await cached().downloadUriFor('new1');
+      expect(uri!.path, '/rest/stream');
+      expect(uri.queryParameters['format'], 'mp3');
+      verify(() => repo.getSong('new1')).called(1);
+    });
+
+    test('a cached row without a content type is not trusted', () async {
+      await cacheSong('op1');
+      when(
+        () => repo.getSong('op1'),
+      ).thenAnswer(
+        (_) async => Result.ok(makeSong('op1', contentType: 'audio/opus', bitRate: 128)),
+      );
+      final uri = await cached().downloadUriFor('op1');
+      expect(uri!.path, '/rest/stream');
+      verify(() => repo.getSong('op1')).called(1);
+    });
+
+    test('the queue enqueues the transcode for a cached flac song', () async {
+      await cacheSong('flac1', contentType: 'audio/flac', bitRate: 900);
+      final urls = <String>[];
+      final dl = cached(
+        enqueue: (task) async {
+          urls.add(task.url);
+          return true;
+        },
+      );
+
+      final result = await dl.toggleDownload(
+        makeSong('flac1', contentType: 'audio/flac', bitRate: 900),
+      );
+
+      expect(result, isA<Ok>());
+      final url = Uri.parse(urls.single);
+      expect(url.path, '/rest/stream');
+      expect(url.queryParameters['format'], 'mp3');
+      expect(url.queryParameters['maxBitRate'], '320');
+      // the queue got the transcode URL from the cache, in one request
+      expect(urls, hasLength(1));
+      verifyNever(() => repo.getSong('flac1'));
+    });
+
+    test(
+      'an explicit chooser format is served by the chooser path, not the cache',
+      () async {
+        // the single-file download keeps its own format: a cached row must not
+        // change what the FLAC choice asks for
+        await cacheSong('flac1', contentType: 'audio/flac', bitRate: 900);
+        final song = makeSong(
+          'flac1',
+          contentType: 'audio/flac',
+          bitRate: 900,
+          suffix: 'flac',
+        );
+        final dl = cached();
+
+        final flac = await dl.downloadUriFor(
+          'flac1',
+          choice: downloadChoices(song).first,
+        );
+        expect(flac!.path, '/rest/download');
+        final mp3 = await dl.downloadUriFor(
+          'flac1',
+          choice: downloadChoices(song).last,
+        );
+        expect(mp3!.path, '/rest/stream');
+        expect(mp3.queryParameters['format'], 'mp3');
+      },
+    );
+
+    test(
+      'best quality takes the original bytes without reading any metadata',
+      () async {
+        await cacheSong('flac1', contentType: 'audio/flac', bitRate: 900);
+        final dl = cached();
+        await dl.setSyncQuality(SyncQuality.best);
+
+        final uri = await dl.downloadUriFor('flac1');
+        expect(uri!.path, '/rest/download');
+        verifyNever(() => repo.getSong('flac1'));
+      },
+    );
   });
 }
