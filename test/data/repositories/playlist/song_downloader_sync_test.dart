@@ -31,11 +31,6 @@ class MockSubsonicAuth extends Mock implements SubsonicAuth {}
 
 class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
-/// The state API a native surface subscribes to: the global favorites sync
-/// toggle, the per-item saved status, and the background sync progress. The
-/// progress must always agree with [SongDownloader.offlineSongIds], the set
-/// the next update enqueues, so the settings display cannot show a library
-/// the downloader does not act on.
 Song makeSong(
   String id, {
   String? contentType,
@@ -69,6 +64,12 @@ Song makeSong(
     );
 
 void main() {
+  // The state API a native surface subscribes to: the global favorites sync
+  // toggle, the per-item saved status, and the background sync progress. The
+  // progress must always agree with [SongDownloader.offlineSongIds], the set
+  // the next update enqueues, so the settings display cannot show a library
+  // the downloader does not act on.
+
   setUpAll(() {
     registerFallbackValue(MockSubsonicAuth());
     registerFallbackValue(
@@ -278,6 +279,24 @@ void main() {
       expect(result, isA<Err>());
       final progress = await downloader.syncProgress();
       expect(progress.total, 0);
+      expect(progress.active, isFalse);
+    });
+
+    test('a status entry for a song that left the library is not counted', () async {
+      final downloader = enqueueing();
+      await downloader.toggleDownload(
+        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+      );
+
+      // the row is the library membership; deleting it leaves the status map
+      // holding an entry the next update prunes
+      await database.managers.songDownloadTable
+          .filter((f) => f.songId('mp31'))
+          .delete();
+
+      final progress = await downloader.syncProgress();
+      expect(progress.total, 0);
+      expect(progress.queued, 0);
       expect(progress.active, isFalse);
     });
   });

@@ -54,10 +54,9 @@ class SyncProgress {
   final int queued;
   final int downloading;
 
-  /// Songs that are in the library but not on disk yet. Clamped: the status
-  /// map can briefly hold entries for songs that just left the library, and
-  /// the next [SongDownloader.update] deletes their files.
-  int get remaining => total > downloaded ? total - downloaded : 0;
+  /// Songs that are in the library but not on disk yet. The counts are taken
+  /// over the library only, so this is never negative.
+  int get remaining => total - downloaded;
 
   /// True while any song is queued or transferring.
   bool get active => queued > 0 || downloading > 0;
@@ -366,20 +365,22 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     return songIds;
   }
 
-  /// Snapshot of the background sync for the settings status display: the size
-  /// of the offline library, the files already on disk, and the transfers
-  /// queued or in flight. The per-item counts come from the same map the row
-  /// indicators read, the total from [offlineSongIds], so the snapshot always
-  /// agrees with what [update] would enqueue. A browser has no offline
-  /// library, so it reports an empty progress.
+  /// Snapshot of the background sync for the settings status display. The
+  /// counts are taken over the library [offlineSongIds] returns, so the
+  /// snapshot always agrees with what [update] would enqueue; status entries
+  /// for songs that left the library (pruned by the next update) are not
+  /// counted. A browser reports an empty progress.
   Future<SyncProgress> syncProgress() async {
     if (kIsWeb) return const SyncProgress();
-    final total = (await offlineSongIds()).length;
+    final library = await offlineSongIds();
     var downloaded = 0;
     var queued = 0;
     var downloading = 0;
-    for (final status in _downloadStatus.values) {
-      switch (status) {
+    for (final entry in _downloadStatus.entries) {
+      if (!library.contains(entry.key)) {
+        continue;
+      }
+      switch (entry.value) {
         case DownloadStatus.downloaded:
           downloaded++;
         case DownloadStatus.enqueued:
@@ -391,7 +392,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       }
     }
     return SyncProgress(
-      total: total,
+      total: library.length,
       downloaded: downloaded,
       queued: queued,
       downloading: downloading,
