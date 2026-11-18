@@ -314,6 +314,32 @@ void main() {
     expect(downloader.isDownloaded('mp31'), isFalse);
   });
 
+  // What the player asks before it decides between a local file and the
+  // stream: only a completed transfer is offline playback. A queued song has
+  // no file yet, so it must keep streaming instead of opening a path that
+  // does not exist.
+  test('a song that is only enqueued is not available offline yet', () async {
+    final downloader = enqueueing();
+
+    await downloader.toggleDownload(
+      makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+    );
+
+    expect(downloader.isEnqueued('mp31'), isTrue);
+    expect(downloader.isDownloaded('mp31'), isFalse);
+    expect(downloader.getPath('mp31'), isNull);
+    final progress = await downloader.syncProgress();
+    expect(progress.downloaded, 0);
+    expect(progress.remaining, 1);
+  });
+
+  test('a song outside the offline library has no local file', () async {
+    final downloader = makeDownloader();
+
+    expect(downloader.isDownloaded('mp31'), isFalse);
+    expect(downloader.getPath('mp31'), isNull);
+  });
+
   test('notifies listeners when the sync setting changes', () async {
     final downloader = makeDownloader();
     var changes = 0;

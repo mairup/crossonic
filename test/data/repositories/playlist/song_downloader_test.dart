@@ -308,6 +308,52 @@ void main() {
       expect(tempDir.listSync().toList(), isEmpty);
     });
 
+    // Regression guard for the existing single-file download: the sync
+    // quality governs the offline library only. With 'best' selected, a
+    // single save must still request the format its own choice names — the
+    // default choice of a FLAC source is the mp3 transcode, not the original.
+    test('the sync quality does not change what a single save requests', () async {
+      final song = makeSong(
+        'flac1',
+        contentType: 'audio/flac',
+        bitRate: 900,
+        title: 'Song',
+        displayArtist: 'Artist',
+        suffix: 'flac',
+      );
+      when(() => repo.getSong('flac1')).thenAnswer((_) async => Result.ok(song));
+      final requests = <Uri>[];
+      final dl = SongDownloader(
+        db: MockDatabase(),
+        auth: auth,
+        subsonic: subsonic,
+        subsonicRepo: repo,
+        keyValue: keyValue,
+        favorites: favorites,
+        localFormat: (id) async => null,
+        client: MockClient((request) async {
+          requests.add(request.url);
+          return http.Response.bytes([1, 2, 3], 200);
+        }),
+        saveBytes:
+            ({
+              required String filename,
+              required String mimeType,
+              required Uint8List bytes,
+            }) async => const Result<String>.ok('/fake/Artist - Song.mp3'),
+      );
+      when(() => keyValue.store<String>(any(), any())).thenAnswer((_) async {});
+      await dl.setSyncQuality(SyncQuality.best);
+
+      final result = await dl.downloadToFile(song);
+
+      expect(result, isA<Ok<String>>());
+      expect(requests, hasLength(1));
+      expect(requests.single.path, '/rest/stream');
+      expect(requests.single.queryParameters['format'], 'mp3');
+      expect(requests.single.queryParameters['maxBitRate'], '320');
+    });
+
     test('a cancelled dialog reports the cancel and leaves no temp file', () async {
       final song = makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192);
       when(() => repo.getSong('mp31')).thenAnswer((_) async => Result.ok(song));
@@ -744,6 +790,94 @@ void main() {
       );
     });
 
+    // The stored value is what the next start (init) resolves. The name is the
+    // persisted contract: renaming an enum value silently resets every client
+    // to the default, and coming back as the wrong policy re-downloads the
+    // whole offline library.
+    test('the stored value round-trips to the quality it names', () async {
+      await downloader.setSyncQuality(SyncQuality.best);
+      expect(
+        SongDownloader.syncQualityFromStored(
+          await keyValue.loadString(SongDownloader.syncQualityKey),
+        ),
+        SyncQuality.best,
+      );
+
+      await downloader.setSyncQuality(SyncQuality.compressed);
+      expect(
+        SongDownloader.syncQualityFromStored(
+          await keyValue.loadString(SongDownloader.syncQualityKey),
+        ),
+        SyncQuality.compressed,
+      );
+      // the enum names are the stored strings, not a second spelling
+      expect(SyncQuality.values.map((q) => q.name), ['best', 'compressed']);
+    });
+
+    test('an absent setting falls back to the compressed default', () {
+      expect(SongDownloader.syncQualityFromStored(null), SyncQuality.compressed);
+      expect(SyncQuality.compressed, SongDownloader.defaultSyncQuality);
+    });
+
+    test('a setting this build does not know falls back to the default', () {
+      // a newer version may have stored a policy this build has no rule for;
+      // startup must not throw and the library must not be re-fetched into a
+      // format nobody picked
+      expect(
+        SongDownloader.syncQualityFromStored('lossless'),
+        SongDownloader.defaultSyncQuality,
+      );
+      expect(
+        SongDownloader.syncQualityFromStored(''),
+        SongDownloader.defaultSyncQuality,
+      );
+    });
+
+    test('a repeated pick writes nothing and notifies nothing', () async {
+      final store = MockKeyValueStore();
+      final dl = SongDownloader(
+        db: MockDatabase(),
+        auth: auth,
+        subsonic: subsonic,
+        subsonicRepo: repo,
+        keyValue: store,
+        favorites: favorites,
+        localFormat: (id) async => null,
+      );
+      var changes = 0;
+      dl.addListener(() => changes++);
+
+      // the default is compressed: picking it again must not re-run the sync
+      final result = await dl.setSyncQuality(SyncQuality.compressed);
+
+      expect(result, isA<Ok>());
+      expect(changes, 0);
+      verifyNever(() => store.store<String>(any(), any()));
+    });
+
+    test('a failed setting write is reported and keeps the current policy', () async {
+      final store = MockKeyValueStore();
+      when(() => store.store<String>(any(), any())).thenAnswer(
+        (_) async => throw Exception('disk full'),
+      );
+      final dl = SongDownloader(
+        db: MockDatabase(),
+        auth: auth,
+        subsonic: subsonic,
+        subsonicRepo: repo,
+        keyValue: store,
+        favorites: favorites,
+        localFormat: (id) async => null,
+      );
+
+      final result = await dl.setSyncQuality(SyncQuality.best);
+
+      expect(result, isA<Err>());
+      // nothing was stored, so the in-memory policy must not claim it was,
+      // or the next sync re-fetches into a policy the next start forgets
+      expect(dl.syncQuality, SongDownloader.defaultSyncQuality);
+    });
+
     test('saving a single file is unaffected by the sync quality setting', () async {
       // the explicit chooser path is the single-file download and keeps its
       // own format; the sync setting must not change it
@@ -885,6 +1019,30 @@ void main() {
       expect(url.queryParameters['maxBitRate'], '320');
       // the queue got the transcode URL from the cache, in one request
       expect(urls, hasLength(1));
+      verifyNever(() => repo.getSong('flac1'));
+    });
+
+    test('the queue enqueues the original file in best quality', () async {
+      await cacheSong('flac1', contentType: 'audio/flac', bitRate: 900);
+      final urls = <String>[];
+      final dl = cached(
+        enqueue: (task) async {
+          urls.add(task.url);
+          return true;
+        },
+      );
+      await dl.setSyncQuality(SyncQuality.best);
+
+      final result = await dl.toggleDownload(
+        makeSong('flac1', contentType: 'audio/flac', bitRate: 900),
+      );
+
+      expect(result, isA<Ok>());
+      final url = Uri.parse(urls.single);
+      // 'best' keeps the server's original file even for a cached flac row
+      expect(url.path, '/rest/download');
+      expect(url.queryParameters['format'], isNull);
+      expect(url.queryParameters['maxBitRate'], isNull);
       verifyNever(() => repo.getSong('flac1'));
     });
 

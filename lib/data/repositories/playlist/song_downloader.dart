@@ -86,6 +86,16 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// existing clients and their downloaded files keep behaving the same.
   static const defaultSyncQuality = SyncQuality.compressed;
 
+  /// Resolves the stored quality setting. An absent key means the default; a
+  /// value this build does not know (one a newer version wrote, or a corrupted
+  /// store) falls back to the default too, so an unknown policy neither breaks
+  /// startup nor stores songs in a format nobody picked.
+  static SyncQuality syncQualityFromStored(String? stored) =>
+      SyncQuality.values.firstWhere(
+        (quality) => quality.name == stored,
+        orElse: () => defaultSyncQuality,
+      );
+
   final db.Database _db;
   final AuthRepository _auth;
   final SubsonicService _subsonic;
@@ -146,8 +156,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     Log.debug("initializing song downloader...");
     _downloadFavorites =
         await _keyValue.loadBool(favoritesDownloadKey) ?? false;
-    _syncQuality = SyncQuality.values.byName(
-      await _keyValue.loadString(syncQualityKey) ?? defaultSyncQuality.name,
+    _syncQuality = syncQualityFromStored(
+      await _keyValue.loadString(syncQualityKey),
     );
     final applicationSupport = await getApplicationSupportDirectory();
     _dir = path.join(applicationSupport.path, "downloaded_songs");
