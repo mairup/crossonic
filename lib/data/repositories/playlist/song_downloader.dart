@@ -62,11 +62,28 @@ class SyncProgress {
   bool get active => queued > 0 || downloading > 0;
 }
 
+/// The format songs in the offline library are stored in. [best] keeps the
+/// highest quality the server has (the original file). [compressed] stores the
+/// server's mp3 transcode: an mp3 source keeps its own bytes, every other
+/// source is transcoded to mp3 at the 320 kbps ceiling the server clamps to.
+/// This is the policy behind the "Best available quality" / "Compressed MP3"
+/// toggle in the sync settings.
+enum SyncQuality { best, compressed }
+
 class SongDownloader extends ChangeNotifier implements LocalSongSource {
   static const _taskGroup = "song_download";
 
   /// Key the "keep every favorite song offline" setting is stored under.
   static const favoritesDownloadKey = "favorites.download";
+
+  /// Key the offline-library storage quality is stored under. The UI toggle in
+  /// the sync settings writes the same key; it is the API contract between the
+  /// settings page and the sync logic.
+  static const syncQualityKey = "sync.quality";
+
+  /// The default quality: the format the sync flow has always stored, so
+  /// existing clients and their downloaded files keep behaving the same.
+  static const defaultSyncQuality = SyncQuality.compressed;
 
   final db.Database _db;
   final AuthRepository _auth;
@@ -111,6 +128,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     Log.debug("initializing song downloader...");
     _downloadFavorites =
         await _keyValue.loadBool(favoritesDownloadKey) ?? false;
+    _syncQuality = SyncQuality.values.byName(
+      await _keyValue.loadString(syncQualityKey) ?? defaultSyncQuality.name,
+    );
     final applicationSupport = await getApplicationSupportDirectory();
     _dir = path.join(applicationSupport.path, "downloaded_songs");
     final dir = await Directory(_dir!).create(recursive: true);
@@ -218,21 +238,38 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           .map((r) => r.task),
     );
 
+    // the format each stored task asked the server for, keyed by song id; a
+    // file is only kept if its format is the one the current setting wants
+    final formatById = {
+      for (final r in records) r.taskId: downloadFormatKeyOfUri(
+        Uri.parse(r.task.url),
+      ),
+    };
+
     final dir = await Directory(_dir!).create(recursive: true);
 
-    await dir.list().forEach((f) {
+    for (final f in await dir.list().toList()) {
       final id = path.basename(f.path);
       if (songIds.contains(id)) {
-        songIds.remove(id);
-        _downloadStatus[id] = DownloadStatus.downloaded;
-        Log.trace("found downloaded file for song $id");
+        if (await _formatMatches(formatById[id], id)) {
+          songIds.remove(id);
+          _downloadStatus[id] = DownloadStatus.downloaded;
+          Log.trace("found downloaded file for song $id");
+        } else {
+          // the file is in the format the setting no longer asks for: drop it
+          // and its record, and leave the id in songIds so it is re-fetched
+          File(f.path).delete();
+          FileDownloader().database.deleteRecordWithId(id);
+          _downloadStatus.remove(id);
+          Log.debug("re-fetching song $id in the selected format");
+        }
       } else {
         File(f.path).delete();
         FileDownloader().database.deleteRecordWithId(id);
         _downloadStatus.remove(id);
         Log.debug("deleted downloaded file for song $id");
       }
-    });
+    }
 
     for (final id in songIds.toList()) {
       final record = await FileDownloader().database.recordForId(id);
@@ -288,6 +325,30 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           .map((i) => MapEntry(i.$2, DownloadStatus.enqueued)),
     );
     _updating = false;
+  }
+
+  SyncQuality _syncQuality = defaultSyncQuality;
+
+  /// The format the offline library stores songs in. The sync flow and the
+  /// per-song download read this; the settings toggle writes it through
+  /// [setSyncQuality].
+  SyncQuality get syncQuality => _syncQuality;
+
+  /// Sets the offline-library storage quality. Changing it re-runs the sync:
+  /// files already stored in the old format are re-fetched in the new one, so
+  /// the offline library ends up in the format the user asked for.
+  Future<Result<void>> setSyncQuality(SyncQuality quality) async {
+    if (kIsWeb) return const Result.ok(null);
+    if (_syncQuality == quality) return const Result.ok(null);
+    try {
+      await _keyValue.store(syncQualityKey, quality.name);
+    } on Exception catch (e) {
+      return Result.error(e);
+    }
+    _syncQuality = quality;
+    notifyListeners();
+    update(true);
+    return const Result.ok(null);
   }
 
   bool _downloadFavorites = false;
@@ -511,12 +572,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     super.dispose();
   }
 
-  /// Builds the download URL for a song. An mp3 source is fetched as the
-  /// original file; every other source is transcoded server-side to mp3 at
-  /// 320 kbps (the highest the server produces on the fly), so a saved file is
-  /// never a format a player cannot open. When [choice] is given the URL is
-  /// built straight from its mode and params, with no metadata round-trip.
-  /// Returns null when the song metadata can't be resolved from the server.
+  /// Builds the download URL for a song. The format follows the current
+  /// [syncQuality]: [SyncQuality.best] fetches the original file, the highest
+  /// quality the server has; [SyncQuality.compressed] keeps the existing rule,
+  /// where an mp3 source is fetched as its own bytes and every other source is
+  /// transcoded server-side to mp3 at 320 kbps (the highest the server
+  /// produces on the fly), so a saved file is never a format a player cannot
+  /// open. When [choice] is given the URL is built straight from its mode and
+  /// params, with no metadata round-trip. Returns null when the song metadata
+  /// can't be resolved from the server.
   Future<Uri?> downloadUriFor(String id, {DownloadChoice? choice}) async {
     if (choice != null) {
       return _downloadUri(id, choice.mode, choice.params);
@@ -529,12 +593,33 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       case Ok():
     }
     final song = result.value;
-    final fmt = determineDownloadMode(
+    final fmt = _syncDownloadMode(song);
+    return _downloadUri(id, fmt.mode, fmt.params);
+  }
+
+  /// The request for [song] under the current [syncQuality]. 'best' is the
+  /// original bytes; 'compressed' is the existing format rule. Pure.
+  ({DownloadMode mode, Map<String, String> params}) _syncDownloadMode(Song song) {
+    if (_syncQuality == SyncQuality.best) {
+      return (mode: DownloadMode.plain, params: <String, String>{});
+    }
+    return determineDownloadMode(
       song.contentType,
       song.bitRate,
       suffix: song.suffix,
     );
-    return _downloadUri(id, fmt.mode, fmt.params);
+  }
+
+  /// Whether the bytes a stored task produced match the format the current
+  /// [syncQuality] asks for. The format is read from the task URL, not from
+  /// its signature, so this compares the format, not the auth fields. A task
+  /// whose format can't be read, or a song whose metadata is unavailable this
+  /// round, is left in place: the file is not re-fetched on a guess.
+  Future<bool> _formatMatches(String? storedKey, String id) async {
+    if (storedKey == null) return true;
+    final uri = await downloadUriFor(id);
+    if (uri == null) return true;
+    return downloadFormatKeyOfUri(uri) == storedKey;
   }
 
   /// Builds the transfer URL for [id] in [mode] with [params], signed for the

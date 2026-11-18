@@ -112,6 +112,52 @@ void main() {
     });
   });
 
+  group('download format key', () {
+    test('a plain request is the original file', () {
+      expect(
+        downloadFormatKey(mode: DownloadMode.plain, params: const {}),
+        'original',
+      );
+    });
+
+    test('a transcode is named by its codec and ceiling', () {
+      expect(
+        downloadFormatKey(
+          mode: DownloadMode.stream,
+          params: const {'format': 'mp3', 'maxBitRate': '320'},
+        ),
+        'transcode:mp3:320',
+      );
+    });
+
+    test('a stored download url is read as the original, ignoring auth', () {
+      final uri = Uri.parse(
+        'http://music.example:4533/rest/download?id=abc&u=mai&t=1&s=9f&token=xyz',
+      );
+      expect(downloadFormatKeyOfUri(uri), 'original');
+    });
+
+    test('a stored stream url is read as its transcode, ignoring auth', () {
+      final uri = Uri.parse(
+        'http://music.example:4533/rest/stream?id=abc&format=mp3'
+        '&maxBitRate=320&u=mai&t=1&s=9f&token=xyz',
+      );
+      expect(downloadFormatKeyOfUri(uri), 'transcode:mp3:320');
+    });
+
+    test('the key agrees between a request and the url it builds', () {
+      final params = {'format': 'mp3', 'maxBitRate': '320'};
+      final built = Uri(
+        path: '/rest/stream',
+        queryParameters: {'id': 'abc', ...params, 'token': 'xyz'},
+      );
+      expect(
+        downloadFormatKeyOfUri(built),
+        downloadFormatKey(mode: DownloadMode.stream, params: params),
+      );
+    });
+  });
+
   group('isFlacSource', () {
     test('recognizes flac content types and suffixes', () {
       expect(isFlacSource('audio/flac', null), isTrue);

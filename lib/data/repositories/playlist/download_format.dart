@@ -55,3 +55,24 @@ bool isMp3Source(String? contentType, String? suffix) {
     params: {'format': 'mp3', 'maxBitRate': '320'},
   );
 }
+
+/// The format a request asks the server to produce, stripped of the auth fields
+/// that change between requests. This is what identifies the bytes a stored
+/// download task produces, so a format change is detected by comparing this key
+/// and not a signed URL. A plain request is the original file; a stream request
+/// is named by the codec and the bit-rate ceiling it asks for.
+String downloadFormatKey({
+  required DownloadMode mode,
+  required Map<String, String> params,
+}) {
+  if (mode == DownloadMode.plain) return 'original';
+  return 'transcode:${params['format'] ?? ''}:${params['maxBitRate'] ?? ''}';
+}
+
+/// The format a stored task URL asked for, read from its path and transcode
+/// params. A `/rest/download` URL is the original bytes; a `/rest/stream` URL
+/// is the transcode it names. The signature fields are not part of the format.
+String downloadFormatKeyOfUri(Uri uri) {
+  if (!uri.path.contains('/stream')) return 'original';
+  return 'transcode:${uri.queryParameters['format'] ?? ''}:${uri.queryParameters['maxBitRate'] ?? ''}';
+}

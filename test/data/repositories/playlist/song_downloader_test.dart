@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
@@ -653,6 +654,110 @@ void main() {
       );
       expect(result, isA<Ok>());
       expect(await memoryDb.managers.songDownloadTable.get(), hasLength(1));
+    });
+  });
+
+  group('the sync quality setting', () {
+    late db.Database keyValueDb;
+    late KeyValueRepository keyValue;
+    late SongDownloader downloader;
+
+    setUp(() async {
+      keyValueDb = db.Database(NativeDatabase.memory());
+      keyValue = KeyValueRepository(database: keyValueDb);
+      // a real key-value store: setSyncQuality writes through to it, so the
+      // persistence is the real thing, not a mock
+      downloader = SongDownloader(
+        db: MockDatabase(),
+        auth: auth,
+        subsonic: subsonic,
+        subsonicRepo: repo,
+        keyValue: keyValue,
+        favorites: favorites,
+      );
+    });
+
+    tearDown(() async {
+      await keyValueDb.close();
+    });
+
+    test('the default is compressed, the format the sync flow always stored', () {
+      expect(downloader.syncQuality, SyncQuality.compressed);
+    });
+
+    test('best quality fetches the original file for every source', () async {
+      await downloader.setSyncQuality(SyncQuality.best);
+      for (final (id, type, rate) in [
+        ('flac1', 'audio/flac', 900),
+        ('mp31', 'audio/mpeg', 192),
+        ('opus1', 'audio/opus', 128),
+      ]) {
+        when(
+          () => repo.getSong(id),
+        ).thenAnswer((_) async => Result.ok(makeSong(id, contentType: type, bitRate: rate)));
+        final uri = await downloader.downloadUriFor(id);
+        expect(uri!.path, '/rest/download', reason: id);
+        expect(uri.queryParameters['format'], isNull, reason: id);
+        expect(uri.queryParameters['maxBitRate'], isNull, reason: id);
+      }
+    });
+
+    test('compressed quality keeps the existing format rule', () async {
+      await downloader.setSyncQuality(SyncQuality.compressed);
+
+      when(
+        () => repo.getSong('flac1'),
+      ).thenAnswer(
+        (_) async => Result.ok(makeSong('flac1', contentType: 'audio/flac', bitRate: 900)),
+      );
+      final flac = await downloader.downloadUriFor('flac1');
+      expect(flac!.path, '/rest/stream');
+      expect(flac.queryParameters['format'], 'mp3');
+      expect(flac.queryParameters['maxBitRate'], '320');
+
+      when(
+        () => repo.getSong('mp31'),
+      ).thenAnswer(
+        (_) async => Result.ok(makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192)),
+      );
+      final mp3 = await downloader.downloadUriFor('mp31');
+      expect(mp3!.path, '/rest/download');
+      expect(mp3.queryParameters['format'], isNull);
+    });
+
+    test('setting the quality persists it and updates the in-memory value', () async {
+      await downloader.setSyncQuality(SyncQuality.best);
+      expect(downloader.syncQuality, SyncQuality.best);
+      expect(
+        await keyValue.loadString(SongDownloader.syncQualityKey),
+        'best',
+      );
+    });
+
+    test('saving a single file is unaffected by the sync quality setting', () async {
+      // the explicit chooser path is the single-file download and keeps its
+      // own format; the sync setting must not change it
+      await downloader.setSyncQuality(SyncQuality.best);
+      final song = makeSong(
+        'flac1',
+        contentType: 'audio/flac',
+        bitRate: 900,
+        suffix: 'flac',
+      );
+      when(() => repo.getSong('flac1')).thenAnswer((_) async => Result.ok(song));
+      // the FLAC choice still requests the original, the mp3 choice the
+      // transcode: downloadUriFor honours an explicit choice, not the setting
+      final flacUri = await downloader.downloadUriFor(
+        'flac1',
+        choice: downloadChoices(song).first,
+      );
+      expect(flacUri!.path, '/rest/download');
+      final mp3Uri = await downloader.downloadUriFor(
+        'flac1',
+        choice: downloadChoices(song).last,
+      );
+      expect(mp3Uri!.path, '/rest/stream');
+      expect(mp3Uri.queryParameters['format'], 'mp3');
     });
   });
 }
