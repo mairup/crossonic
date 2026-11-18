@@ -34,6 +34,11 @@ void main() {
         .thenAnswer((_) async => const Result.ok(null));
     when(() => downloader.setFavoritesDownload(any()))
         .thenAnswer((_) async => const Result.ok(null));
+    // the view model refreshes the progress on every notification, so the
+    // mock must answer that call like the real downloader does
+    when(
+      () => downloader.syncProgress(),
+    ).thenAnswer((_) async => const SyncProgress());
   });
 
   SyncViewModel buildViewModel() => SyncViewModel(downloader: downloader);
@@ -166,6 +171,111 @@ void main() {
 
       expect(vm.favoritesDownload, isTrue);
       expect(notified, isTrue);
+      vm.dispose();
+    });
+  });
+
+  group('progress and status', () {
+    Future<SyncViewModel> buildWith(SyncProgress progress) async {
+      when(() => downloader.syncProgress()).thenAnswer((_) async => progress);
+      final vm = buildViewModel();
+      // the view model reads the progress asynchronously; give it the turn
+      await Future<void>.delayed(Duration.zero);
+      return vm;
+    }
+
+    test('an empty library shows no status', () async {
+      final vm = await buildWith(const SyncProgress());
+
+      expect(vm.status, SyncStatus.hidden);
+      vm.dispose();
+    });
+
+    test('a song in flight is syncing and names the target', () async {
+      final vm = await buildWith(
+        const SyncProgress(
+          total: 47,
+          downloaded: 12,
+          downloading: 1,
+          target: (title: 'Childhood', artist: 'Radiohead'),
+        ),
+      );
+
+      expect(vm.status, SyncStatus.syncing);
+      expect(vm.progress.target!.title, 'Childhood');
+      vm.dispose();
+    });
+
+    test('a queued task that can run is syncing', () async {
+      final vm = await buildWith(
+        const SyncProgress(total: 10, queued: 3),
+      );
+
+      expect(vm.status, SyncStatus.syncing);
+      vm.dispose();
+    });
+
+    test('every queued task paused shows paused', () async {
+      final vm = await buildWith(
+        const SyncProgress(total: 10, queued: 3, paused: 3),
+      );
+
+      expect(vm.status, SyncStatus.paused);
+      vm.dispose();
+    });
+
+    test('missing songs with nothing queued show paused', () async {
+      final vm = await buildWith(const SyncProgress(total: 10, downloaded: 4));
+
+      expect(vm.status, SyncStatus.paused);
+      vm.dispose();
+    });
+
+    test('a full library shows complete', () async {
+      final vm = await buildWith(const SyncProgress(total: 10, downloaded: 10));
+
+      expect(vm.status, SyncStatus.complete);
+      vm.dispose();
+    });
+
+    test('a progress change re-reads and notifies', () async {
+      final vm = buildViewModel();
+      final listener =
+          verify(
+                () => downloader.addListener(captureAny()),
+              ).captured.single
+              as void Function();
+
+      var notified = false;
+      vm.addListener(() => notified = true);
+      when(
+        () => downloader.syncProgress(),
+      ).thenAnswer(
+        (_) async => const SyncProgress(total: 5, downloaded: 2, queued: 3),
+      );
+      listener();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(vm.progress.total, 5);
+      expect(vm.progress.downloaded, 2);
+      expect(notified, isTrue);
+      vm.dispose();
+    });
+
+    test('an unchanged progress notifies nothing', () async {
+      final vm = buildViewModel();
+      final listener =
+          verify(
+                () => downloader.addListener(captureAny()),
+              ).captured.single
+              as void Function();
+
+      var notified = false;
+      vm.addListener(() => notified = true);
+      listener();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(notified, isFalse);
       vm.dispose();
     });
   });

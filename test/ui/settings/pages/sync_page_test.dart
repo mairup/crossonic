@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/
  */
 
+import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -13,9 +14,11 @@ import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
+import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/ui/settings/pages/sync_page.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +30,8 @@ class MockAuthRepository extends Mock implements AuthRepository {}
 class MockSubsonicService extends Mock implements SubsonicService {}
 
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
+
+class MockSubsonicAuth extends Mock implements SubsonicAuth {}
 
 class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
@@ -40,13 +45,46 @@ class MockSongDownloader extends Mock implements SongDownloader {}
 void main() {
   late db.Database database;
   late KeyValueRepository keyValue;
+  late MockAuthRepository auth;
+  late MockSubsonicService subsonic;
   late MockSubsonicRepository subsonicRepo;
   late SongDownloader downloader;
+
+  setUpAll(() {
+    registerFallbackValue(MockSubsonicAuth());
+    registerFallbackValue(
+      Connection(
+        baseUri: Uri.parse("http://music.example:4533"),
+        auth: MockSubsonicAuth(),
+        supportsPost: false,
+      ),
+    );
+    registerFallbackValue(<String, Iterable<String>>{});
+  });
 
   setUp(() async {
     database = db.Database(NativeDatabase.memory());
     keyValue = KeyValueRepository(database: database);
+    auth = MockAuthRepository();
+    subsonic = MockSubsonicService();
     subsonicRepo = MockSubsonicRepository();
+    when(() => auth.con).thenReturn(
+      Connection(
+        baseUri: Uri.parse("http://music.example:4533"),
+        auth: MockSubsonicAuth(),
+        supportsPost: false,
+      ),
+    );
+    // generateQuery passes the requested parameters through unchanged
+    when(
+      () => subsonic.generateQuery(
+        any(),
+        any(),
+        constantSalt: any(named: 'constantSalt'),
+      ),
+    ).thenAnswer(
+      (i) => i.positionalArguments[0] as Map<String, Iterable<String>>,
+    );
     // enabling the favorites sync fetches the starred songs first, so the
     // metadata to download exists
     when(
@@ -54,8 +92,8 @@ void main() {
     ).thenAnswer((_) async => const Result.ok(<Song>[]));
     downloader = SongDownloader(
       db: database,
-      auth: MockAuthRepository(),
-      subsonic: MockSubsonicService(),
+      auth: auth,
+      subsonic: subsonic,
       subsonicRepo: subsonicRepo,
       keyValue: keyValue,
       favorites: MockFavoritesRepository(),
@@ -65,6 +103,47 @@ void main() {
   tearDown(() async {
     await database.close();
   });
+
+  /// A real downloader for the settings display tests. The sync pass itself
+  /// needs the platform plugin, so the tests drive the queue through
+  /// [SongDownloader.taskStatusUpdate], the callback the platform reports.
+  SongDownloader makeDownloader({FavoritesRepository? favorites}) =>
+      SongDownloader(
+        db: database,
+        auth: auth,
+        subsonic: subsonic,
+        subsonicRepo: subsonicRepo,
+        keyValue: keyValue,
+        favorites: favorites ?? MockFavoritesRepository(),
+      );
+
+  /// A song the sync can resolve a format for from its cached row, so the
+  /// sync pass never asks the mock server for metadata.
+  Future<void> addSong(
+    String id, {
+    String title = 'Song',
+    String artist = 'Artist',
+  }) => database.managers.songTable.create(
+    (o) => o(
+      id: id,
+      coverId: "",
+      title: title,
+      displayArtist: artist,
+      contentType: const Value("audio/mpeg"),
+      bitRate: const Value(192),
+      updated: DateTime.now(),
+    ),
+  );
+
+  /// The task the platform reports for a song: the task id is the song id,
+  /// as the sync builds it.
+  DownloadTask taskFor(String id) =>
+      DownloadTask(
+        group: "song_download",
+        url: "http://music.example:4533/rest/download?id=$id",
+        filename: id,
+        taskId: id,
+      );
 
   Future<void> pumpPage(WidgetTester tester, SongDownloader source) {
     return tester.pumpWidget(
@@ -199,17 +278,131 @@ void main() {
     );
   });
 
+  group('background sync status', () {
+    /// The acceptance path: star songs, turn the sync on, and the page must
+    /// show what the background sync is doing. The sync pass itself needs the
+    /// plugin, so the queueing is reported the way the platform reports it:
+    /// one task status update per song.
+    Future<SongDownloader> enableWith(
+      WidgetTester tester,
+      List<String> ids,
+    ) async {
+      for (final id in ids) {
+        await addSong(id, title: 'Song $id', artist: 'Artist $id');
+      }
+      final favoritesRepository = FavoritesRepository(
+        auth: auth,
+        subsonic: subsonic,
+        database: database,
+      );
+      final source = makeDownloader(favorites: favoritesRepository);
+      for (final id in ids) {
+        favoritesRepository.update(FavoriteType.song, id, DateTime.now());
+      }
+      await tester.pump();
+      await pumpPage(tester, source);
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      for (final id in ids) {
+        source.taskStatusUpdate(
+          TaskStatusUpdate(taskFor(id), TaskStatus.enqueued),
+        );
+      }
+      await tester.pumpAndSettle();
+      return source;
+    }
+
+    testWidgets('enabling the sync shows the queued work as background activity', (
+      tester,
+    ) async {
+      await enableWith(tester, ['fav1', 'fav2']);
+
+      expect(find.text('Background sync'), findsOneWidget);
+      expect(find.text('Syncing 0 of 2 songs'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('the status names the song in flight', (tester) async {
+      final source = await enableWith(tester, ['fav1', 'fav2']);
+
+      source.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('fav1'), TaskStatus.running),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Syncing 0 of 2 songs'), findsOneWidget);
+      expect(find.text('Now: Song fav1 - Artist fav1'), findsOneWidget);
+    });
+
+    testWidgets('a paused queue shows the sync as paused', (tester) async {
+      final source = await enableWith(tester, ['fav1', 'fav2']);
+
+      for (final id in ['fav1', 'fav2']) {
+        source.taskStatusUpdate(
+          TaskStatusUpdate(taskFor(id), TaskStatus.paused),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Sync paused - 2 songs not downloaded yet'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the status shows the library complete when the transfers end', (
+      tester,
+    ) async {
+      final source = await enableWith(tester, ['fav1', 'fav2']);
+
+      for (final id in ['fav1', 'fav2']) {
+        source.taskStatusUpdate(
+          TaskStatusUpdate(taskFor(id), TaskStatus.complete),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      expect(find.text('All 2 songs saved offline'), findsOneWidget);
+      expect(find.textContaining('Syncing'), findsNothing);
+    });
+
+    testWidgets('a failed transfer shows the failure line', (tester) async {
+      final source = await enableWith(tester, ['fav1', 'fav2']);
+
+      source.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('fav1'), TaskStatus.failed),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('1 song failed. It will be tried again later.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an empty library shows no status section', (tester) async {
+      await pumpPage(tester, downloader);
+
+      expect(find.text('Background sync'), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+  });
+
   testWidgets('a browser shows no quality toggle', (tester) async {
     final browser = MockSongDownloader();
     when(() => browser.localSyncSupported).thenReturn(false);
     when(() => browser.syncQuality).thenReturn(SyncQuality.compressed);
     when(() => browser.downloadFavorites).thenReturn(false);
+    when(
+      () => browser.syncProgress(),
+    ).thenAnswer((_) async => const SyncProgress());
 
     await pumpPage(tester, browser);
 
     expect(find.text('Quality of synced songs'), findsNothing);
     expect(find.text('Keep favorite songs offline'), findsNothing);
     expect(find.byType(SwitchListTile), findsNothing);
+    expect(find.text('Background sync'), findsNothing);
     expect(find.textContaining('no offline library'), findsOneWidget);
   });
 }

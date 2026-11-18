@@ -40,20 +40,33 @@ enum DownloadStatus { none, enqueued, downloading, downloaded }
 /// Snapshot of the background sync, for the settings status display.
 /// [total] is the number of songs in the offline library, [downloaded] the
 /// files already on disk, [queued] and [downloading] the transfers waiting
-/// and in flight. A browser has no offline library, so it reports an empty
-/// progress and [SongDownloader.localSyncSupported] is false there.
+/// and in flight, [paused] the queued transfers that cannot run right now
+/// (the wifi requirement), [failed] the songs whose last transfer the server
+/// refused and which are in the retry cooldown, and [target] the song
+/// currently transferring, named from the metadata the sync cached. A browser
+/// has no offline library, so it reports an empty progress and
+/// [SongDownloader.localSyncSupported] is false there.
 class SyncProgress {
   const SyncProgress({
     this.total = 0,
     this.downloaded = 0,
     this.queued = 0,
     this.downloading = 0,
+    this.paused = 0,
+    this.failed = 0,
+    this.target,
   });
 
   final int total;
   final int downloaded;
   final int queued;
   final int downloading;
+  final int paused;
+  final int failed;
+
+  /// The song in flight, for the display to name. Null when nothing is
+  /// transferring, or when the song's metadata row is not cached.
+  final ({String title, String artist})? target;
 
   /// Songs that are in the library but not on disk yet. The counts are taken
   /// over the library only, so this is never negative.
@@ -126,6 +139,12 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
   final Map<String, DownloadStatus> _downloadStatus = {};
 
+  /// Queued tasks the platform cannot transfer right now (the wifi
+  /// requirement is not met). A paused task is still queued, so it stays
+  /// [DownloadStatus.enqueued]; this set is what tells the two apart for the
+  /// settings display.
+  final Set<String> _paused = {};
+
   SongDownloader({
     required this._db,
     required this._auth,
@@ -186,27 +205,27 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           )
           .toList(),
     );
-    _downloadStatus.addEntries(
-      (await _db.managers.downloadTask
-              .filter(
-                (f) =>
-                    f.group(_taskGroup) &
-                    f.type(DownloaderStorage.typeRecord) &
-                    f.status.isIn([
-                      TaskStatus.enqueued.name,
-                      TaskStatus.running.name,
-                    ]),
-              )
-              .get())
-          .map(
-            (t) => MapEntry(
-              t.taskId,
-              t.status == TaskStatus.running.name
-                  ? DownloadStatus.downloading
-                  : DownloadStatus.enqueued,
-            ),
-          ),
-    );
+    for (final t in await _db.managers.downloadTask
+        .filter(
+          (f) =>
+              f.group(_taskGroup) &
+              f.type(DownloaderStorage.typeRecord) &
+              f.status.isIn([
+                TaskStatus.enqueued.name,
+                TaskStatus.running.name,
+                TaskStatus.paused.name,
+              ]),
+        )
+        .get()) {
+      if (t.status == TaskStatus.running.name) {
+        _downloadStatus[t.taskId] = DownloadStatus.downloading;
+      } else {
+        _downloadStatus[t.taskId] = DownloadStatus.enqueued;
+        if (t.status == TaskStatus.paused.name) {
+          _paused.add(t.taskId);
+        }
+      }
+    }
     notifyListeners();
   }
 
@@ -471,6 +490,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     var downloaded = 0;
     var queued = 0;
     var downloading = 0;
+    var paused = 0;
+    String? inFlight;
     for (final entry in _downloadStatus.entries) {
       if (!library.contains(entry.key)) {
         continue;
@@ -480,29 +501,55 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           downloaded++;
         case DownloadStatus.enqueued:
           queued++;
+          if (_paused.contains(entry.key)) {
+            paused++;
+          }
         case DownloadStatus.downloading:
           downloading++;
+          // any song in flight names the target; the display shows one
+          inFlight ??= entry.key;
         case DownloadStatus.none:
           break;
       }
     }
+    final now = DateTime.now();
+    final failed = library.where((id) => _failures.active(id, now)).length;
     return SyncProgress(
       total: library.length,
       downloaded: downloaded,
       queued: queued,
       downloading: downloading,
+      paused: paused,
+      failed: failed,
+      target: await _targetFor(inFlight),
     );
+  }
+
+  /// The song the display names as the current download, from the metadata
+  /// the sync already cached in the `song` table. A song whose row is missing
+  /// has no display name, so the progress counts stand alone.
+  Future<({String title, String artist})?> _targetFor(String? id) async {
+    if (id == null) return null;
+    final row = await _db.managers.songTable
+        .filter((f) => f.id(id))
+        .getSingleOrNull();
+    if (row == null) return null;
+    return (title: row.title, artist: row.displayArtist);
   }
 
   void _statusCallback(TaskStatusUpdate status) {
     final previousStatus = _downloadStatus[status.task.taskId];
+    final wasPaused = _paused.contains(status.task.taskId);
     switch (status.status) {
       case TaskStatus.enqueued:
+        _paused.remove(status.task.taskId);
         _downloadStatus[status.task.taskId] = DownloadStatus.enqueued;
       case TaskStatus.running:
+        _paused.remove(status.task.taskId);
         _downloadStatus[status.task.taskId] = DownloadStatus.downloading;
       case TaskStatus.complete:
         // a success ends any cooldown: the next failure starts a fresh window
+        _paused.remove(status.task.taskId);
         _failures.clear(status.task.taskId);
         _downloadStatus[status.task.taskId] = DownloadStatus.downloaded;
       case TaskStatus.notFound || TaskStatus.failed || TaskStatus.canceled:
@@ -511,17 +558,37 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         if (status.status != TaskStatus.canceled) {
           _failures.mark(status.task.taskId);
         }
+        _paused.remove(status.task.taskId);
         // a failed transcode must not leave a partial file behind;
         // download files are keyed by taskId
         _deletePartialFile(status.task.taskId);
         _downloadStatus.remove(status.task.taskId);
       case TaskStatus.waitingToRetry || TaskStatus.paused:
+        // a paused task stays queued, so the sync pass sees it as pending;
+        // the paused set marks the ones the platform cannot run right now,
+        // which is the state the settings display reports as paused
+        if (status.status == TaskStatus.paused) {
+          _paused.add(status.task.taskId);
+        } else {
+          _paused.remove(status.task.taskId);
+        }
         _downloadStatus[status.task.taskId] = DownloadStatus.enqueued;
     }
-    if (previousStatus != _downloadStatus[status.task.taskId]) {
+    // a pause keeps the song queued, so the status value alone does not show
+    // the change; the paused set is part of the state the display reads
+    if (
+      previousStatus != _downloadStatus[status.task.taskId] ||
+      wasPaused != _paused.contains(status.task.taskId)
+    ) {
       notifyListeners();
     }
   }
+
+  /// The seam the tests drive the registered FileDownloader callback through:
+  /// a task status update is the only source of the paused state, and no
+  /// widget test loads the plugin.
+  @visibleForTesting
+  void taskStatusUpdate(TaskStatusUpdate update) => _statusCallback(update);
 
   void _deletePartialFile(String taskId) {
     if (_dir == null) return;
@@ -604,6 +671,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     } catch (_) {}
     Log.trace("clearing download status");
     _downloadStatus.clear();
+    _paused.clear();
     // the library is gone, so nothing has failed; a fresh library starts
     // with every song eligible again
     _failures.clearAll();

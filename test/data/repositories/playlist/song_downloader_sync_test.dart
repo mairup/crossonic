@@ -145,6 +145,28 @@ void main() {
     ),
   );
 
+  /// A song the display can name, the way the favorites sync stores it.
+  Future<void> addNamedSong(String id, String title, String artist) =>
+      database.managers.songTable.create(
+        (o) => o(
+          id: id,
+          coverId: "",
+          title: title,
+          displayArtist: artist,
+          updated: DateTime.now(),
+        ),
+      );
+
+  /// The task the platform reports for a song: the task id is the song id,
+  /// as the sync builds it.
+  DownloadTask taskFor(String id) =>
+      DownloadTask(
+        group: "song_download",
+        url: "http://music.example:4533/rest/download?id=$id",
+        filename: id,
+        taskId: id,
+      );
+
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
   /// Writes a favorite the way the favorites view model does: the repository
@@ -298,6 +320,100 @@ void main() {
       expect(progress.total, 0);
       expect(progress.queued, 0);
       expect(progress.active, isFalse);
+    });
+
+    test('a paused task counts as paused, and running clears it', () async {
+      final downloader = enqueueing();
+      await downloader.toggleDownload(
+        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+      );
+
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('mp31'), TaskStatus.paused),
+      );
+
+      final paused = await downloader.syncProgress();
+      expect(paused.queued, 1);
+      expect(paused.paused, 1);
+      expect(paused.active, isTrue);
+
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('mp31'), TaskStatus.running),
+      );
+
+      final running = await downloader.syncProgress();
+      expect(running.paused, 0);
+      expect(running.downloading, 1);
+    });
+
+    test('a failed transfer counts as failed and leaves the queue', () async {
+      final downloader = enqueueing();
+      await downloader.toggleDownload(
+        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+      );
+
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('mp31'), TaskStatus.failed),
+      );
+
+      final progress = await downloader.syncProgress();
+      expect(progress.total, 1);
+      expect(progress.queued, 0);
+      expect(progress.failed, 1);
+      expect(progress.remaining, 1);
+    });
+
+    test('a success clears the failure count', () async {
+      final downloader = enqueueing();
+      await downloader.toggleDownload(
+        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+      );
+
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('mp31'), TaskStatus.failed),
+      );
+      // the same song retried and served: the cooldown ends
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('mp31'), TaskStatus.running),
+      );
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('mp31'), TaskStatus.complete),
+      );
+
+      final progress = await downloader.syncProgress();
+      expect(progress.downloaded, 1);
+      expect(progress.failed, 0);
+    });
+
+    test('the target names the song in flight from the cached row', () async {
+      await addNamedSong('mp31', 'Childhood', 'Radiohead');
+      final downloader = enqueueing();
+      await downloader.toggleDownload(
+        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+      );
+
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('mp31'), TaskStatus.running),
+      );
+
+      final progress = await downloader.syncProgress();
+      expect(progress.downloading, 1);
+      expect(progress.target, (title: 'Childhood', artist: 'Radiohead'));
+    });
+
+    test('a song whose row is not cached has no target', () async {
+      final downloader = enqueueing();
+      await downloader.toggleDownload(
+        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+      );
+
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(taskFor('mp31'), TaskStatus.running),
+      );
+
+      final progress = await downloader.syncProgress();
+      expect(progress.downloading, 1);
+      expect(progress.target, isNull);
     });
   });
 

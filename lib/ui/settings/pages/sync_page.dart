@@ -79,6 +79,7 @@ class _SyncPageState extends State<SyncPage> {
               ),
             );
           }
+          final progress = _viewModel.progress;
           return SingleChildScrollView(
             padding: const EdgeInsets.all(8),
             child: Column(
@@ -97,6 +98,42 @@ class _SyncPageState extends State<SyncPage> {
                   value: _viewModel.favoritesDownload,
                   onChanged: (value) => _setFavoritesDownload(context, value),
                 ),
+                if (_viewModel.status != SyncStatus.hidden) ...[
+                  const SectionHeader(text: "Background sync"),
+                  Text(
+                    switch (_viewModel.status) {
+                      SyncStatus.hidden => "",
+                      SyncStatus.syncing =>
+                        "Syncing ${progress.downloaded} of ${progress.total} songs",
+                      SyncStatus.paused =>
+                        "Sync paused - ${progress.remaining} songs not downloaded yet",
+                      SyncStatus.complete =>
+                        "All ${progress.total} songs saved offline",
+                    },
+                    style: helpStyle,
+                  ),
+                  LinearProgressIndicator(
+                    value: progress.downloaded / progress.total,
+                  ),
+                  // the song in flight, named from the metadata the sync
+                  // cached; a song whose row is missing has no name to show
+                  if (progress.target != null)
+                    Text(
+                      "Now: ${[progress.target!.title, progress.target!.artist]
+                              .where((s) => s.isNotEmpty)
+                              .join(' - ')}",
+                      style: helpStyle,
+                    ),
+                  if (progress.failed > 0)
+                    Text(
+                      switch (progress.failed) {
+                        1 => "1 song failed. It will be tried again later.",
+                        _ =>
+                          "${progress.failed} songs failed. They will be tried again later.",
+                      },
+                      style: helpStyle,
+                    ),
+                ],
                 const SectionHeader(text: "Sync quality"),
                 DropdownMenu<SyncQuality>(
                   onSelected: (value) async {
