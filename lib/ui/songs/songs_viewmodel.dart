@@ -32,26 +32,11 @@ class SongsViewModel extends ChangeNotifier {
 
   bool get supportsAllMode => _subsonic.supports.emptySearchString;
 
-  bool _download = false;
-
-  /// Whether every favorite song is kept in the offline library. It belongs to
-  /// the favorites list as a whole, like a downloaded playlist.
-  bool get download => _download;
-
   bool _offline = false;
 
   /// The favorites list is drawn from the local offline library because the
   /// server could not be reached. Same state the playlists list reports.
   bool get offline => _offline;
-
-  Future<Result<void>> toggleDownload() =>
-      _songDownloader.setFavoritesDownload(!_download);
-
-  void _onDownloaderChanged() {
-    if (_download == _songDownloader.downloadFavorites) return;
-    _download = _songDownloader.downloadFavorites;
-    notifyListeners();
-  }
 
   SongsPageMode _mode = SongsPageMode.random;
 
@@ -103,8 +88,6 @@ class SongsViewModel extends ChangeNotifier {
       );
     }
     this.mode = mode;
-    _download = _songDownloader.downloadFavorites;
-    _songDownloader.addListener(_onDownloaderChanged);
     _musicFolderSub = musicFolders.debounced.listen((event) {
       refresh(keepSeed: true);
     });
@@ -119,8 +102,6 @@ class SongsViewModel extends ChangeNotifier {
     required this._genre,
   }) : _initialSeed = null {
     _mode = SongsPageMode.genre;
-    _download = _songDownloader.downloadFavorites;
-    _songDownloader.addListener(_onDownloaderChanged);
     refresh();
     _musicFolderSub = musicFolders.debounced.listen((event) {
       refresh(keepSeed: true);
@@ -269,7 +250,6 @@ class SongsViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _musicFolderSub?.cancel();
-    _songDownloader.removeListener(_onDownloaderChanged);
     super.dispose();
   }
 }

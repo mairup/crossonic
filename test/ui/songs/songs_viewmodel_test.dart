@@ -101,7 +101,6 @@ void main() {
     songRepository = MockSongRepository();
     debounced = StreamController<void>.broadcast();
 
-    when(() => songDownloader.downloadFavorites).thenReturn(false);
     when(() => songRepository.localFavoriteSongs())
         .thenAnswer((_) async => <Song>[]);
 
@@ -901,58 +900,6 @@ void main() {
           seed: any(named: 'seed'),
         ),
       );
-    });
-  });
-
-  group('favorites download', () {
-    test('exposes the downloader setting', () async {
-      when(() => songDownloader.downloadFavorites).thenReturn(true);
-      final vm = buildViewModel(mode: SongsPageMode.favorites);
-      await Future.delayed(Duration.zero);
-
-      expect(vm.download, isTrue);
-    });
-
-    test('toggleDownload turns the setting on', () async {
-      when(
-        () => songDownloader.setFavoritesDownload(any()),
-      ).thenAnswer((_) async => const Result.ok(null));
-      final vm = buildViewModel(mode: SongsPageMode.favorites);
-      await Future.delayed(Duration.zero);
-
-      expect(await vm.toggleDownload(), isA<Ok>());
-      verify(() => songDownloader.setFavoritesDownload(true)).called(1);
-    });
-
-    test('toggleDownload turns the setting off when it is on', () async {
-      when(() => songDownloader.downloadFavorites).thenReturn(true);
-      when(
-        () => songDownloader.setFavoritesDownload(any()),
-      ).thenAnswer((_) async => const Result.ok(null));
-      final vm = buildViewModel(mode: SongsPageMode.favorites);
-      await Future.delayed(Duration.zero);
-
-      await vm.toggleDownload();
-
-      verify(() => songDownloader.setFavoritesDownload(false)).called(1);
-    });
-
-    test('notifies when the downloader setting changes', () async {
-      final vm = buildViewModel(mode: SongsPageMode.favorites);
-      await Future.delayed(Duration.zero);
-      final listener =
-          verify(
-                () => songDownloader.addListener(captureAny()),
-              ).captured.single
-              as void Function();
-
-      var notified = false;
-      vm.addListener(() => notified = true);
-      when(() => songDownloader.downloadFavorites).thenReturn(true);
-      listener();
-
-      expect(vm.download, isTrue);
-      expect(notified, isTrue);
     });
   });
 }

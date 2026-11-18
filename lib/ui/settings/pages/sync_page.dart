@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/ui/common/dialogs/confirmation.dart';
 import 'package:crossonic/ui/common/section_header.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
 import 'package:crossonic/utils/result_toast.dart';
@@ -37,6 +38,27 @@ class _SyncPageState extends State<SyncPage> {
     super.dispose();
   }
 
+  /// Turning the favorites sync off deletes the files of songs that are only
+  /// in the offline library because they are favorites, so it asks first; on
+  /// then downloads every favorite song and asks nothing.
+  Future<void> _setFavoritesDownload(BuildContext context, bool download) async {
+    if (!download) {
+      final confirmed = await ConfirmationDialog.showYesNo(
+        context,
+        message:
+            "You won't be able to play your favorite songs offline anymore.",
+      );
+      if (!(confirmed ?? false) || !context.mounted) return;
+    }
+    final result = await _viewModel.setFavoritesDownload(download);
+    if (!context.mounted) return;
+    toastResult(
+      context,
+      result,
+      successMsg: download ? "Scheduling downloads…" : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -57,12 +79,24 @@ class _SyncPageState extends State<SyncPage> {
               ),
             );
           }
-          return Padding(
+          return SingleChildScrollView(
             padding: const EdgeInsets.all(8),
             child: Column(
               spacing: 12,
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const SectionHeader(text: "Favorite songs"),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text("Keep favorite songs offline"),
+                  subtitle: Text(
+                    "Downloads every song you star and keeps it on this device. A song you unstar is removed from the offline library again.",
+                    style: helpStyle,
+                  ),
+                  value: _viewModel.favoritesDownload,
+                  onChanged: (value) => _setFavoritesDownload(context, value),
+                ),
                 const SectionHeader(text: "Sync quality"),
                 DropdownMenu<SyncQuality>(
                   onSelected: (value) async {

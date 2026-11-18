@@ -28,8 +28,11 @@ void main() {
   setUp(() {
     downloader = MockSongDownloader();
     when(() => downloader.syncQuality).thenReturn(SyncQuality.best);
+    when(() => downloader.downloadFavorites).thenReturn(false);
     when(() => downloader.localSyncSupported).thenReturn(true);
     when(() => downloader.setSyncQuality(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+    when(() => downloader.setFavoritesDownload(any()))
         .thenAnswer((_) async => const Result.ok(null));
   });
 
@@ -53,6 +56,15 @@ void main() {
       expect(vm.localSyncSupported, isFalse);
       vm.dispose();
     });
+
+    test('reads the favorites setting the downloader currently keeps', () {
+      when(() => downloader.downloadFavorites).thenReturn(true);
+
+      final vm = buildViewModel();
+
+      expect(vm.favoritesDownload, isTrue);
+      vm.dispose();
+    });
   });
 
   group('updateQuality', () {
@@ -74,6 +86,30 @@ void main() {
       final vm = buildViewModel();
 
       final result = await vm.updateQuality(SyncQuality.best);
+
+      expect(result, isA<Err>());
+      vm.dispose();
+    });
+  });
+
+  group('setFavoritesDownload', () {
+    test('writes through to the downloader', () {
+      final vm = buildViewModel();
+
+      vm.setFavoritesDownload(true);
+
+      verify(() => downloader.setFavoritesDownload(true)).called(1);
+      vm.dispose();
+    });
+
+    test('reports the result the setting write produced', () async {
+      when(() => downloader.setFavoritesDownload(any())).thenAnswer(
+        (_) async => const Result.error(AppException("Setting not saved")),
+      );
+
+      final vm = buildViewModel();
+
+      final result = await vm.setFavoritesDownload(true);
 
       expect(result, isA<Err>());
       vm.dispose();
@@ -112,6 +148,24 @@ void main() {
       listener();
 
       expect(notified, isFalse);
+      vm.dispose();
+    });
+
+    test('re-reads and notifies when the favorites setting changes', () {
+      final vm = buildViewModel();
+      final listener =
+          verify(
+                () => downloader.addListener(captureAny()),
+              ).captured.single
+              as void Function();
+
+      var notified = false;
+      vm.addListener(() => notified = true);
+      when(() => downloader.downloadFavorites).thenReturn(true);
+      listener();
+
+      expect(vm.favoritesDownload, isTrue);
+      expect(notified, isTrue);
       vm.dispose();
     });
   });

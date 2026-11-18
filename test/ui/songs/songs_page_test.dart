@@ -143,12 +143,7 @@ void main() {
     await status.close();
   });
 
-  Widget buildPage({
-    required String mode,
-    required bool webDownload,
-    bool download = false,
-  }) {
-    when(() => songDownloader.downloadFavorites).thenReturn(download);
+  Widget buildPage({required String mode}) {
     return MultiProvider(
       providers: [
         Provider<PlaybackManager>.value(value: playback),
@@ -166,47 +161,11 @@ void main() {
       ],
       child: MaterialApp(
         home: Scaffold(
-          body: SongsPage(mode: mode, webDownload: webDownload),
+          body: SongsPage(mode: mode),
         ),
       ),
     );
   }
-
-  testWidgets("offers the download toggle on the favorites list", (
-    tester,
-  ) async {
-    await tester.pumpWidget(buildPage(mode: "favorites", webDownload: false));
-    await tester.pumpAndSettle();
-
-    expect(find.text("Download"), findsOneWidget);
-  });
-
-  testWidgets("shows the removal action once the list is downloaded", (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      buildPage(mode: "favorites", webDownload: false, download: true),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text("Remove downloads"), findsOneWidget);
-    expect(find.text("Download"), findsNothing);
-  });
-
-  testWidgets("hides the toggle on web", (tester) async {
-    await tester.pumpWidget(buildPage(mode: "favorites", webDownload: true));
-    await tester.pumpAndSettle();
-
-    expect(find.text("Download"), findsNothing);
-    expect(find.text("Remove downloads"), findsNothing);
-  });
-
-  testWidgets("hides the toggle outside the favorites list", (tester) async {
-    await tester.pumpWidget(buildPage(mode: "random", webDownload: false));
-    await tester.pumpAndSettle();
-
-    expect(find.text("Download"), findsNothing);
-  });
 
   testWidgets("renders the downloaded favorites and marks the list offline", (
     tester,
@@ -219,7 +178,7 @@ void main() {
     ).thenAnswer((_) async => [makeSong("1")]);
     when(() => songDownloader.isDownloaded(any())).thenReturn(true);
 
-    await tester.pumpWidget(buildPage(mode: "favorites", webDownload: false));
+    await tester.pumpWidget(buildPage(mode: "favorites"));
     await tester.pumpAndSettle();
 
     expect(find.text("Offline - showing downloaded favorites"), findsOneWidget);
@@ -233,7 +192,7 @@ void main() {
       () => subsonic.getStarredSongs(),
     ).thenAnswer((_) async => Result.ok([makeSong("1")]));
 
-    await tester.pumpWidget(buildPage(mode: "favorites", webDownload: false));
+    await tester.pumpWidget(buildPage(mode: "favorites"));
     await tester.pumpAndSettle();
 
     expect(find.text("Offline - showing downloaded favorites"), findsNothing);
