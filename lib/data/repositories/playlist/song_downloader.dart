@@ -36,6 +36,33 @@ import 'package:path_provider/path_provider.dart';
 
 enum DownloadStatus { none, enqueued, downloading, downloaded }
 
+/// Snapshot of the background sync, for the settings status display.
+/// [total] is the number of songs in the offline library, [downloaded] the
+/// files already on disk, [queued] and [downloading] the transfers waiting
+/// and in flight. A browser has no offline library, so it reports an empty
+/// progress and [SongDownloader.localSyncSupported] is false there.
+class SyncProgress {
+  const SyncProgress({
+    this.total = 0,
+    this.downloaded = 0,
+    this.queued = 0,
+    this.downloading = 0,
+  });
+
+  final int total;
+  final int downloaded;
+  final int queued;
+  final int downloading;
+
+  /// Songs that are in the library but not on disk yet. Clamped: the status
+  /// map can briefly hold entries for songs that just left the library, and
+  /// the next [SongDownloader.update] deletes their files.
+  int get remaining => total > downloaded ? total - downloaded : 0;
+
+  /// True while any song is queued or transferring.
+  bool get active => queued > 0 || downloading > 0;
+}
+
 class SongDownloader extends ChangeNotifier implements LocalSongSource {
   static const _taskGroup = "song_download";
 
@@ -148,6 +175,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
   DownloadStatus getStatus(String songId) =>
       _downloadStatus[songId] ?? DownloadStatus.none;
+
+  /// Local sync exists only on native: the browser has no offline library, it
+  /// hands single files to the platform. Every surface that shows local sync
+  /// state gates on this flag, so the browser renders none of it.
+  bool get localSyncSupported => !kIsWeb;
 
   @override
   String? getPath(String songId) {
@@ -332,6 +364,38 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           .nonNulls,
     );
     return songIds;
+  }
+
+  /// Snapshot of the background sync for the settings status display: the size
+  /// of the offline library, the files already on disk, and the transfers
+  /// queued or in flight. The per-item counts come from the same map the row
+  /// indicators read, the total from [offlineSongIds], so the snapshot always
+  /// agrees with what [update] would enqueue. A browser has no offline
+  /// library, so it reports an empty progress.
+  Future<SyncProgress> syncProgress() async {
+    if (kIsWeb) return const SyncProgress();
+    final total = (await offlineSongIds()).length;
+    var downloaded = 0;
+    var queued = 0;
+    var downloading = 0;
+    for (final status in _downloadStatus.values) {
+      switch (status) {
+        case DownloadStatus.downloaded:
+          downloaded++;
+        case DownloadStatus.enqueued:
+          queued++;
+        case DownloadStatus.downloading:
+          downloading++;
+        case DownloadStatus.none:
+          break;
+      }
+    }
+    return SyncProgress(
+      total: total,
+      downloaded: downloaded,
+      queued: queued,
+      downloading: downloading,
+    );
   }
 
   void _statusCallback(TaskStatusUpdate status) {
