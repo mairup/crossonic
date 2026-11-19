@@ -75,10 +75,16 @@ public class PlaybackService extends MediaLibraryService {
      * Builds the media button preferences of the notification: the favorite
      * toggle first, so it takes a slot of the expanded notification and of the
      * media controls before the stop button.
+     *
+     * <p>The heart has to be one of the predefined {@link CommandButton.ICON_*}
+     * constants: they carry the resource id of a bundled drawable, which the
+     * legacy PlaybackState built for platform and Bluetooth controllers needs.
+     * A raw app drawable passed to {@code Builder} leaves that resource id
+     * unset, and adding the session then fails for every legacy controller.
      */
     @OptIn(markerClass = UnstableApi.class)
     private static ImmutableList<CommandButton> createMediaButtonPreferences(boolean favorite) {
-        final CommandButton favoriteButton = new CommandButton.Builder(favorite ? R.drawable.ic_favorite : R.drawable.ic_favorite_border).
+        final CommandButton favoriteButton = new CommandButton.Builder(favorite ? CommandButton.ICON_HEART_FILLED : CommandButton.ICON_HEART_UNFILLED).
                 setDisplayName(favorite ? "Remove from favorites" : "Add to favorites").
                 setSessionCommand(CUSTOM_COMMAND_TOGGLE_FAVORITE).build();
         final CommandButton stopButton = new CommandButton.Builder(CommandButton.ICON_STOP).
