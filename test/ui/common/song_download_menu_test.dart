@@ -18,6 +18,7 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/ui/common/song_list_item.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_menu_options.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
+import 'package:crossonic/utils/result.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -170,6 +171,11 @@ void main() {
 
     when(() => favorites.isFavorite(any(), any())).thenReturn(false);
     when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
+    // the native row menu gates its sync entry on the downloader and reads the
+    // same status the row indicator renders
+    when(() => downloader.localSyncSupported).thenReturn(true);
+    when(() => downloader.toggleDownload(any()))
+        .thenAnswer((_) async => const Result.ok(null));
     when(() => cover.loadCoverFile(any(), any()))
         .thenAnswer((_) async => throw Exception('no cover'));
   });
@@ -208,12 +214,8 @@ void main() {
     return getNowPlayingMenuOptions(captured!, vm).map((o) => o.title).toList();
   }
 
-  /// The song row's rendered menu option titles.
-  Future<List<String>> songRowTitles(
-    WidgetTester tester,
-    Song song,
-    TargetPlatform platform,
-  ) async {
+  /// Builds the song row with the providers its view model reads.
+  Future<void> pumpSongRow(WidgetTester tester, Song song) async {
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -236,14 +238,26 @@ void main() {
         ),
       ),
     );
+  }
+
+  /// The option titles of the menu that is currently open.
+  List<String> menuTitles() => find
+      .byType(Text)
+      .evaluate()
+      .map((e) => (e.widget as Text).data)
+      .whereType<String>()
+      .toList();
+
+  /// The song row's rendered menu option titles.
+  Future<List<String>> songRowTitles(
+    WidgetTester tester,
+    Song song,
+    TargetPlatform platform,
+  ) async {
+    await pumpSongRow(tester, song);
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
-    return find
-        .byType(Text)
-        .evaluate()
-        .map((e) => (e.widget as Text).data)
-        .whereType<String>()
-        .toList();
+    return menuTitles();
   }
 
   for (final platform in platforms) {
@@ -269,5 +283,89 @@ void main() {
         expectOneDownload(titles, menu: 'song row on $platform');
       });
     });
+
+    testWidgets(
+      'the song row menu labels Sync and Synced from the download state on $platform',
+      (tester) async {
+        await onPlatform(platform, () async {
+          // an unsaved song: the row shows no indicator, the entry asks for
+          // the sync
+          when(() => downloader.getStatus(any()))
+              .thenReturn(DownloadStatus.none);
+          await pumpSongRow(tester, makeSong('s1'));
+          expect(
+            find.byIcon(Icons.download_for_offline_outlined).evaluate(),
+            isEmpty,
+            reason: 'an unsaved row has no indicator before any menu opens',
+          );
+          await tester.tap(find.byIcon(Icons.more_vert));
+          await tester.pumpAndSettle();
+          var titles = menuTitles();
+          expect(
+            titles.contains('Sync'),
+            true,
+            reason: 'an unsaved song offers Sync on $platform',
+          );
+          expect(
+            titles.contains('Synced'),
+            false,
+            reason: 'the label must not claim a saved state',
+          );
+
+          // a saved song: the row keeps exactly one indicator, the menu reads
+          // Synced with the filled icon and adds no second indicator
+          when(() => downloader.getStatus(any()))
+              .thenReturn(DownloadStatus.downloaded);
+          // a fresh tree: the first menu's overlay must not linger into the
+          // next measurement
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpAndSettle();
+          await pumpSongRow(tester, makeSong('s1'));
+          expect(
+            find.byIcon(Icons.download_for_offline_outlined).evaluate().length,
+            1,
+            reason: 'the saved row keeps its single indicator',
+          );
+          await tester.tap(find.byIcon(Icons.more_vert));
+          await tester.pumpAndSettle();
+          titles = menuTitles();
+          expect(
+            titles.contains('Synced'),
+            true,
+            reason: 'a saved song reads Synced on $platform',
+          );
+          expect(titles.contains('Sync'), false);
+          expect(
+            find.byIcon(Icons.download_for_offline).evaluate().length,
+            greaterThan(0),
+            reason: 'the menu marks the state with the filled icon',
+          );
+          expect(
+            find.byIcon(Icons.download_for_offline_outlined).evaluate().length,
+            1,
+            reason: 'the row indicator stays the only visual indicator',
+          );
+        });
+      },
+    );
+
+    testWidgets(
+      "tapping Sync runs the row's own download toggle on $platform",
+      (tester) async {
+        await onPlatform(platform, () async {
+          final song = makeSong('s1');
+          when(() => downloader.getStatus(any()))
+              .thenReturn(DownloadStatus.none);
+
+          await pumpSongRow(tester, song);
+          await tester.tap(find.byIcon(Icons.more_vert));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Sync'));
+          await tester.pumpAndSettle();
+
+          verify(() => downloader.toggleDownload(song)).called(1);
+        });
+      },
+    );
   }
 }

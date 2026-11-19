@@ -9,6 +9,7 @@
 import 'dart:async';
 
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -20,6 +21,7 @@ class ArtistListItemViewModel extends ChangeNotifier {
   final FavoritesRepository _favorites;
   final SubsonicRepository _subsonic;
   final PlaybackManager _playbackManager;
+  final SongDownloader _downloader;
 
   final Artist artist;
 
@@ -30,12 +32,42 @@ class ArtistListItemViewModel extends ChangeNotifier {
   ArtistListItemViewModel({
     required FavoritesRepository favoritesRepository,
     required SubsonicRepository subsonicRepository,
+    required SongDownloader songDownloader,
     required this._playbackManager,
     required this.artist,
   }) : _favorites = favoritesRepository,
-       _subsonic = subsonicRepository {
+       _subsonic = subsonicRepository,
+       _downloader = songDownloader {
     _favorites.addListener(_updateFavoriteStatus);
+    // the collection record is the sync state, and the downloader owns it
+    _downloader.addListener(notifyListeners);
     _updateFavoriteStatus();
+  }
+
+  /// Local sync exists only on native: a browser keeps no offline library, so
+  /// its menus show no sync entry.
+  bool get syncSupported => _downloader.localSyncSupported;
+
+  /// Whether this artist was asked to be kept offline. Its songs join the
+  /// library as the sync works through them; the row indicator stays the only
+  /// per-song visual state.
+  bool get synced =>
+      _downloader.isCollectionSynced(SyncCollectionType.artist, artist.id);
+
+  /// Adds the artist to the offline library, or takes it out. Enabling fetches
+  /// the artist's songs first: the library expands an artist through the `song`
+  /// rows that fetch caches, so an artist whose songs cannot be fetched is not
+  /// added.
+  Future<Result<void>> toggleSync() async {
+    if (!synced) {
+      final songs = await getSongs();
+      switch (songs) {
+        case Err():
+          return Result.error(songs.error);
+        case Ok():
+      }
+    }
+    return _downloader.setCollectionSync(SyncCollectionType.artist, artist.id);
   }
 
   Future<Result<void>> toggleFavorite() async {
@@ -64,6 +96,7 @@ class ArtistListItemViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _favorites.removeListener(_updateFavoriteStatus);
+    _downloader.removeListener(notifyListeners);
     super.dispose();
   }
 

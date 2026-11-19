@@ -74,6 +74,8 @@ void main() {
 
     when(() => favorites.isFavorite(any(), any())).thenReturn(false);
     when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
+    // the sync entry is native-only; pumpItem narrows this per row
+    when(() => downloader.localSyncSupported).thenReturn(true);
     when(() => cover.loadCoverFile(any(), any()))
         .thenAnswer((_) async => throw Exception('no cover'));
   });
@@ -83,6 +85,8 @@ void main() {
     Song song, {
     required bool webDownload,
   }) {
+    // a browser keeps no offline library, so its rows offer no sync entry
+    when(() => downloader.localSyncSupported).thenReturn(!webDownload);
     return tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -168,6 +172,27 @@ void main() {
     await openMenu(tester);
     expect(find.text('Download'), findsOneWidget);
     expect(find.text('Remove download'), findsNothing);
+  });
+
+  testWidgets('a native row offers the sync entry, a browser row does not', (
+    tester,
+  ) async {
+    // native: the downloader owns the offline library, so the entry is there
+    await pumpItem(tester, makeSong('s1'), webDownload: false);
+    await openMenu(tester);
+    expect(find.text('Sync'), findsOneWidget);
+    expect(find.text('Synced'), findsNothing);
+
+    // browser: no offline library, so the entry is absent while the single
+    // Download stays. The gate reads the downloader, which reports no support
+    // on the browser (the row's webDownload flag only mirrors that platform).
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    await pumpItem(tester, makeSong('s1'), webDownload: true);
+    await openMenu(tester);
+    expect(find.text('Sync'), findsNothing);
+    expect(find.text('Synced'), findsNothing);
+    expect(find.text('Download'), findsOneWidget);
   });
 
   testWidgets('web Download saves the file instead of touching the offline '

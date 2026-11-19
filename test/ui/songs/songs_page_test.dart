@@ -113,6 +113,7 @@ void main() {
     when(() => songDownloader.downloadFavorites).thenReturn(false);
     when(() => songDownloader.isDownloaded(any())).thenReturn(false);
     when(() => songDownloader.getStatus(any())).thenReturn(DownloadStatus.none);
+    when(() => songDownloader.localSyncSupported).thenReturn(true);
     when(() => songRepository.localFavoriteSongs())
         .thenAnswer((_) async => <Song>[]);
     when(() => favorites.isFavorite(any(), any())).thenReturn(false);

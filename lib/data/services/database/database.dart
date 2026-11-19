@@ -13,6 +13,7 @@ import 'package:crossonic/data/services/database/converters/log_level_converter.
 import 'package:crossonic/data/services/database/converters/string_list_converter.dart';
 import 'package:crossonic/data/services/database/database.steps.dart';
 import 'package:crossonic/data/services/database/log_interceptor.dart';
+import 'package:crossonic/data/services/database/tables/collection_download.dart';
 import 'package:crossonic/data/services/database/tables/cover_cache.dart';
 import 'package:crossonic/data/services/database/tables/download_task.dart';
 import 'package:crossonic/data/services/database/tables/favorites_table.dart';
@@ -51,13 +52,14 @@ part 'database.g.dart';
     QueueSongTable,
     PriorityQueueSongTable,
     SongDownloadTable,
+    CollectionDownloadTable,
   ],
 )
 class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -154,6 +156,9 @@ class Database extends _$Database {
             },
             from12To13: (m, schema) async {
               await m.createTable(schema.songDownload);
+            },
+            from13To14: (m, schema) async {
+              await m.createTable(schema.collectionDownload);
             },
           ),
         ),

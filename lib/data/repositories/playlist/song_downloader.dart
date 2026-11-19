@@ -84,6 +84,10 @@ class SyncProgress {
 /// toggle in the sync settings.
 enum SyncQuality { best, compressed }
 
+/// The collection kind a sync request names. A synced collection's songs join
+/// the offline library through their cached `song` rows.
+enum SyncCollectionType { album, artist }
+
 class SongDownloader extends ChangeNotifier implements LocalSongSource {
   static const _taskGroup = "song_download";
 
@@ -144,6 +148,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// [DownloadStatus.enqueued]; this set is what tells the two apart for the
   /// settings display.
   final Set<String> _paused = {};
+
+  /// The collections the user asked to keep offline, loaded from
+  /// `collection_download` at [init]. The popup sync button reads this, so a
+  /// restart must not forget a request the files still carry.
+  final Set<(SyncCollectionType, String)> _syncedCollections = {};
 
   SongDownloader({
     required this._db,
@@ -226,6 +235,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         }
       }
     }
+    // the requests survive a restart: a collection the user asked to keep
+    // offline is still in the library after the app comes back
+    _syncedCollections.addAll(
+      (await _db.managers.collectionDownloadTable.get()).map(
+        (r) => (SyncCollectionType.values.byName(r.type), r.id),
+      ),
+    );
     notifyListeners();
   }
 
@@ -440,11 +456,47 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     return const Result.ok(null);
   }
 
+  /// Whether [id] is asked to be kept offline as a collection. This is the
+  /// request, not the state of its files: the collection's songs join the
+  /// library through [offlineSongIds] and their downloads run as the sync
+  /// works through it.
+  bool isCollectionSynced(SyncCollectionType type, String id) =>
+      _syncedCollections.contains((type, id));
+
+  /// Adds a collection (an album, an artist) to the offline library, or takes
+  /// it out. The caller has fetched the collection's songs first: the library
+  /// expands a collection through the `song` rows that fetch cached, and the
+  /// sync resolves each song's format from them without asking the server.
+  /// Removing a collection leaves the songs a downloaded playlist still holds,
+  /// exactly like un-starring a favorite.
+  Future<Result<void>> setCollectionSync(
+    SyncCollectionType type,
+    String id,
+  ) async {
+    if (kIsWeb) return const Result.ok(null);
+    if (_syncedCollections.contains((type, id))) {
+      await _db.managers.collectionDownloadTable
+          .filter((f) => f.id(id) & f.type(type.name))
+          .delete();
+      _syncedCollections.remove((type, id));
+    } else {
+      await _db.managers.collectionDownloadTable.create(
+        (o) => o(id: id, type: type.name, added: DateTime.now()),
+      );
+      _syncedCollections.add((type, id));
+    }
+    notifyListeners();
+    update(true);
+    return const Result.ok(null);
+  }
+
   /// The ids of every song that belongs in the offline library: the tracks of
-  /// downloaded playlists, songs downloaded individually and, while favorites
-  /// download is enabled, every favorite song. [update] enqueues whatever is
-  /// missing from this set and deletes the files of whatever left it, so this
-  /// is the single place a new kind of offline song has to be added.
+  /// downloaded playlists, songs downloaded individually, the songs of every
+  /// collection (album, artist) the user asked to keep offline and, while
+  /// favorites download is enabled, every favorite song. [update] enqueues
+  /// whatever is missing from this set and deletes the files of whatever left
+  /// it, so this is the single place a new kind of offline song has to be
+  /// added.
   Future<Set<String>> offlineSongIds() async {
     final songIds =
         (await (_db.select(_db.playlistSongTable, distinct: true).join([
@@ -466,6 +518,31 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           .toSet(),
     );
 
+    // collections asked to be kept offline. Their songs are the metadata the
+    // app cached when the collection was opened, so this stays a pure read:
+    // an album's songs are the rows of that album, an artist's are the rows
+    // whose artist list names it.
+    final collections = await _db.managers.collectionDownloadTable.get();
+    final albumIds = collections
+        .where((r) => r.type == SyncCollectionType.album.name)
+        .map((r) => r.id)
+        .toList();
+    if (albumIds.isNotEmpty) {
+      songIds.addAll(
+        (await _db.managers.songTable
+                .filter((f) => f.albumId.isIn(albumIds))
+                .get())
+            .map((r) => r.id),
+      );
+    }
+    final artistIds = collections
+        .where((r) => r.type == SyncCollectionType.artist.name)
+        .map((r) => r.id)
+        .toList();
+    if (artistIds.isNotEmpty) {
+      songIds.addAll(await _artistSongIds(artistIds));
+    }
+
     if (!_downloadFavorites) return songIds;
 
     songIds.addAll(
@@ -477,6 +554,22 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           .nonNulls,
     );
     return songIds;
+  }
+
+  /// The songs whose cached artist list contains one of [artistIds]. The
+  /// `artists` column is a JSON array of `{id,name}`, so the match goes through
+  /// sqlite's json1 extension — the same data the row menus render.
+  Future<Set<String>> _artistSongIds(List<String> artistIds) async {
+    final marks = List.generate(artistIds.length, (_) => "?").join(",");
+    final rows = await _db
+        .customSelect(
+          'SELECT s.id AS id FROM song s, json_each(s.artists) AS a '
+          "WHERE json_extract(a.value, '\$.id') IN ($marks)",
+          variables: artistIds.map(Variable.withString).toList(),
+          readsFrom: {_db.songTable},
+        )
+        .get();
+    return rows.map((r) => r.read<String>('id')).toSet();
   }
 
   /// Snapshot of the background sync for the settings status display. The
@@ -672,6 +765,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     Log.trace("clearing download status");
     _downloadStatus.clear();
     _paused.clear();
+    _syncedCollections.clear();
     // the library is gone, so nothing has failed; a fresh library starts
     // with every song eligible again
     _failures.clearAll();

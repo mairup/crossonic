@@ -16,7 +16,9 @@ import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/data/services/database/converters/artist_ref_list_converter.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -414,6 +416,113 @@ void main() {
       final progress = await downloader.syncProgress();
       expect(progress.downloading, 1);
       expect(progress.target, isNull);
+    });
+  });
+
+  group('collection sync', () {
+    /// A song row carrying the album and artist links the offline library
+    /// expands a collection through.
+    Future<void> addCollectionSong(
+      String id, {
+      String? albumId,
+      List<ArtistRef> artists = const [],
+    }) => database.managers.songTable.create(
+      (o) => o(
+        id: id,
+        coverId: "",
+        title: id,
+        displayArtist: "",
+        updated: DateTime.now(),
+        albumId: Value(albumId),
+        artists: Value(artists),
+      ),
+    );
+
+    /// A downloader that can serve every song's metadata and enqueue.
+    SongDownloader collectionDownloader() {
+      when(() => repo.getSong(any())).thenAnswer(
+        (i) async => Result.ok(
+          makeSong(
+            i.positionalArguments[0] as String,
+            contentType: 'audio/mpeg',
+            bitRate: 192,
+          ),
+        ),
+      );
+      return makeDownloader(enqueue: (task) async => true);
+    }
+
+    test('an album sync joins its songs and records the request', () async {
+      await addCollectionSong('s1', albumId: 'alb1');
+      await addCollectionSong('s2', albumId: 'alb2');
+      await addCollectionSong('s3');
+      final downloader = collectionDownloader();
+
+      final result = await downloader.setCollectionSync(
+        SyncCollectionType.album,
+        'alb1',
+      );
+
+      expect(result, isA<Ok>());
+      expect(
+        downloader.isCollectionSynced(SyncCollectionType.album, 'alb1'),
+        isTrue,
+      );
+      final library = await downloader.offlineSongIds();
+      expect(library, contains('s1'));
+      expect(library, isNot(contains('s2')));
+      expect(library, isNot(contains('s3')));
+
+      // the request lives in the table, which init loads back into the set, so
+      // the app comes back to it after a restart
+      final rows = await database.managers.collectionDownloadTable.get();
+      expect(rows.map((r) => r.id), contains('alb1'));
+      expect(rows.single.type, SyncCollectionType.album.name);
+    });
+
+    test('an artist sync matches the songs that name the artist', () async {
+      await addCollectionSong(
+        's1',
+        artists: [ArtistRef(id: 'art1', name: 'One')],
+      );
+      await addCollectionSong(
+        's2',
+        artists: [ArtistRef(id: 'art2', name: 'Two')],
+      );
+      await addCollectionSong(
+        's3',
+        artists: [
+          ArtistRef(id: 'art1', name: 'One'),
+          ArtistRef(id: 'art2', name: 'Two'),
+        ],
+      );
+      final downloader = collectionDownloader();
+
+      await downloader.setCollectionSync(SyncCollectionType.artist, 'art1');
+
+      final library = await downloader.offlineSongIds();
+      expect(library, containsAll(['s1', 's3']));
+      expect(library, isNot(contains('s2')));
+    });
+
+    test('removing a collection drops its songs from the library', () async {
+      await addCollectionSong('s1', albumId: 'alb1');
+      final downloader = collectionDownloader();
+      await downloader.setCollectionSync(SyncCollectionType.album, 'alb1');
+      expect(await downloader.offlineSongIds(), contains('s1'));
+
+      await downloader.setCollectionSync(SyncCollectionType.album, 'alb1');
+
+      expect(
+        downloader.isCollectionSynced(SyncCollectionType.album, 'alb1'),
+        isFalse,
+      );
+      expect(await downloader.offlineSongIds(), isNot(contains('s1')));
+      expect(
+        await database.managers.collectionDownloadTable.get(),
+        isEmpty,
+        reason: 'the request is gone from the table, not just the set',
+      );
     });
   });
 

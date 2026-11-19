@@ -185,6 +185,7 @@ List<SingleChildWidget> _appProviders(
 
   final downloader = MockSongDownloader();
   when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
+  when(() => downloader.localSyncSupported).thenReturn(true);
   when(() => downloader.addListener(any())).thenReturn(null);
   when(() => downloader.removeListener(any())).thenReturn(null);
 

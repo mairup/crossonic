@@ -44,6 +44,14 @@ class SongListItemViewModel extends ChangeNotifier {
     return _downloader?.getStatus(song.id) ?? DownloadStatus.none;
   }
 
+  /// Local sync exists only on native: a browser hands single files to the
+  /// platform and keeps no library, so its menus show no sync entry at all.
+  bool get syncSupported => _downloader?.localSyncSupported ?? false;
+
+  /// Whether this song is on disk. This is the state the row indicator already
+  /// shows, so the menu reads the same source and adds no second indicator.
+  bool get synced => downloadStatus == DownloadStatus.downloaded;
+
   String? _currentSongId;
   PlaybackStatus _playbackStatus = PlaybackStatus.stopped;
 
@@ -64,6 +72,7 @@ class SongListItemViewModel extends ChangeNotifier {
       // saving to disk keeps no state, so only an offline library reports
       // download progress
       _downloader.addListener(_onDownloadStatusChanged);
+      _lastDownloadStatus = downloadStatus;
     }
 
     if (!disablePlaybackStatus) {
@@ -136,6 +145,7 @@ class SongListItemViewModel extends ChangeNotifier {
 
   bool _pendingDownload = false;
   bool _downloadFailed = false;
+  DownloadStatus _lastDownloadStatus = DownloadStatus.none;
 
   Future<Result<void>> toggleDownload() async {
     if (_downloader == null) return const Result.ok(null);
@@ -187,6 +197,12 @@ class SongListItemViewModel extends ChangeNotifier {
     if (_pendingDownload && downloadStatus == DownloadStatus.none) {
       _pendingDownload = false;
       _downloadFailed = true;
+    }
+    // the row indicator and the sync menu label read this status, so a change
+    // reaching the downloader (a file landing, a removal) has to reach the
+    // widget as well
+    if (downloadStatus != _lastDownloadStatus) {
+      _lastDownloadStatus = downloadStatus;
       notifyListeners();
     }
   }

@@ -171,4 +171,20 @@ void main() {
     expect(original!.path, '/rest/download');
     expect(original.queryParameters['format'], isNull);
   });
+
+  test('a collection request is a no-op in the browser', () async {
+    final downloader = makeDownloader();
+
+    final result = await downloader.setCollectionSync(
+      SyncCollectionType.album,
+      'alb1',
+    );
+
+    expect(result, isA<Ok>());
+    expect(
+      downloader.isCollectionSynced(SyncCollectionType.album, 'alb1'),
+      isFalse,
+      reason: 'the browser has no offline library to keep a collection in',
+    );
+  });
 }

@@ -270,6 +270,23 @@ class _SongListItemState extends State<SongListItem> {
                       toastResult(context, result);
                     },
                   ),
+                  // the sync entry is native-only: a browser keeps no offline
+                  // library, so its menu shows nothing. The label follows the
+                  // same state the row indicator already renders, and the
+                  // action is the row's own toggle, so no second indicator is
+                  // added and no second code path exists.
+                  if (viewModel.syncSupported)
+                    ContextMenuOption(
+                      icon: viewModel.synced
+                          ? Icons.download_for_offline
+                          : Icons.download_for_offline_outlined,
+                      title: viewModel.synced ? "Synced" : "Sync",
+                      onSelected: () async {
+                        final result = await viewModel.toggleDownload();
+                        if (!context.mounted) return;
+                        toastResult(context, result);
+                      },
+                    ),
                   ContextMenuOption(
                     icon: Icons.playlist_add,
                     title: "Add to playlist",

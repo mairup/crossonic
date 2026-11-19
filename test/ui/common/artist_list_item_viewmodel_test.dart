@@ -1,6 +1,7 @@
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
@@ -20,6 +21,8 @@ class MockPlaybackManager extends Mock implements PlaybackManager {}
 class MockPlayerManager extends Mock implements PlayerManager {}
 
 class MockQueueManager extends Mock implements QueueManager {}
+
+class MockSongDownloader extends Mock implements SongDownloader {}
 
 Song makeSong(String id) => Song(
       id: id,
@@ -72,6 +75,7 @@ Artist makeArtist({String id = 'art', List<Album>? albums}) => Artist(
 void main() {
   setUpAll(() {
     registerFallbackValue(FavoriteType.album);
+    registerFallbackValue(SyncCollectionType.album);
     registerFallbackValue(const <Song>[]);
     registerFallbackValue(makeAlbum());
     registerFallbackValue(makeArtist());
@@ -83,6 +87,7 @@ void main() {
   late MockPlaybackManager playback;
   late MockPlayerManager player;
   late MockQueueManager queue;
+  late MockSongDownloader downloader;
 
   setUp(() {
     subsonic = MockSubsonicRepository();
@@ -90,6 +95,7 @@ void main() {
     playback = MockPlaybackManager();
     player = MockPlayerManager();
     queue = MockQueueManager();
+    downloader = MockSongDownloader();
 
     when(() => playback.player).thenReturn(player);
     when(() => playback.queue).thenReturn(queue);
@@ -97,12 +103,22 @@ void main() {
     when(() => queue.replace(any(), any())).thenAnswer((_) async {});
     when(() => queue.addAll(any(), any())).thenAnswer((_) async {});
     when(() => favorites.isFavorite(any(), any())).thenReturn(false);
+
+    // the sync entry is gated on the downloader, which owns the collection
+    // record; the default mock is a native platform with nothing synced
+    when(() => downloader.localSyncSupported).thenReturn(true);
+    when(() => downloader.isCollectionSynced(any(), any())).thenReturn(false);
+    when(() => downloader.addListener(any())).thenReturn(null);
+    when(() => downloader.removeListener(any())).thenReturn(null);
+    when(() => downloader.setCollectionSync(any(), any()))
+        .thenAnswer((_) async => const Result.ok(null));
   });
 
   ArtistListItemViewModel buildViewModel({Artist? artist}) =>
       ArtistListItemViewModel(
         favoritesRepository: favorites,
         subsonicRepository: subsonic,
+        songDownloader: downloader,
         playbackManager: playback,
         artist: artist ?? makeArtist(),
       );
@@ -182,6 +198,80 @@ void main() {
       listener();
 
       expect(notified, isFalse);
+    });
+  });
+
+  group('sync', () {
+    test('reads the sync state from the downloader', () {
+      when(() => downloader.isCollectionSynced(any(), any())).thenReturn(true);
+
+      final vm = buildViewModel();
+
+      expect(vm.syncSupported, isTrue);
+      expect(vm.synced, isTrue);
+    });
+
+    test('a browser reports no sync support', () {
+      when(() => downloader.localSyncSupported).thenReturn(false);
+
+      final vm = buildViewModel();
+
+      expect(vm.syncSupported, isFalse);
+    });
+
+    test('enabling fetches the artist songs and records the collection',
+        () async {
+      final songs = [makeSong('a'), makeSong('b')];
+      when(() => subsonic.getArtistSongs(any()))
+          .thenAnswer((_) async => Result.ok([songs]));
+      final vm = buildViewModel();
+
+      final result = await vm.toggleSync();
+
+      expect(result, isA<Ok>());
+      verify(() => subsonic.getArtistSongs(any())).called(1);
+      final recorded = verify(
+        () => downloader.setCollectionSync(captureAny(), captureAny()),
+      ).captured;
+      expect(recorded, [SyncCollectionType.artist, 'art']);
+    });
+
+    test('removing the collection does not fetch songs', () async {
+      when(() => downloader.isCollectionSynced(any(), any())).thenReturn(true);
+      final vm = buildViewModel();
+
+      final result = await vm.toggleSync();
+
+      expect(result, isA<Ok>());
+      verifyNever(() => subsonic.getArtistSongs(any()));
+      verify(() => downloader.setCollectionSync(any(), any())).called(1);
+    });
+
+    test('a collection whose songs cannot be fetched is not added', () async {
+      final failure = Exception('server offline');
+      when(() => subsonic.getArtistSongs(any()))
+          .thenAnswer((_) async => Result.error(failure));
+      final vm = buildViewModel();
+
+      final result = await vm.toggleSync();
+
+      expect((result as Err).error, same(failure));
+      verifyNever(() => downloader.setCollectionSync(any(), any()));
+    });
+
+    test('a downloader change reaches the listeners', () {
+      final vm = buildViewModel();
+      final listener =
+          verify(() => downloader.addListener(captureAny())).captured.single
+              as void Function();
+      var notified = false;
+      vm.addListener(() => notified = true);
+
+      when(() => downloader.isCollectionSynced(any(), any())).thenReturn(true);
+      listener();
+
+      expect(vm.synced, isTrue);
+      expect(notified, isTrue);
     });
   });
 
@@ -370,5 +460,6 @@ void main() {
     vm.dispose();
 
     verify(() => favorites.removeListener(any())).called(1);
+    verify(() => downloader.removeListener(any())).called(1);
   });
 }

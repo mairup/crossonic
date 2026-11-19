@@ -56,8 +56,9 @@ class _AlbumListItemState extends State<AlbumListItem> {
     super.initState();
     viewModel = AlbumListItemViewModel(
       favoritesRepository: context.read(),
-      subsonicRepository: context.read(),
       playbackManager: context.read(),
+      subsonicRepository: context.read(),
+      songDownloader: context.read(),
       album: widget.album,
     );
   }
@@ -172,6 +173,26 @@ class _AlbumListItemState extends State<AlbumListItem> {
                 toastResult(context, result);
               },
             ),
+            // native only: a browser keeps no offline library. The label is the
+            // collection's own sync state, and the row indicator stays the only
+            // per-song visual state, so nothing is duplicated.
+            if (viewModel.syncSupported)
+              ContextMenuOption(
+                icon: viewModel.synced
+                    ? Icons.download_for_offline
+                    : Icons.download_for_offline_outlined,
+                title: viewModel.synced ? "Synced" : "Sync",
+                onSelected: () async {
+                  final wasSynced = viewModel.synced;
+                  final result = await viewModel.toggleSync();
+                  if (!context.mounted) return;
+                  toastResult(
+                    context,
+                    result,
+                    successMsg: wasSynced ? null : "Syncing '${a.name}'…",
+                  );
+                },
+              ),
             ContextMenuOption(
               icon: Icons.playlist_add,
               title: "Add to playlist",
