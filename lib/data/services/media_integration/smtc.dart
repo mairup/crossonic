@@ -28,6 +28,7 @@ class SMTCIntegration implements MediaIntegration {
     required Future<void> Function() onStop,
     required Future<void> Function(double volume) onVolumeChanged,
     required Future<void> Function(bool loop) onLoopChanged,
+    required Future<void> Function() onFavoriteToggled,
     required Future<void> Function() onVolumeUp,
     required Future<void> Function() onVolumeDown,
   }) async {
@@ -91,6 +92,11 @@ class SMTCIntegration implements MediaIntegration {
         ),
       );
     }
+  }
+
+  @override
+  void updateFavorite(bool favorite) {
+    // the SMTC exposes no custom buttons
   }
 
   @override

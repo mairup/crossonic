@@ -22,10 +22,12 @@ import 'package:crossonic/data/repositories/prefetch/queue_prefetcher.dart';
 import 'package:crossonic/data/repositories/settings/replay_gain.dart';
 import 'package:crossonic/data/repositories/settings/settings_repository.dart';
 import 'package:crossonic/data/repositories/settings/transcoding.dart';
+import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
+import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/throttle.dart';
 import 'package:flutter/foundation.dart';
 
@@ -34,6 +36,7 @@ class PlaybackManager {
   final SettingsRepository _settings;
   final SubsonicRepository _subsonic;
   final MethodChannelService _methodChannel;
+  final FavoritesRepository _favorites;
 
   final PlayerManager _player;
 
@@ -60,6 +63,7 @@ class PlaybackManager {
     required AuthRepository authRepository,
     required SettingsRepository settingsRepository,
     required SubsonicRepository subsonicRepository,
+    required FavoritesRepository favoritesRepository,
     required this._integration,
     required this._methodChannel,
     required QueuePrefetcher queuePrefetcher,
@@ -68,6 +72,7 @@ class PlaybackManager {
        _auth = authRepository,
        _settings = settingsRepository,
        _subsonic = subsonicRepository,
+       _favorites = favoritesRepository,
        _transcoding = (
          settingsRepository.transcoding.codec,
          settingsRepository.transcoding.maxBitRate,
@@ -94,10 +99,13 @@ class PlaybackManager {
       onPlayPrev: playPrev,
       onSeek: _player.seek,
       onStop: _player.stop,
+      onFavoriteToggled: _onFavoriteToggled,
       onVolumeChanged: (volume) async => _player.volumeLinear = volume,
       onVolumeUp: () async => _stepVolume(_volumeKeyStep),
       onVolumeDown: () async => _stepVolume(-_volumeKeyStep),
     );
+
+    _favorites.addListener(_onFavoritesChanged);
 
     _queue.looping.listen((loop) {
       _integration.updateLoop(loop);
@@ -115,6 +123,7 @@ class PlaybackManager {
               )
             : null,
       );
+      _updateNotificationFavorite();
     });
 
     _player.advance.listen((_) async {
@@ -256,6 +265,51 @@ class PlaybackManager {
     }
     Log.trace("going back one song in the queue");
     await _queue.skipPrev();
+  }
+
+  /// The favorite state the media notification was last told. It is only
+  /// re-sent when it changes, so a change on another song does not rebuild the
+  /// notification for nothing.
+  bool? _notifiedFavorite;
+
+  void _updateNotificationFavorite() {
+    final current = _queue.current.value;
+    final favorite =
+        current != null && _favorites.isFavorite(FavoriteType.song, current.id);
+    if (_notifiedFavorite == favorite) return;
+    _notifiedFavorite = favorite;
+    _integration.updateFavorite(favorite);
+  }
+
+  void _onFavoritesChanged() {
+    _updateNotificationFavorite();
+  }
+
+  /// Toggles the favorite state of the current song for the favorite action of
+  /// the media notification. The repository notifies its listeners, so an open
+  /// now playing page picks the change up exactly like a press of its own
+  /// favorite button while the notification follows through
+  /// [_onFavoritesChanged].
+  Future<void> _onFavoriteToggled() async {
+    final current = _queue.current.value;
+    if (current == null) return;
+    final favorite = !_favorites.isFavorite(FavoriteType.song, current.id);
+    Log.debug(
+      "setting favorite state of ${current.id} to $favorite from the media notification",
+    );
+    final result = await _favorites.setFavorite(
+      FavoriteType.song,
+      current.id,
+      favorite,
+    );
+    switch (result) {
+      case Ok():
+        break;
+      case Err():
+        Log.warn(
+          "failed to set favorite state of ${current.id} to $favorite: ${result.error}",
+        );
+    }
   }
 
   Future<void> _onCurrentOrNextChanged(

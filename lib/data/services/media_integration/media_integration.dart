@@ -22,6 +22,7 @@ abstract interface class MediaIntegration {
     required Future<void> Function() onStop,
     required Future<void> Function(double volume) onVolumeChanged,
     required Future<void> Function(bool loop) onLoopChanged,
+    required Future<void> Function() onFavoriteToggled,
     required Future<void> Function() onVolumeUp,
     required Future<void> Function() onVolumeDown,
   });
@@ -31,6 +32,10 @@ abstract interface class MediaIntegration {
   void updatePosition(Duration position);
 
   void updateMedia(Song? song, Uri? coverArt);
+
+  /// Updates the favorite action of the media notification to the favorite
+  /// state of the current song. Integrations without such an action ignore it.
+  void updateFavorite(bool favorite);
 
   void updatePlaybackState(PlaybackStatus status);
 

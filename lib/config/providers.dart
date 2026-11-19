@@ -247,6 +247,7 @@ Future<List<SingleChildWidget>> createProviders({
     deviceManager: deviceManager,
     settingsRepository: settings,
     subsonicRepository: subsonicRepository,
+    favoritesRepository: favoritesRepository,
     integration: mediaIntegration,
     methodChannel: methodChannelService,
     queuePrefetcher: queuePrefetcher,

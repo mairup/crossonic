@@ -21,6 +21,7 @@ class NoopIntegration implements MediaIntegration {
     required Future<void> Function() onStop,
     required Future<void> Function(double volume) onVolumeChanged,
     required Future<void> Function(bool loop) onLoopChanged,
+    required Future<void> Function() onFavoriteToggled,
     required Future<void> Function() onVolumeUp,
     required Future<void> Function() onVolumeDown,
   }) async {}
@@ -30,6 +31,9 @@ class NoopIntegration implements MediaIntegration {
 
   @override
   void updateMedia(Song? song, Uri? coverArt) {}
+
+  @override
+  void updateFavorite(bool favorite) {}
 
   @override
   void updatePlaybackState(PlaybackStatus status) {}

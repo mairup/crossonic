@@ -22,6 +22,8 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
+import io.flutter.plugin.common.MethodCall;
+import io.flutter.plugin.common.MethodChannel;
 import org.jspecify.annotations.NonNull;
 
 import java.util.HashMap;
@@ -32,13 +34,14 @@ public class PlaybackService extends MediaLibraryService {
     private MediaLibrarySession mediaSession;
 
     private static final SessionCommand CUSTOM_COMMAND_STOP = new SessionCommand("ACTION_STOP", Bundle.EMPTY);
+    private static final SessionCommand CUSTOM_COMMAND_TOGGLE_FAVORITE = new SessionCommand("ACTION_TOGGLE_FAVORITE", Bundle.EMPTY);
+
+    private boolean favorite = false;
 
     @OptIn(markerClass = UnstableApi.class)
     @Override
     public void onCreate() {
         super.onCreate();
-        final CommandButton stopButton = new CommandButton.Builder(CommandButton.ICON_STOP).
-                setDisplayName("Stop").setSessionCommand(CUSTOM_COMMAND_STOP).build();
 
         final Player player = new CrossonicPlayer(this);
 
@@ -48,7 +51,8 @@ public class PlaybackService extends MediaLibraryService {
         final MediaLibrarySession.Callback callback = new SessionCallback();
         mediaSession = new MediaLibrarySession.Builder(this, player, callback).
                 setSessionActivity(pendingIntent).
-                setMediaButtonPreferences(ImmutableList.of(stopButton)).build();
+                setMediaButtonPreferences(createMediaButtonPreferences(favorite)).build();
+        FlutterIntegration.setMethodCallback("updateFavorite", this::handleUpdateFavorite);
         CLog.debug("PlaybackService.onCreate", "Created media session", null);
     }
 
@@ -59,11 +63,42 @@ public class PlaybackService extends MediaLibraryService {
 
     @Override
     public void onDestroy() {
+        FlutterIntegration.removeMethodCallback("updateFavorite");
         mediaSession.getPlayer().release();
         mediaSession.release();
         mediaSession = null;
         CLog.debug("PlaybackService.onDestroy", "Media session released", null);
         super.onDestroy();
+    }
+
+    /**
+     * Builds the media button preferences of the notification: the favorite
+     * toggle first, so it takes a slot of the expanded notification and of the
+     * media controls before the stop button.
+     */
+    @OptIn(markerClass = UnstableApi.class)
+    private static ImmutableList<CommandButton> createMediaButtonPreferences(boolean favorite) {
+        final CommandButton favoriteButton = new CommandButton.Builder(favorite ? R.drawable.ic_favorite : R.drawable.ic_favorite_border).
+                setDisplayName(favorite ? "Remove from favorites" : "Add to favorites").
+                setSessionCommand(CUSTOM_COMMAND_TOGGLE_FAVORITE).build();
+        final CommandButton stopButton = new CommandButton.Builder(CommandButton.ICON_STOP).
+                setDisplayName("Stop").setSessionCommand(CUSTOM_COMMAND_STOP).build();
+        return ImmutableList.of(favoriteButton, stopButton);
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    private void setFavorite(boolean favorite) {
+        if (this.favorite == favorite) return;
+        this.favorite = favorite;
+        if (mediaSession == null) return;
+        mediaSession.setMediaButtonPreferences(createMediaButtonPreferences(favorite));
+        CLog.debug("PlaybackService.setFavorite", "Set favorite action to " + favorite, null);
+    }
+
+    private void handleUpdateFavorite(@NonNull MethodCall call, MethodChannel.Result result) {
+        final Boolean favorite = call.argument("favorite");
+        setFavorite(favorite != null && favorite);
+        result.success(null);
     }
 
     private class SessionCallback implements MediaLibrarySession.Callback {
@@ -155,7 +190,7 @@ public class PlaybackService extends MediaLibraryService {
             if (session.isMediaNotificationController(controller)) {
                 CLog.debug("SessionCallback.onConnect", "Connected to " + controller.getPackageName() + " with session commands", null);
                 return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(CUSTOM_COMMAND_STOP).build())
+                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(CUSTOM_COMMAND_STOP).add(CUSTOM_COMMAND_TOGGLE_FAVORITE).build())
                         .build();
             }
             CLog.debug("SessionCallback.onConnect", "Connected to " + controller.getPackageName() + " without session commands", null);
@@ -167,6 +202,11 @@ public class PlaybackService extends MediaLibraryService {
             if (customCommand.customAction.equals(CUSTOM_COMMAND_STOP.customAction)) {
                 CLog.debug("SessionCallback.onCustomCommand", "Received stop command, stopping player", null);
                 session.getPlayer().stop();
+                return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+            }
+            if (customCommand.customAction.equals(CUSTOM_COMMAND_TOGGLE_FAVORITE.customAction)) {
+                CLog.debug("SessionCallback.onCustomCommand", "Received toggle favorite command", null);
+                FlutterIntegration.sendEvent("toggleFavorite", null);
                 return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
             }
             CLog.warn("SessionCallback.onCustomCommand", "Received unknown custom command: " + customCommand.customAction, null);

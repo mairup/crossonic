@@ -30,6 +30,7 @@ class MediaIntegrationAndroid implements MediaIntegration {
   Future<void> Function()? _onPlayPrev;
   Future<void> Function(Duration position)? _onSeek;
   Future<void> Function(bool loop)? _onLoopChanged;
+  Future<void> Function()? _onFavoriteToggled;
   Future<void> Function()? _onVolumeUp;
   Future<void> Function()? _onVolumeDown;
 
@@ -43,6 +44,7 @@ class MediaIntegrationAndroid implements MediaIntegration {
     required Future<void> Function() onStop,
     required Future<void> Function(double volume) onVolumeChanged,
     required Future<void> Function(bool loop) onLoopChanged,
+    required Future<void> Function() onFavoriteToggled,
     required Future<void> Function() onVolumeUp,
     required Future<void> Function() onVolumeDown,
   }) async {
@@ -53,6 +55,7 @@ class MediaIntegrationAndroid implements MediaIntegration {
     _onPlayPrev = onPlayPrev;
     _onSeek = onSeek;
     _onLoopChanged = onLoopChanged;
+    _onFavoriteToggled = onFavoriteToggled;
     _onVolumeUp = onVolumeUp;
     _onVolumeDown = onVolumeDown;
 
@@ -75,6 +78,8 @@ class MediaIntegrationAndroid implements MediaIntegration {
         await _onSeek?.call(Duration(milliseconds: data!["pos"]));
       case "loop":
         await _onLoopChanged?.call(data!["loop"]);
+      case "toggleFavorite":
+        await _onFavoriteToggled?.call();
       case "play":
         await _onPlay?.call();
       case "pause":
@@ -106,6 +111,11 @@ class MediaIntegrationAndroid implements MediaIntegration {
   @override
   void updatePlaybackState(PlaybackStatus status) {
     _methodChannel.invokeMethod("updatePlaybackState", {"status": status.name});
+  }
+
+  @override
+  void updateFavorite(bool favorite) {
+    _methodChannel.invokeMethod("updateFavorite", {"favorite": favorite});
   }
 
   @override

@@ -41,6 +41,7 @@ class AudioServiceIntegration extends asv.BaseAudioHandler
     required Future<void> Function() onStop,
     required Future<void> Function(double volume) onVolumeChanged,
     required Future<void> Function(bool loop) onLoopChanged,
+    required Future<void> Function() onFavoriteToggled,
     required Future<void> Function() onVolumeUp,
     required Future<void> Function() onVolumeDown,
   }) async {
@@ -157,6 +158,12 @@ class AudioServiceIntegration extends asv.BaseAudioHandler
 
   Timer? _positionTimer;
   (DateTime, Duration) _positionUpdate = (DateTime.now(), Duration.zero);
+
+  /// The audio service platforms (web, iOS, macOS, Linux) render no favorite
+  /// action in their media controls; the Android media notification is built
+  /// by the native media session instead.
+  @override
+  void updateFavorite(bool favorite) {}
 
   @override
   void updatePlaybackState(PlaybackStatus status) {
