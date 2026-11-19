@@ -143,6 +143,13 @@ void main() {
 
     when(() => favorites.isFavorite(any(), any())).thenReturn(false);
 
+    // the menu's Sync entry reads the file state, so the harness answers it
+    // the way the row tests do: native platform, nothing downloaded
+    when(() => downloader.localSyncSupported).thenReturn(true);
+    when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
+    when(() => downloader.toggleDownload(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+
     // shareItem's native path; the test environment is not web.
     SharePlatform.instance = sharePlatform;
   });
@@ -357,5 +364,81 @@ void main() {
     expect((captured[1] as DownloadChoice).label, 'MP3');
     expect(find.text('Saved MP3'), findsOneWidget);
     verifyNever(() => downloader.toggleDownload(any()));
+  });
+
+  // The Sync entry is the same shared builder the song row uses, so the
+  // now-playing menu has to read the file state and run the row's toggle, and
+  // a browser must show no Sync at all while keeping its save-to-file Download.
+  testWidgets('the now-playing menu offers Sync for the current track',
+      (tester) async {
+    when(() => downloader.getStatus(any()))
+        .thenReturn(DownloadStatus.none);
+    when(() => downloader.localSyncSupported).thenReturn(true);
+    when(() => downloader.toggleDownload(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+
+    currentSubject.add(makeSong('s1'));
+    final vm = buildViewModel();
+
+    final options = await menuFor(tester, vm);
+    final titles = options.map((o) => o.title).toList();
+
+    expect(
+      titles.contains('Sync'),
+      true,
+      reason: 'a listener can want the track offline',
+    );
+    expect(titles.contains('Synced'), false);
+    // the same order as in the song row: Sync (library) before Download (file)
+    expect(titles.indexOf('Sync') < titles.indexOf('Download'), true);
+
+    options.firstWhere((o) => o.title == 'Sync').onSelected!();
+    await tester.pump();
+
+    verify(() => downloader.toggleDownload(any())).called(1);
+  });
+
+  testWidgets('the now-playing menu reads Synced once the file is on disk',
+      (tester) async {
+    when(() => downloader.getStatus(any()))
+        .thenReturn(DownloadStatus.downloaded);
+    when(() => downloader.localSyncSupported).thenReturn(true);
+
+    currentSubject.add(makeSong('s1'));
+    final vm = buildViewModel();
+
+    final titles = (await menuFor(tester, vm)).map((o) => o.title).toList();
+
+    expect(titles.contains('Synced'), true);
+    expect(titles.contains('Sync'), false);
+  });
+
+  testWidgets('no Sync entry while nothing is playing', (tester) async {
+    when(() => downloader.getStatus(any()))
+        .thenReturn(DownloadStatus.none);
+    when(() => downloader.localSyncSupported).thenReturn(true);
+
+    final vm = buildViewModel();
+
+    final titles = (await menuFor(tester, vm)).map((o) => o.title).toList();
+
+    expect(titles.contains('Sync'), false);
+    expect(titles.contains('Synced'), false);
+  });
+
+  testWidgets('a browser now-playing menu has no Sync entry', (tester) async {
+    when(() => downloader.getStatus(any()))
+        .thenReturn(DownloadStatus.none);
+    when(() => downloader.localSyncSupported).thenReturn(false);
+
+    currentSubject.add(makeSong('s1'));
+    final vm = buildViewModel();
+
+    final titles = (await menuFor(tester, vm)).map((o) => o.title).toList();
+
+    expect(titles.contains('Sync'), false);
+    // a browser keeps its save-to-file Download: the gate is on the offline
+    // library, not on saving one file
+    expect(titles.contains('Download'), true);
   });
 }

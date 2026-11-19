@@ -186,6 +186,11 @@ List<SingleChildWidget> _appProviders(
   final downloader = MockSongDownloader();
   when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
   when(() => downloader.localSyncSupported).thenReturn(true);
+  // the album and artist page headers read the collection request, so the
+  // harness has to answer it as the other mocks do
+  when(() => downloader.isCollectionSynced(any(), any())).thenReturn(false);
+  when(() => downloader.setCollectionSync(any(), any()))
+      .thenAnswer((_) async => const Result.ok(null));
   when(() => downloader.addListener(any())).thenReturn(null);
   when(() => downloader.removeListener(any())).thenReturn(null);
 
@@ -310,6 +315,7 @@ void main() {
   setUpAll(() {
     registerFallbackValue(AlbumsSortMode.random);
     registerFallbackValue(FavoriteType.song);
+    registerFallbackValue(SyncCollectionType.album);
     // the harness provides mock repositories that are ChangeNotifier
     // subclasses; addListener is stubbed on each of them
     Provider.debugCheckInvalidValueType = null;

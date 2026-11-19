@@ -14,6 +14,7 @@ import 'package:crossonic/ui/common/dialogs/add_to_playlist.dart';
 import 'package:crossonic/ui/common/dialogs/chooser.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/download_chooser.dart';
+import 'package:crossonic/ui/common/sync_menu_option.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
@@ -52,6 +53,15 @@ List<ContextMenuOption> getNowPlayingMenuOptions(
     },
     icon: viewModel.favorite ? Icons.heart_broken : Icons.favorite,
   ),
+  // the same relative position as in a song row: the library action sits with
+  // the collection-level actions, before the entries that are not about it
+  if (viewModel.song != null && viewModel.syncSupported)
+    syncMenuOption(
+      context,
+      synced: viewModel.synced,
+      displayName: viewModel.songTitle,
+      onToggle: viewModel.toggleSync,
+    ),
   ContextMenuOption(
     title: "Add to playlist",
     onSelected: () {

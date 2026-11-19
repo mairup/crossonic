@@ -17,6 +17,7 @@ import 'package:crossonic/ui/common/dialogs/add_to_playlist.dart';
 import 'package:crossonic/ui/common/dialogs/confirmation.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/song_list_item.dart';
+import 'package:crossonic/ui/common/sync_menu_option.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/utils/share_link.dart';
@@ -217,33 +218,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         },
                       ),
                       if (!kIsWeb)
-                        ContextMenuOption(
-                          title: playlist.download
-                              ? "Remove Download"
-                              : "Download",
-                          icon: playlist.download
-                              ? Icons.delete
-                              : Icons.download,
-                          onSelected: () async {
-                            if (playlist.download) {
-                              final confirmation =
-                                  await ConfirmationDialog.showYesNo(
-                                    context,
-                                    message:
-                                        "You won't be able to play this playlist offline anymore.",
-                                  );
-                              if (!(confirmation ?? false)) return;
-                            }
-                            final result = await _viewModel.toggleDownload();
-                            if (!context.mounted) return;
-                            toastResult(
-                              context,
-                              result,
-                              successMsg: !playlist.download
-                                  ? "Scheduling downloads…"
-                                  : null,
-                            );
-                          },
+                        syncMenuOption(
+                          context,
+                          synced: playlist.download,
+                          displayName: playlist.name,
+                          onToggle: _viewModel.toggleDownload,
+                          removalMessage: playlistRemovalConfirmation,
                         ),
                       ContextMenuOption(
                         title: "Edit",

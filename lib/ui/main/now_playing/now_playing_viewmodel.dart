@@ -87,6 +87,9 @@ class NowPlayingViewModel extends ChangeNotifier {
     this._downloader,
   }) {
     _favoritesRepository.addListener(_onFavoriteChanged);
+    // the file is the sync state, and the downloader owns it: a song landing
+    // on disk, or removed, has to reach the menu label
+    _downloader?.addListener(notifyListeners);
     _currentSongSubscription = _playbackManager.queue.current.listen(
       _onSongChanged,
     );
@@ -186,6 +189,34 @@ class NowPlayingViewModel extends ChangeNotifier {
     );
   }
 
+  /// Local sync exists only on native: a browser keeps no offline library, so
+  /// its menus show no sync entry.
+  bool get syncSupported => _downloader?.localSyncSupported ?? false;
+
+  /// Whether the current song is in the offline library. The label follows the
+  /// file, exactly as a song row's does — a single track is its own record,
+  /// not a collection request.
+  bool get synced =>
+      _song != null &&
+      _downloader?.getStatus(_song!.id) == DownloadStatus.downloaded;
+
+  /// Keeps the current song in the offline library, or takes it out. Runs the
+  /// same toggle a song row's Sync entry runs, so the now-playing menu and the
+  /// row cannot disagree about what Sync means for one track.
+  Future<Result<void>> toggleSync() async {
+    final downloader = _downloader;
+    if (downloader == null) {
+      return const Result.error(
+        AppException("Saving files is not supported on this platform"),
+      );
+    }
+    final song = _song;
+    if (song == null) {
+      return const Result.error(AppException("No song is playing"));
+    }
+    return downloader.toggleDownload(song);
+  }
+
   Timer? _positionTimer;
   Timer? _bufferedPositionTimer;
   Duration? _bufferedPosition;
@@ -249,6 +280,7 @@ class NowPlayingViewModel extends ChangeNotifier {
     _positionTimer?.cancel();
     _bufferedPositionTimer?.cancel();
     _favoritesRepository.removeListener(_onFavoriteChanged);
+    _downloader?.removeListener(notifyListeners);
     _playbackManager.queue.removeListener(_onQueueChanged);
     await _positionUpdateSubscription.cancel();
     await _loopSubscription.cancel();

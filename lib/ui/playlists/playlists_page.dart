@@ -349,26 +349,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                               successMsg: "Deleted playlist '${p.name}'!",
                             );
                           },
-                          onToggleDownload: () async {
-                            if (p.download) {
-                              final confirmation =
-                                  await ConfirmationDialog.showYesNo(
-                                    context,
-                                    message:
-                                        "You won't be able to play this playlist offline anymore.",
-                                  );
-                              if (!(confirmation ?? false)) return;
-                            }
-                            final result = await _viewModel.toggleDownload(p);
-                            if (!context.mounted) return;
-                            toastResult(
-                              context,
-                              result,
-                              successMsg: !p.download
-                                  ? "Scheduling downloads…"
-                                  : null,
-                            );
-                          },
+                          onToggleDownload: () => _viewModel.toggleDownload(p),
                         );
                       },
                     ),

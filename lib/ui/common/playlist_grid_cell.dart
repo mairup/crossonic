@@ -9,7 +9,9 @@
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/grid_cell.dart';
+import 'package:crossonic/ui/common/sync_menu_option.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
+import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/share_link.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,7 +31,7 @@ class PlaylistGridCell extends StatefulWidget {
   final void Function(bool priority)? onAddToQueue;
   final void Function()? onAddToPlaylist;
   final void Function()? onDelete;
-  final void Function()? onToggleDownload;
+  final Future<Result<void>> Function()? onToggleDownload;
 
   const PlaylistGridCell({
     super.key,
@@ -81,6 +83,16 @@ class _PlaylistGridCellState extends State<PlaylistGridCell> {
           icon: Icons.playlist_add,
           onSelected: () => widget.onAddToQueue!(false),
         ),
+      // the same relative position as in the album and artist tiles: the
+      // library action belongs with the collection-level actions
+      if (widget.onToggleDownload != null && !kIsWeb)
+        syncMenuOption(
+          context,
+          synced: widget.download,
+          displayName: widget.name,
+          onToggle: widget.onToggleDownload!,
+          removalMessage: playlistRemovalConfirmation,
+        ),
       if (widget.onAddToQueue != null)
         ContextMenuOption(
           title: "Add to playlist",
@@ -92,12 +104,6 @@ class _PlaylistGridCellState extends State<PlaylistGridCell> {
         icon: Icons.share,
         onSelected: () => shareItem(context, playlistShareLink(widget.id)),
       ),
-      if (widget.onToggleDownload != null && !kIsWeb)
-        ContextMenuOption(
-          title: widget.download ? "Remove Download" : "Download",
-          icon: widget.download ? Icons.delete : Icons.download,
-          onSelected: widget.onToggleDownload,
-        ),
       ContextMenuOption(
         title: "Info",
         icon: Icons.info_outline,

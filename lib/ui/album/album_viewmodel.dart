@@ -7,6 +7,7 @@
  */
 
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -19,6 +20,7 @@ class AlbumViewModel extends ChangeNotifier {
   final SubsonicRepository _subsonic;
   final FavoritesRepository _favorites;
   final PlaybackManager _playbackManager;
+  final SongDownloader _downloader;
 
   String? _albumId;
 
@@ -57,10 +59,14 @@ class AlbumViewModel extends ChangeNotifier {
   AlbumViewModel({
     required FavoritesRepository favoritesRepository,
     required SubsonicRepository subsonicRepository,
+    required SongDownloader songDownloader,
     required this._playbackManager,
   }) : _favorites = favoritesRepository,
-       _subsonic = subsonicRepository {
+       _subsonic = subsonicRepository,
+       _downloader = songDownloader {
     _favorites.addListener(_onFavoritesChanged);
+    // the collection record is the sync state, and the downloader owns it
+    _downloader.addListener(notifyListeners);
     _onFavoritesChanged();
   }
 
@@ -161,6 +167,34 @@ class AlbumViewModel extends ChangeNotifier {
     _playbackManager.queue.addAll(_songs, priority);
   }
 
+  /// Local sync exists only on native: a browser keeps no offline library, so
+  /// its menus show no sync entry.
+  bool get syncSupported => _downloader.localSyncSupported;
+
+  /// Whether this album was asked to be kept offline. The label is the
+  /// collection's request, not its files: Synced means the record exists, and
+  /// Settings → Local Synchronization is where the sync's progress shows.
+  bool get synced =>
+      _albumId != null &&
+      _downloader.isCollectionSynced(SyncCollectionType.album, _albumId!);
+
+  /// Adds the album to the offline library, or takes it out. Enabling fetches
+  /// the album's songs first, exactly as the album row does: the library
+  /// expands an album through the `song` rows that fetch caches, so an album
+  /// whose songs cannot be fetched is not added.
+  Future<Result<void>> toggleSync() async {
+    if (_albumId == null) return const Result.ok(null);
+    if (!synced) {
+      final songs = await _subsonic.getAlbumSongs(album);
+      switch (songs) {
+        case Err():
+          return Result.error(songs.error);
+        case Ok():
+      }
+    }
+    return _downloader.setCollectionSync(SyncCollectionType.album, _albumId!);
+  }
+
   Future<Result<void>> toggleFavorite() async {
     _favorite = !_favorite;
     notifyListeners();
@@ -201,6 +235,7 @@ class AlbumViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _favorites.removeListener(_onFavoritesChanged);
+    _downloader.removeListener(notifyListeners);
     super.dispose();
   }
 }

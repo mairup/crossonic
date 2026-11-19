@@ -20,6 +20,7 @@ import 'package:crossonic/ui/common/dialogs/media_info.dart';
 import 'package:crossonic/ui/common/download_chooser.dart';
 import 'package:crossonic/ui/common/song_list_item_viewmodel.dart';
 import 'package:crossonic/ui/common/song_playing_indicator.dart';
+import 'package:crossonic/ui/common/sync_menu_option.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/utils/download_cancellation.dart';
@@ -270,22 +271,12 @@ class _SongListItemState extends State<SongListItem> {
                       toastResult(context, result);
                     },
                   ),
-                  // the sync entry is native-only: a browser keeps no offline
-                  // library, so its menu shows nothing. The label follows the
-                  // same state the row indicator already renders, and the
-                  // action is the row's own toggle, so no second indicator is
-                  // added and no second code path exists.
                   if (viewModel.syncSupported)
-                    ContextMenuOption(
-                      icon: viewModel.synced
-                          ? Icons.download_for_offline
-                          : Icons.download_for_offline_outlined,
-                      title: viewModel.synced ? "Synced" : "Sync",
-                      onSelected: () async {
-                        final result = await viewModel.toggleDownload();
-                        if (!context.mounted) return;
-                        toastResult(context, result);
-                      },
+                    syncMenuOption(
+                      context,
+                      synced: viewModel.synced,
+                      displayName: s.title,
+                      onToggle: viewModel.toggleDownload,
                     ),
                   ContextMenuOption(
                     icon: Icons.playlist_add,

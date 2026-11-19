@@ -15,6 +15,7 @@ import 'package:crossonic/ui/common/cover_art.dart';
 import 'package:crossonic/ui/common/dialogs/add_to_playlist.dart';
 import 'package:crossonic/ui/common/dialogs/chooser.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
+import 'package:crossonic/ui/common/sync_menu_option.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/utils/result_toast.dart';
 import 'package:crossonic/utils/share_link.dart';
@@ -173,26 +174,12 @@ class _AlbumListItemState extends State<AlbumListItem> {
                 toastResult(context, result);
               },
             ),
-            // native only: a browser keeps no offline library. The label is the
-            // collection's request, not its files: Synced means the request is
-            // recorded, and the settings page is where the sync's progress
-            // shows. The row indicator stays the only per-song visual state.
             if (viewModel.syncSupported)
-              ContextMenuOption(
-                icon: viewModel.synced
-                    ? Icons.download_for_offline
-                    : Icons.download_for_offline_outlined,
-                title: viewModel.synced ? "Synced" : "Sync",
-                onSelected: () async {
-                  final wasSynced = viewModel.synced;
-                  final result = await viewModel.toggleSync();
-                  if (!context.mounted) return;
-                  toastResult(
-                    context,
-                    result,
-                    successMsg: wasSynced ? null : "Syncing '${a.name}'…",
-                  );
-                },
+              syncMenuOption(
+                context,
+                synced: viewModel.synced,
+                displayName: a.name,
+                onToggle: viewModel.toggleSync,
               ),
             ContextMenuOption(
               icon: Icons.playlist_add,

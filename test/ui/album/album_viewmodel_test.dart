@@ -1,6 +1,7 @@
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album_info.dart';
@@ -22,6 +23,8 @@ class MockPlaybackManager extends Mock implements PlaybackManager {}
 class MockPlayerManager extends Mock implements PlayerManager {}
 
 class MockQueueManager extends Mock implements QueueManager {}
+
+class MockSongDownloader extends Mock implements SongDownloader {}
 
 class MockServerSupport extends Mock implements ServerSupport {}
 
@@ -73,6 +76,8 @@ void main() {
   setUpAll(() {
     registerFallbackValue(FavoriteType.album);
     registerFallbackValue(const <Song>[]);
+    registerFallbackValue(SyncCollectionType.album);
+    registerFallbackValue(makeAlbum(songs: const []));
   });
 
   late MockSubsonicRepository subsonic;
@@ -81,6 +86,7 @@ void main() {
   late MockPlayerManager player;
   late MockQueueManager queue;
   late MockServerSupport supports;
+  late MockSongDownloader downloader;
 
   setUp(() {
     subsonic = MockSubsonicRepository();
@@ -89,6 +95,7 @@ void main() {
     player = MockPlayerManager();
     queue = MockQueueManager();
     supports = MockServerSupport();
+    downloader = MockSongDownloader();
 
     when(() => playback.player).thenReturn(player);
     when(() => playback.queue).thenReturn(queue);
@@ -105,11 +112,20 @@ void main() {
     when(() => supports.getAlternateAlbumVersions).thenReturn(false);
     when(() => subsonic.getAlbumInfo(any()))
         .thenAnswer((_) async => Result.ok(AlbumInfo(description: '')));
+
+    // the page header's Sync entry reads the collection request, which the
+    // downloader owns: the default mock is a native platform with nothing
+    // synced
+    when(() => downloader.localSyncSupported).thenReturn(true);
+    when(() => downloader.isCollectionSynced(any(), any())).thenReturn(false);
+    when(() => downloader.setCollectionSync(any(), any()))
+        .thenAnswer((_) async => const Result.ok(null));
   });
 
   AlbumViewModel buildViewModel() => AlbumViewModel(
         favoritesRepository: favorites,
         subsonicRepository: subsonic,
+        songDownloader: downloader,
         playbackManager: playback,
       );
 
@@ -554,6 +570,88 @@ void main() {
     });
   });
 
+  group('sync', () {
+    Future<AlbumViewModel> loaded() async {
+      when(() => subsonic.getAlbum(any()))
+          .thenAnswer((_) async => Result.ok(makeAlbum(songs: [])));
+      final vm = buildViewModel();
+      await vm.load('album-1');
+      await settle();
+      return vm;
+    }
+
+    test('the label follows the collection request, not the files', () async {
+      final vm = await loaded();
+
+      expect(vm.syncSupported, true);
+      expect(vm.synced, false);
+
+      when(
+        () => downloader.isCollectionSynced(
+          SyncCollectionType.album,
+          'album-1',
+        ),
+      ).thenReturn(true);
+
+      expect(vm.synced, true);
+    });
+
+    test('enabling fetches the songs before the request is recorded', () async {
+      final vm = await loaded();
+      when(() => subsonic.getAlbumSongs(any()))
+          .thenAnswer((_) async => const Result.ok([]));
+
+      final result = await vm.toggleSync();
+
+      expect(result, isA<Ok>());
+      verify(() => subsonic.getAlbumSongs(any())).called(1);
+      verify(
+        () => downloader.setCollectionSync(
+          SyncCollectionType.album,
+          'album-1',
+        ),
+      ).called(1);
+    });
+
+    test('a failed song fetch leaves the request unrecorded', () async {
+      final vm = await loaded();
+      when(() => subsonic.getAlbumSongs(any()))
+          .thenAnswer((_) async => Result.error(Exception('nope')));
+
+      final result = await vm.toggleSync();
+
+      expect(result, isA<Err>());
+      verifyNever(() => downloader.setCollectionSync(any(), any()));
+    });
+
+    test('removing the request asks the server for nothing', () async {
+      final vm = await loaded();
+      when(
+        () => downloader.isCollectionSynced(
+          SyncCollectionType.album,
+          'album-1',
+        ),
+      ).thenReturn(true);
+
+      final result = await vm.toggleSync();
+
+      expect(result, isA<Ok>());
+      verifyNever(() => subsonic.getAlbumSongs(any()));
+      verify(
+        () => downloader.setCollectionSync(
+          SyncCollectionType.album,
+          'album-1',
+        ),
+      ).called(1);
+    });
+
+    test('a browser has no sync', () {
+      when(() => downloader.localSyncSupported).thenReturn(false);
+
+      expect(buildViewModel().syncSupported, false);
+    });
+  });
+
   group('dispose', () {
     test('removes the favorites listener', () {
       final vm = buildViewModel();
@@ -564,6 +662,17 @@ void main() {
       vm.dispose();
 
       verify(() => favorites.removeListener(listener)).called(1);
+    });
+
+    test('removes the downloader listener', () {
+      final vm = buildViewModel();
+      final listener =
+          verify(() => downloader.addListener(captureAny())).captured.single
+              as void Function();
+
+      vm.dispose();
+
+      verify(() => downloader.removeListener(listener)).called(1);
     });
   });
 }

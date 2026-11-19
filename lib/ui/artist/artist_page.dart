@@ -20,6 +20,7 @@ import 'package:crossonic/ui/common/cover_art_decorated.dart';
 import 'package:crossonic/ui/common/dialogs/add_to_playlist.dart';
 import 'package:crossonic/ui/common/dialogs/chooser.dart';
 import 'package:crossonic/ui/common/dialogs/media_info.dart';
+import 'package:crossonic/ui/common/sync_menu_option.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/ui/common/with_context_menu.dart';
 import 'package:crossonic/utils/share_link.dart';
@@ -47,6 +48,7 @@ class _ArtistPageState extends State<ArtistPage> {
     _viewModel = ArtistViewModel(
       subsonicRepository: context.read(),
       favoritesRepository: context.read(),
+      songDownloader: context.read(),
       playbackManager: context.read(),
     )..load(widget.artistId);
   }
@@ -148,6 +150,13 @@ class _ArtistPageState extends State<ArtistPage> {
                     toastResult(context, result);
                   },
                 ),
+                if (_viewModel.syncSupported)
+                  syncMenuOption(
+                    context,
+                    synced: _viewModel.synced,
+                    displayName: artist.name,
+                    onToggle: _viewModel.toggleSync,
+                  ),
                 ContextMenuOption(
                   title: "Add to playlist",
                   icon: Icons.playlist_add,
