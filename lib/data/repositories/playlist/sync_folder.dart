@@ -71,6 +71,11 @@ Future<Result<String>> validateSyncFolder(
 /// pointing at the right file and the new pass finds them as downloaded.
 /// Subdirectories are left where they are: the app writes only files.
 ///
+/// [owned] is the songs of the offline library. A folder the user picked may
+/// already hold their own files (a music folder is the obvious pick), and those
+/// are none of the app's business: only a file whose name is a song id of
+/// [owned] is moved, everything else stays exactly where it is.
+///
 /// A rename across filesystems (a folder on a mounted drive) throws, so the
 /// file is copied and the original deleted. A file that cannot be moved at all
 /// is counted as failed and left in the old folder; the next sync pass
@@ -79,15 +84,20 @@ Future<Result<String>> validateSyncFolder(
 Future<({int moved, int failed})> moveSyncLibraryFiles(
   String from,
   String to,
+  Iterable<String> owned,
 ) async {
   var moved = 0;
   var failed = 0;
   if (path.equals(from, to) || !Directory(from).existsSync()) {
     return (moved: 0, failed: 0);
   }
+  final library = owned.toSet();
   for (final entry in Directory(from).listSync()) {
     if (entry is! File) continue;
-    final target = path.join(to, path.basename(entry.path));
+    final name = path.basename(entry.path);
+    // not a file the app wrote: the folder is the user's, not the library's
+    if (!library.contains(name)) continue;
+    final target = path.join(to, name);
     try {
       entry.renameSync(target);
       moved++;

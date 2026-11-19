@@ -274,9 +274,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       group: _taskGroup,
       taskStatusCallback: _statusCallback,
     );
+    // the folder may be one the user already kept other files in, so only a
+    // file that belongs to the offline library counts as a downloaded song
+    final library = await offlineSongIds();
     _downloadStatus.addEntries(
       await dir
           .list()
+          .where((f) => library.contains(path.basename(f.path)))
           .map(
             (f) => MapEntry(path.basename(f.path), DownloadStatus.downloaded),
           )
@@ -402,6 +406,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
     for (final f in await dir.list().toList()) {
       final id = path.basename(f.path);
+      // a file the app did not write has no task record, and the folder may be
+      // one the user already kept other files in: those are not the sync's to
+      // delete, however the library changes
+      if (!formatById.containsKey(id)) {
+        Log.debug("leaving '$id' alone: not a file this app downloaded");
+        continue;
+      }
       if (songIds.contains(id) && await _formatMatches(formatById[id], id)) {
         songIds.remove(id);
         _downloadStatus[id] = DownloadStatus.downloaded;
@@ -521,7 +532,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// is validated first — created when missing, proven writable — so a bad
   /// path never leaves the library half-moved. Files already synced move with
   /// their names, which are the song ids, so the next sync pass finds them in
-  /// the new folder as downloaded. Transfers in flight are canceled so none
+  /// the new folder as downloaded; files the app did not write stay where they
+  /// are. Transfers in flight are canceled before anything moves, so none
   /// lands in the folder the library has left, and the sync pass re-enqueues
   /// whatever the new folder does not hold.
   ///
@@ -543,28 +555,36 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           return const Result.ok(null);
         }
         final old = _dir;
+        final isDefault = path.equals(value, await _defaultDir());
+        // the setting lands before the files move: a store that fails must
+        // change nothing, while a move that fails after it is repaired by the
+        // pass below re-downloading what did not arrive
+        try {
+          if (isDefault) {
+            await _keyValue.remove(syncFolderKey);
+          } else {
+            await _keyValue.store(syncFolderKey, value);
+          }
+        } on Exception catch (e) {
+          return Result.error(e);
+        }
+        // cancel before the move: a transfer that finishes while the files are
+        // moving would land in the folder the library is leaving, after the
+        // move has already looked at it, and stay behind
+        await _cancelGroup();
         if (old != null) {
-          final counts = await moveSyncLibraryFiles(old, value);
+          // only the files the app wrote move; a folder the user picked may
+          // already hold their own files, which are none of the sync's business
+          final owned = {...await offlineSongIds(), ..._downloadStatus.keys};
+          final counts = await moveSyncLibraryFiles(old, value, owned);
           Log.debug(
             "moved ${counts.moved} synced files to '$value', ${counts.failed} left behind",
           );
         }
-        final isDefault = path.equals(value, await _defaultDir());
-        if (isDefault) {
-          // the app's own folder IS the default: the setting is removed, not
-          // pointed at the default path, so a fresh client behaves the same
-          await _keyValue.remove(syncFolderKey);
-          _customFolder = null;
-        } else {
-          try {
-            await _keyValue.store(syncFolderKey, value);
-          } on Exception catch (e) {
-            return Result.error(e);
-          }
-          _customFolder = value;
-        }
+        // the app's own folder IS the default: the setting is absent there, not
+        // pointed at the default path, so a fresh client behaves the same
+        _customFolder = isDefault ? null : value;
         _dir = value;
-        await _cancelGroup();
         notifyListeners();
         _syncPass();
         return const Result.ok(null);

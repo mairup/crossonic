@@ -35,6 +35,8 @@ class MockSubsonicAuth extends Mock implements SubsonicAuth {}
 
 class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
+class MockKeyValueRepository extends Mock implements KeyValueRepository {}
+
 /// The folder setting: what a stored path resolves to at startup, what a
 /// change moves and stores, and what the tasks are built to write to. The
 /// plugin seams are injected so the settings behaviour runs without the
@@ -115,18 +117,21 @@ void main() {
   SongDownloader makeDownloader({
     String? androidBasePath,
     List<DownloadTask>? enqueued,
+    KeyValueRepository? keyValueOverride,
+    void Function()? onCancel,
   }) {
     final downloader = SongDownloader(
       db: database,
       auth: auth,
       subsonic: subsonic,
       subsonicRepo: repo,
-      keyValue: keyValue,
+      keyValue: keyValueOverride ?? keyValue,
       favorites: favorites,
       defaultDir: () async => appDir,
       androidBase: () async => androidBasePath,
       cancelGroup: () async {
         cancelled++;
+        onCancel?.call();
       },
       syncPass: () {
         syncPasses++;
@@ -280,6 +285,9 @@ void main() {
       final old = Directory(appDir);
       await old.create(recursive: true);
       await File(path.join(old.path, 'song1')).writeAsString('bytes1');
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'song1', added: DateTime.now()),
+      );
       final folder = path.join(temp.path, 'moved');
 
       final downloader = makeDownloader();
@@ -290,6 +298,83 @@ void main() {
       expect(File(path.join(old.path, 'song1')).existsSync(), isFalse);
       expect(cancelled, 1, reason: 'in-flight transfers must not land in the old folder');
       expect(syncPasses, 1, reason: 'the sync re-scans the new folder');
+    });
+
+    test('a file the app did not write stays in the old folder', () async {
+      final old = Directory(appDir);
+      await old.create(recursive: true);
+      await File(path.join(old.path, 'song1')).writeAsString('bytes1');
+      final mine = File(path.join(old.path, 'My own track.mp3'))
+        ..writeAsString('mine');
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'song1', added: DateTime.now()),
+      );
+      final folder = path.join(temp.path, 'moved');
+
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+      final result = await downloader.setSyncFolder(folder);
+
+      expect(result, isA<Ok>());
+      expect(File(path.join(folder, 'song1')).existsSync(), isTrue);
+      expect(
+        mine.existsSync(),
+        isTrue,
+        reason: 'a folder the user picked may already hold their own files',
+      );
+      expect(File(path.join(folder, 'My own track.mp3')).existsSync(), isFalse);
+    });
+
+    test('a transfer that lands as the change runs is still moved', () async {
+      final old = Directory(path.join(temp.path, 'curving'))..createSync();
+      await File(path.join(old.path, 'song1')).writeAsString('bytes1');
+      final next = path.join(temp.path, 'next');
+      void Function()? lateLanding;
+      final downloader = makeDownloader(onCancel: () => lateLanding?.call());
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncFolder(old.path);
+      // song2 is a library song whose transfer completes exactly when the
+      // change cancels the transfers in flight
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'song2', added: DateTime.now()),
+      );
+      final landing = File(path.join(old.path, 'song2'));
+      lateLanding = () => landing.writeAsStringSync('late');
+
+      await downloader.setSyncFolder(next);
+
+      expect(
+        File(path.join(next, 'song2')).readAsStringSync(),
+        'late',
+        reason: 'the cancel runs before the move, so a file that lands then is '
+            'still in the folder the move walks',
+      );
+      expect(landing.existsSync(), isFalse);
+    });
+
+    test('a setting that cannot be stored moves nothing', () async {
+      final old = Directory(appDir);
+      await old.create(recursive: true);
+      await File(path.join(old.path, 'song1')).writeAsString('bytes1');
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'song1', added: DateTime.now()),
+      );
+      final broken = MockKeyValueRepository();
+      when(() => broken.loadString(any())).thenAnswer((_) async => null);
+      when(() => broken.store<String>(any(), any()))
+          .thenThrow(const FileSystemException('disk full'));
+
+      final downloader = makeDownloader(keyValueOverride: broken);
+      await downloader.resolveSyncFolder();
+      final result = await downloader.setSyncFolder(
+        path.join(temp.path, 'moved'),
+      );
+
+      expect(result, isA<Err>());
+      expect(File(path.join(old.path, 'song1')).existsSync(), isTrue);
+      expect(downloader.syncFolder, appDir);
+      expect(cancelled, 0);
+      expect(syncPasses, 0);
     });
 
     test('a relative path is refused and nothing moves', () async {
@@ -340,6 +425,9 @@ void main() {
       final folder = Directory(path.join(temp.path, 'music-sync'));
       await folder.create();
       await File(path.join(folder.path, 'song1')).writeAsString('bytes1');
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'song1', added: DateTime.now()),
+      );
       final downloader = makeDownloader();
       await downloader.resolveSyncFolder();
       await keyValue.store(SongDownloader.syncFolderKey, folder.path);

@@ -134,7 +134,10 @@ void main() {
       await sub.create();
       await File(path.join(sub.path, 'file')).writeAsString('x');
 
-      final counts = await moveSyncLibraryFiles(from.path, to.path);
+      final counts = await moveSyncLibraryFiles(from.path, to.path, {
+        'song1',
+        'song2',
+      });
 
       expect(counts.moved, 2);
       expect(counts.failed, 0);
@@ -148,12 +151,35 @@ void main() {
       );
     });
 
+    test('a file the app did not write stays where it is', () async {
+      final from = Directory(path.join(temp.path, 'old'))..createSync();
+      final to = Directory(path.join(temp.path, 'new'))..createSync();
+      await File(path.join(from.path, 'song1')).writeAsString('bytes1');
+      final mine = File(path.join(from.path, 'My own track.mp3'))
+        ..writeAsString('mine');
+
+      final counts = await moveSyncLibraryFiles(from.path, to.path, {'song1'});
+
+      expect(counts.moved, 1);
+      expect(counts.failed, 0);
+      expect(File(path.join(to.path, 'song1')).existsSync(), isTrue);
+      expect(
+        mine.existsSync(),
+        isTrue,
+        reason: 'the folder may be one the user already kept other files in, '
+            'and a file the app did not write is none of its business',
+      );
+      expect(File(path.join(to.path, 'My own track.mp3')).existsSync(), isFalse);
+    });
+
     test('the same folder moves nothing', () async {
       final dir = Directory(path.join(temp.path, 'same'));
       await dir.create();
       await File(path.join(dir.path, 'song1')).writeAsString('x');
 
-      final counts = await moveSyncLibraryFiles(dir.path, dir.path);
+      final counts = await moveSyncLibraryFiles(dir.path, dir.path, {
+        'song1',
+      });
 
       expect(counts.moved, 0);
       expect(File(path.join(dir.path, 'song1')).existsSync(), isTrue);
@@ -166,6 +192,7 @@ void main() {
       final counts = await moveSyncLibraryFiles(
         path.join(temp.path, 'never-existed'),
         to.path,
+        {'song1'},
       );
 
       expect(counts.moved, 0);
