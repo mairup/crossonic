@@ -441,6 +441,41 @@ void main() {
       expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
     });
 
+    test("the Android base check does not refuse the app's own folder", () async {
+      // the app's own folder is the internal support dir, which is outside the
+      // tree scoped storage lets the app write to: a reset must still land
+      final base = Directory(path.join(temp.path, 'app-files'))..createSync();
+      final folder = Directory(path.join(base.path, 'synced'))..createSync();
+      await File(path.join(folder.path, 'song1')).writeAsString('bytes1');
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'song1', added: DateTime.now()),
+      );
+      final downloader = makeDownloader(androidBasePath: base.path);
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncFolder(folder.path);
+
+      final result = await downloader.resetSyncFolder();
+
+      expect(result, isA<Ok>());
+      expect(downloader.syncFolder, appDir);
+      expect(downloader.syncFolderIsDefault, isTrue);
+      expect(File(path.join(appDir, 'song1')).readAsStringSync(), 'bytes1');
+    });
+
+    test("typing the app's own folder on Android resets the setting", () async {
+      final base = Directory(path.join(temp.path, 'app-files'))..createSync();
+      final downloader = makeDownloader(androidBasePath: base.path);
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncFolder(path.join(base.path, 'synced'));
+
+      final result = await downloader.setSyncFolder(appDir);
+
+      expect(result, isA<Ok>());
+      expect(downloader.syncFolder, appDir);
+      expect(downloader.syncFolderIsDefault, isTrue);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+    });
+
     test('the folder change notifies listeners', () async {
       final downloader = makeDownloader();
       await downloader.resolveSyncFolder();

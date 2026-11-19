@@ -541,9 +541,17 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// exactly as [resetSyncFolder] does.
   Future<Result<void>> setSyncFolder(String requested) async {
     if (kIsWeb) return const Result.ok(null);
+    final defaultDir = await _defaultDir();
+    final isDefault = path.equals(
+      path.normalize(requested.trim()),
+      path.normalize(defaultDir),
+    );
+    // the app's own folder is not one the user picks: on Android it is the
+    // internal support dir, which is outside the tree scoped storage lets the
+    // app write to, so the base check would refuse the app's own library
     final validated = await validateSyncFolder(
       requested,
-      androidBase: await _androidBase(),
+      androidBase: isDefault ? null : await _androidBase(),
     );
     switch (validated) {
       case Err(:final error):
@@ -555,7 +563,6 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           return const Result.ok(null);
         }
         final old = _dir;
-        final isDefault = path.equals(value, await _defaultDir());
         // the setting lands before the files move: a store that fails must
         // change nothing, while a move that fails after it is repaired by the
         // pass below re-downloading what did not arrive
