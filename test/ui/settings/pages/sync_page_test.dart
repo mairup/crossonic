@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:io';
+
 import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
@@ -20,9 +22,11 @@ import 'package:crossonic/ui/settings/pages/sync_page.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter_form_builder/flutter_form_builder.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:path/path.dart' as path;
 import 'package:provider/provider.dart';
 
 class MockAuthRepository extends Mock implements AuthRepository {}
@@ -404,5 +408,149 @@ void main() {
     expect(find.byType(SwitchListTile), findsNothing);
     expect(find.text('Background sync'), findsNothing);
     expect(find.textContaining('no offline library'), findsOneWidget);
+  });
+
+  group('sync folder', () {
+    late Directory temp;
+    late String appDir;
+
+    setUp(() async {
+      temp = await Directory.systemTemp.createTemp('sync-folder-page');
+      appDir = path.join(temp.path, 'app-support', 'downloaded_songs');
+    });
+
+    tearDown(() async {
+      await temp.delete(recursive: true);
+    });
+
+    /// A downloader whose plugin calls are stubbed: the folder validation, the
+    /// storage and the notification are the real path, the download plugin is
+    /// not loaded by a test run.
+    SongDownloader makeFolderDownloader() => SongDownloader(
+      db: database,
+      auth: auth,
+      subsonic: subsonic,
+      subsonicRepo: subsonicRepo,
+      keyValue: keyValue,
+      favorites: MockFavoritesRepository(),
+      defaultDir: () async => appDir,
+      cancelGroup: () async {},
+      syncPass: () {},
+    );
+
+    /// The path the user is typing, applied through the page's own control.
+    /// The page scrolls, so the button is brought into view before it is tapped,
+    /// and the write the tap starts is settled before the test looks at the
+    /// result.
+    Future<void> applyPath(WidgetTester tester, String value) async {
+      await tester.enterText(find.byType(FormBuilderTextField), value);
+      await tester.pump();
+      await tester.ensureVisible(find.text('Apply'));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("the folder section shows the app's own folder and the field", (
+      tester,
+    ) async {
+      await pumpPage(tester, makeFolderDownloader());
+
+      expect(find.text('Sync folder'), findsOneWidget);
+      expect(
+        find.text("Synced songs are stored in the app's own folder."),
+        findsOneWidget,
+      );
+      expect(find.byType(FormBuilderTextField), findsOneWidget);
+      expect(find.text('Use default location'), findsNothing);
+    });
+
+    testWidgets('applying a folder stores the setting and shows the new path', (
+      tester,
+    ) async {
+      final folder = path.join(temp.path, 'music-sync');
+      final source = makeFolderDownloader();
+      await source.resolveSyncFolder();
+      await pumpPage(tester, source);
+
+      await applyPath(tester, folder);
+      await tester.pumpAndSettle();
+
+      expect(source.syncFolder, folder);
+      expect(
+        await keyValue.loadString(SongDownloader.syncFolderKey),
+        folder,
+        reason: 'the setting is stored, so a restart comes back to the folder',
+      );
+      expect(find.textContaining('Synced songs are stored in:'), findsOneWidget);
+      expect(find.text('Use default location'), findsOneWidget);
+    });
+
+    testWidgets('the field is prefilled with the folder the app uses', (
+      tester,
+    ) async {
+      final folder = path.join(temp.path, 'music-sync');
+      final source = makeFolderDownloader();
+      await source.resolveSyncFolder();
+      await source.setSyncFolder(folder);
+      await pumpPage(tester, source);
+
+      expect(
+        tester.widget<FormBuilderTextField>(find.byType(FormBuilderTextField)).initialValue,
+        folder,
+      );
+    });
+
+    testWidgets('a relative path is refused before anything is stored', (
+      tester,
+    ) async {
+      final source = makeFolderDownloader();
+      await source.resolveSyncFolder();
+      await pumpPage(tester, source);
+
+      await applyPath(tester, 'music/sync');
+
+      expect(find.text('Enter a full path'), findsOneWidget);
+      expect(source.syncFolder, appDir);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+    });
+
+    testWidgets('a folder that cannot be written reports the failure', (
+      tester,
+    ) async {
+      final target = Directory(path.join(temp.path, 'read-only'));
+      // the widget test runs in a fake clock, so the setup must be synchronous
+      target.createSync();
+      Process.runSync('chmod', ['500', target.path]);
+      final source = makeFolderDownloader();
+      await source.resolveSyncFolder();
+      await pumpPage(tester, source);
+
+      await applyPath(tester, target.path);
+
+      // the path is refused, so the app keeps using the folder it had
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Cannot write'), findsOneWidget);
+      expect(source.syncFolder, appDir);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+    });
+
+    testWidgets("the reset moves the library back to the app's own folder", (
+      tester,
+    ) async {
+      final folder = path.join(temp.path, 'music-sync');
+      final source = makeFolderDownloader();
+      await source.resolveSyncFolder();
+      await source.setSyncFolder(folder);
+      await pumpPage(tester, source);
+
+      await tester.ensureVisible(find.text('Use default location'));
+      await tester.tap(find.text('Use default location'));
+      await tester.pumpAndSettle();
+
+      expect(source.syncFolderIsDefault, isTrue);
+      expect(source.syncFolder, appDir);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+      expect(find.text('Use default location'), findsNothing);
+    });
   });
 }

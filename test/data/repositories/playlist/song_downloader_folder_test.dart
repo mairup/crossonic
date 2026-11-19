@@ -1,0 +1,412 @@
+/*
+ * Copyright 2024-2026 Julian Hofmann (+ Crossonic contributors).
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/
+ */
+
+import 'dart:io';
+
+import 'package:background_downloader/background_downloader.dart';
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
+import 'package:crossonic/data/services/database/database.dart' as db;
+import 'package:crossonic/data/services/opensubsonic/auth.dart';
+import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/result.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:path/path.dart' as path;
+
+class MockAuthRepository extends Mock implements AuthRepository {}
+
+class MockSubsonicService extends Mock implements SubsonicService {}
+
+class MockSubsonicRepository extends Mock implements SubsonicRepository {}
+
+class MockSubsonicAuth extends Mock implements SubsonicAuth {}
+
+class MockFavoritesRepository extends Mock implements FavoritesRepository {}
+
+/// The folder setting: what a stored path resolves to at startup, what a
+/// change moves and stores, and what the tasks are built to write to. The
+/// plugin seams are injected so the settings behaviour runs without the
+/// download plugin, which a test run does not load.
+void main() {
+  setUpAll(() {
+    registerFallbackValue(MockSubsonicAuth());
+    registerFallbackValue(
+      Connection(
+        baseUri: Uri.parse("http://music.example:4533"),
+        auth: MockSubsonicAuth(),
+        supportsPost: false,
+      ),
+    );
+    registerFallbackValue(<String, Iterable<String>>{});
+  });
+
+  late db.Database database;
+  late MockAuthRepository auth;
+  late MockSubsonicService subsonic;
+  late MockSubsonicRepository repo;
+  late KeyValueRepository keyValue;
+  late MockFavoritesRepository favorites;
+  late Directory temp;
+  late String appDir;
+
+  var cancelled = 0;
+  var syncPasses = 0;
+
+  setUp(() async {
+    cancelled = 0;
+    syncPasses = 0;
+    database = db.Database(NativeDatabase.memory());
+    auth = MockAuthRepository();
+    subsonic = MockSubsonicService();
+    repo = MockSubsonicRepository();
+    keyValue = KeyValueRepository(database: database);
+    favorites = MockFavoritesRepository();
+    temp = await Directory.systemTemp.createTemp('sync-folder-downloader');
+    appDir = path.join(temp.path, 'app-support', 'downloaded_songs');
+    when(() => auth.con).thenReturn(
+      Connection(
+        baseUri: Uri.parse("http://music.example:4533"),
+        auth: MockSubsonicAuth(),
+        supportsPost: false,
+      ),
+    );
+    // generateQuery passes the requested parameters through unchanged
+    when(
+      () => subsonic.generateQuery(
+        any(),
+        any(),
+        constantSalt: any(named: 'constantSalt'),
+      ),
+    ).thenAnswer(
+      (i) => i.positionalArguments[0] as Map<String, Iterable<String>>,
+    );
+  });
+
+  tearDown(() async {
+    await database.close();
+    await temp.delete(recursive: true);
+  });
+
+
+  /// The folder the downloader under test is writing to, read through its
+  /// public getter so the task-location seam follows a folder change.
+  String Function() downloaderFolder = () => appDir;
+
+  /// A downloader whose plugin calls are recorded. [enqueued] collects the
+  /// tasks the sync builds, which is where the folder a task writes to shows.
+  ///
+  /// The task location is the plugin's own Linux rule: the app's own folder is
+  /// `applicationSupport` + `downloaded_songs`, and any folder the user picked
+  /// is the absolute path without its leading separator, resolved from the
+  /// system root. The plugin is not loaded in a test run, so the rule is
+  /// spelled out here and the task is checked against it.
+  SongDownloader makeDownloader({
+    String? androidBasePath,
+    List<DownloadTask>? enqueued,
+  }) {
+    final downloader = SongDownloader(
+      db: database,
+      auth: auth,
+      subsonic: subsonic,
+      subsonicRepo: repo,
+      keyValue: keyValue,
+      favorites: favorites,
+      defaultDir: () async => appDir,
+      androidBase: () async => androidBasePath,
+      cancelGroup: () async {
+        cancelled++;
+      },
+      syncPass: () {
+        syncPasses++;
+      },
+      taskLocation: () async {
+        final dir = downloaderFolder();
+        if (dir == appDir) {
+          return (
+            base: BaseDirectory.applicationSupport,
+            directory: "downloaded_songs",
+          );
+        }
+        return (base: BaseDirectory.root, directory: dir.substring(1));
+      },
+      enqueue:
+          enqueued == null
+              ? (task) async => true
+              : (task) async {
+                  enqueued.add(task);
+                  return true;
+                },
+    );
+    // the seam reads the instance it belongs to, so a folder change is seen
+    downloaderFolder = () => downloader.syncFolder ?? appDir;
+    return downloader;
+  }
+
+  /// A song the sync can resolve a format for from its cached row, so the
+  /// task is built without asking the mock server.
+  Future<void> addSong(String id) => database.managers.songTable.create(
+    (o) => o(
+      id: id,
+      coverId: "",
+      title: id,
+      displayArtist: "",
+      contentType: const Value("audio/mpeg"),
+      bitRate: const Value(192),
+      updated: DateTime.now(),
+    ),
+  );
+
+  Song song(String id) => Song(
+    id: id,
+    coverId: '',
+    title: id,
+    displayArtist: '',
+    artists: [],
+    album: null,
+    genres: [],
+    duration: null,
+    bpm: null,
+    trackNr: null,
+    discNr: null,
+    trackGain: null,
+    albumGain: null,
+    fallbackGain: null,
+    originalDate: null,
+    releaseDate: null,
+    contentType: 'audio/mpeg',
+    sampleRate: null,
+    bitDepth: null,
+    bitRate: 192,
+    size: null,
+    suffix: null,
+  );
+
+  group('startup folder', () {
+    test("the app's own folder is used when nothing is stored", () async {
+      final downloader = makeDownloader();
+
+      await downloader.resolveSyncFolder();
+
+      expect(downloader.syncFolder, appDir);
+      expect(downloader.syncFolderIsDefault, isTrue);
+    });
+
+    test('the stored folder is used at startup', () async {
+      final folder = path.join(temp.path, 'music-sync');
+      await keyValue.store(SongDownloader.syncFolderKey, folder);
+
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+
+      expect(downloader.syncFolder, folder);
+      expect(downloader.syncFolderIsDefault, isFalse);
+    });
+
+    test(
+        "an unusable stored folder falls back to the app's own folder, "
+        "and the setting is kept",
+        () async {
+      final file = File(path.join(temp.path, 'not-a-folder'));
+      await file.writeAsString('x');
+      await keyValue.store(SongDownloader.syncFolderKey, file.path);
+
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+
+      expect(downloader.syncFolder, appDir);
+      expect(downloader.syncFolderIsDefault, isTrue);
+      expect(
+        await keyValue.loadString(SongDownloader.syncFolderKey),
+        file.path,
+        reason: 'the setting is not deleted because the folder is missing today',
+      );
+    });
+
+    test('a stored folder outside the Android base falls back', () async {
+      final base = path.join(temp.path, 'app-files');
+      await Directory(base).create();
+      await keyValue.store(SongDownloader.syncFolderKey, path.join(temp.path, 'shared'));
+
+      final downloader = makeDownloader(androidBasePath: base);
+      await downloader.resolveSyncFolder();
+
+      expect(downloader.syncFolder, appDir);
+      expect(downloader.syncFolderIsDefault, isTrue);
+    });
+
+    test('the setting survives a restart', () async {
+      final folder = path.join(temp.path, 'music-sync');
+      final first = makeDownloader();
+      await first.resolveSyncFolder();
+      await first.setSyncFolder(folder);
+
+      // the same database, a new downloader: the way the app comes back
+      final restarted = makeDownloader();
+      await restarted.resolveSyncFolder();
+
+      expect(restarted.syncFolder, folder);
+      expect(restarted.syncFolderIsDefault, isFalse);
+    });
+  });
+
+  group('setSyncFolder', () {
+    test('a missing folder is created, stored, and used', () async {
+      final folder = path.join(temp.path, 'new', 'synced songs');
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+
+      final result = await downloader.setSyncFolder(folder);
+
+      expect(result, isA<Ok>());
+      expect(Directory(folder).existsSync(), isTrue);
+      expect(downloader.syncFolder, folder);
+      expect(downloader.syncFolderIsDefault, isFalse);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), folder);
+    });
+
+    test('the files already synced move with their names', () async {
+      final old = Directory(appDir);
+      await old.create(recursive: true);
+      await File(path.join(old.path, 'song1')).writeAsString('bytes1');
+      final folder = path.join(temp.path, 'moved');
+
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncFolder(folder);
+
+      expect(File(path.join(folder, 'song1')).readAsStringSync(), 'bytes1');
+      expect(File(path.join(old.path, 'song1')).existsSync(), isFalse);
+      expect(cancelled, 1, reason: 'in-flight transfers must not land in the old folder');
+      expect(syncPasses, 1, reason: 'the sync re-scans the new folder');
+    });
+
+    test('a relative path is refused and nothing moves', () async {
+      final old = Directory(appDir);
+      await old.create(recursive: true);
+      await File(path.join(old.path, 'song1')).writeAsString('bytes1');
+
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+      final result = await downloader.setSyncFolder('music/sync');
+
+      expect(result, isA<Err>());
+      expect(downloader.syncFolder, appDir);
+      expect(File(path.join(old.path, 'song1')).existsSync(), isTrue);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+      expect(cancelled, 0);
+      expect(syncPasses, 0);
+    });
+
+    test('a folder outside the Android base is refused', () async {
+      final base = path.join(temp.path, 'app-files');
+      await Directory(base).create();
+
+      final downloader = makeDownloader(androidBasePath: base);
+      await downloader.resolveSyncFolder();
+      final result = await downloader.setSyncFolder(path.join(temp.path, 'shared'));
+
+      expect(result, isA<Err>());
+      expect((result as Err).error.toString(), contains(base));
+      expect(downloader.syncFolder, appDir);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+    });
+
+    test("asking for the app's own folder clears the setting", () async {
+      final folder = path.join(temp.path, 'music-sync');
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncFolder(folder);
+
+      final result = await downloader.setSyncFolder(appDir);
+
+      expect(result, isA<Ok>());
+      expect(downloader.syncFolderIsDefault, isTrue);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+    });
+
+    test('resetSyncFolder moves the files back', () async {
+      final folder = Directory(path.join(temp.path, 'music-sync'));
+      await folder.create();
+      await File(path.join(folder.path, 'song1')).writeAsString('bytes1');
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+      await keyValue.store(SongDownloader.syncFolderKey, folder.path);
+      await downloader.resolveSyncFolder();
+
+      final result = await downloader.resetSyncFolder();
+
+      expect(result, isA<Ok>());
+      expect(File(path.join(appDir, 'song1')).readAsStringSync(), 'bytes1');
+      expect(downloader.syncFolderIsDefault, isTrue);
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+    });
+
+    test('the folder change notifies listeners', () async {
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+      var changes = 0;
+      downloader.addListener(() => changes++);
+
+      await downloader.setSyncFolder(path.join(temp.path, 'music-sync'));
+
+      expect(changes, 1);
+    });
+
+    test('asking for the folder the app already uses changes nothing', () async {
+      final folder = path.join(temp.path, 'music-sync');
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncFolder(folder);
+      cancelled = 0;
+      syncPasses = 0;
+
+      final result = await downloader.setSyncFolder(folder);
+
+      expect(result, isA<Ok>());
+      expect(cancelled, 0);
+      expect(syncPasses, 0);
+    });
+  });
+
+  group('tasks follow the folder', () {
+    test('a custom folder is the directory the task writes to', () async {
+      final folder = path.join(temp.path, 'music-sync');
+      await addSong('mp31');
+      final tasks = <DownloadTask>[];
+      final downloader = makeDownloader(enqueued: tasks);
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncFolder(folder);
+
+      await downloader.toggleDownload(song('mp31'));
+
+      expect(tasks.single.baseDirectory, BaseDirectory.root);
+      // the task stores the directory without its leading separator: the
+      // plugin joins it to the system root, which resolves to the same path
+      expect(tasks.single.directory, folder.substring(1));
+      expect(tasks.single.filename, 'mp31');
+    });
+
+    test("the default location keeps the app's own folder", () async {
+      await addSong('mp31');
+      final tasks = <DownloadTask>[];
+      final downloader = makeDownloader(enqueued: tasks);
+
+      await downloader.toggleDownload(song('mp31'));
+
+      expect(tasks.single.baseDirectory, BaseDirectory.applicationSupport);
+      expect(tasks.single.directory, "downloaded_songs");
+    });
+  });
+}

@@ -10,6 +10,7 @@ import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -22,17 +23,29 @@ class MockSongDownloader extends Mock implements SongDownloader {}
 void main() {
   late MockSongDownloader downloader;
 
-  // mocktail needs a valid SyncQuality to build the `any()` matcher
-  setUpAll(() => registerFallbackValue(SyncQuality.best));
+  // mocktail needs a valid SyncQuality to build the `any()` matcher, and a
+  // String for the folder path
+  setUpAll(
+    () => {
+      registerFallbackValue(SyncQuality.best),
+      registerFallbackValue(''),
+    },
+  );
 
   setUp(() {
     downloader = MockSongDownloader();
     when(() => downloader.syncQuality).thenReturn(SyncQuality.best);
     when(() => downloader.downloadFavorites).thenReturn(false);
     when(() => downloader.localSyncSupported).thenReturn(true);
+    when(() => downloader.syncFolder).thenReturn(null);
+    when(() => downloader.syncFolderIsDefault).thenReturn(true);
     when(() => downloader.setSyncQuality(any()))
         .thenAnswer((_) async => const Result.ok(null));
     when(() => downloader.setFavoritesDownload(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+    when(() => downloader.setSyncFolder(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+    when(() => downloader.resetSyncFolder())
         .thenAnswer((_) async => const Result.ok(null));
     // the view model refreshes the progress on every notification, so the
     // mock must answer that call like the real downloader does
@@ -143,6 +156,79 @@ void main() {
           expect(vm.syncQuality, SyncQuality.compressed);
           expect(vm.favoritesDownload, isTrue);
           expect(notified, isTrue);
+          vm.dispose();
+        },
+    );
+  });
+
+  group('sync folder', () {
+    test('reads the folder the downloader uses', () {
+      when(() => downloader.syncFolder).thenReturn('/data/music-sync');
+
+      final vm = buildViewModel();
+
+      expect(vm.syncFolder, '/data/music-sync');
+      vm.dispose();
+    });
+
+    test('reports the default state from the downloader', () {
+      when(() => downloader.syncFolderIsDefault).thenReturn(false);
+
+      final vm = buildViewModel();
+
+      expect(vm.syncFolderIsDefault, isFalse);
+      vm.dispose();
+    });
+
+    test('updateFolder writes through to the downloader', () {
+      final vm = buildViewModel();
+
+      vm.updateFolder('/data/music-sync');
+
+      verify(() => downloader.setSyncFolder('/data/music-sync')).called(1);
+      vm.dispose();
+    });
+
+    test('reports the result the path validation produced', () async {
+      when(() => downloader.setSyncFolder(any())).thenAnswer(
+        (_) async => const Result.error(AppException("Cannot write to '/x'")),
+      );
+
+      final vm = buildViewModel();
+
+      final result = await vm.updateFolder('/x');
+
+      expect(result, isA<Err>());
+      vm.dispose();
+    });
+
+    test('resetFolder writes through to the downloader', () async {
+      final vm = buildViewModel();
+
+      await vm.resetFolder();
+
+      verify(() => downloader.resetSyncFolder()).called(1);
+      vm.dispose();
+    });
+
+    test(
+        'the folder picker is offered on desktop and not on the mobile platforms',
+        () {
+          final vm = buildViewModel();
+
+          debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+          expect(vm.folderPickerSupported, isTrue);
+
+          // a mobile picker hands back a content URI the app cannot write to,
+          // so there the path field is the only control
+          debugDefaultTargetPlatformOverride = TargetPlatform.android;
+          expect(vm.folderPickerSupported, isFalse);
+
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          expect(vm.folderPickerSupported, isFalse);
+
+          // the binding checks its invariant before tearDown, so reset here
+          debugDefaultTargetPlatformOverride = null;
           vm.dispose();
         },
     );

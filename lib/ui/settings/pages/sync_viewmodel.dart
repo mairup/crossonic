@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 
 /// What the background sync display in the settings page shows. Derived from
@@ -33,8 +34,9 @@ enum SyncStatus {
 /// The state the Local Synchronization page shows. Everything comes from
 /// [SongDownloader], the single source of local sync state: whether the
 /// favorite songs are kept offline, the quality the background sync stores
-/// songs in, the progress of that sync, and the platform gate that hides the
-/// page's controls on a browser, which has no offline library.
+/// songs in, the folder it stores them in, the progress of that sync, and the
+/// platform gate that hides the page's controls on a browser, which has no
+/// offline library.
 class SyncViewModel extends ChangeNotifier {
   final SongDownloader _downloader;
 
@@ -44,6 +46,21 @@ class SyncViewModel extends ChangeNotifier {
 
   /// Whether every favorite song is kept in the offline library.
   bool get favoritesDownload => _downloader.downloadFavorites;
+
+  /// The folder the sync writes to. Null before the app has resolved it.
+  String? get syncFolder => _downloader.syncFolder;
+
+  /// Whether the library is in the app's own folder, which is what the page's
+  /// "Use default location" control is about.
+  bool get syncFolderIsDefault => _downloader.syncFolderIsDefault;
+
+  /// Whether this platform has a folder picker the app can use. Android's
+  /// picker returns a content URI the app cannot write files to, so there the
+  /// page offers the path field alone.
+  bool get folderPickerSupported =>
+      !kIsWeb &&
+      defaultTargetPlatform != TargetPlatform.android &&
+      defaultTargetPlatform != TargetPlatform.iOS;
 
   SyncProgress _progress = const SyncProgress();
 
@@ -99,6 +116,27 @@ class SyncViewModel extends ChangeNotifier {
   /// page only shows the state and reports a failure.
   Future<Result<void>> setFavoritesDownload(bool download) =>
       _downloader.setFavoritesDownload(download);
+
+  /// Moves the offline library to [path] and stores the choice. The
+  /// downloader validates the path (creates a missing folder, proves it is
+  /// writable) and moves the files already synced, so the page only reports
+  /// the result.
+  Future<Result<void>> updateFolder(String path) =>
+      _downloader.setSyncFolder(path);
+
+  /// Puts the library back in the app's own folder.
+  Future<Result<void>> resetFolder() => _downloader.resetSyncFolder();
+
+  /// Opens the platform's folder picker and applies what the user chose.
+  /// Closing the dialog is no action, so it reports success with nothing
+  /// stored. Only shown on platforms [folderPickerSupported] names.
+  Future<Result<void>> pickFolder() async {
+    final chosen = await FilePicker.getDirectoryPath(
+      dialogTitle: "Folder for synced songs",
+    );
+    if (chosen == null) return const Result.ok(null);
+    return updateFolder(chosen);
+  }
 
   @override
   void dispose() {

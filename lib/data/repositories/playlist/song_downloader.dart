@@ -18,6 +18,7 @@ import 'package:crossonic/data/repositories/playlist/download_failure_cooldown.d
 import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
+import 'package:crossonic/data/repositories/playlist/sync_folder.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -97,6 +98,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// the old setting asked for.
   static const syncQualityKey = "sync.quality";
 
+  /// Key the folder the sync stores its files in is stored under. An absent
+  /// key means the app's own folder, which is where every client kept the
+  /// library before the setting existed; [init] reads it back, and only
+  /// [setSyncFolder] writes it, because a direct write skips the move of the
+  /// files already synced.
+  static const syncFolderKey = "sync.download.dir";
+
   /// The default quality: the format the sync flow has always stored, so
   /// existing clients and their downloaded files keep behaving the same.
   static const defaultSyncQuality = SyncQuality.compressed;
@@ -135,6 +143,23 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   )
   _localFormat;
 
+  /// The app's own folder for the offline library. Injectable so the folder
+  /// setting can be tested without path_provider.
+  late final Future<String> Function() _defaultDir;
+
+  /// The only tree an Android app can write to without a storage permission.
+  /// Null on every other platform, where any folder on the filesystem is
+  /// allowed. Injectable for the same reason as [_defaultDir].
+  late final Future<String?> Function() _androidBase;
+
+  /// Cancels the transfers in flight. Injectable so changing the folder can be
+  /// tested without the download plugin.
+  late final Future<void> Function() _cancelGroup;
+
+  /// Runs the sync pass right away. Injectable so a settings change can be
+  /// tested without the download plugin.
+  late final void Function() _syncPass;
+
   /// Songs whose last transfer failed are kept out of the queue for a while,
   /// so a song the server cannot serve is not re-enqueued on every sync pass.
   final DownloadFailureCooldown _failures = DownloadFailureCooldown();
@@ -166,10 +191,49 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       String songId
     )?
     localFormat,
+    Future<String> Function()? defaultDir,
+    Future<String?> Function()? androidBase,
+    Future<void> Function()? cancelGroup,
+    void Function()? syncPass,
+    Future<({BaseDirectory base, String directory})> Function()? taskLocation,
   }) : _client = client ?? http.Client(),
        _saveBytes = saveBytes ?? saveBytesToDisk,
        _enqueue = enqueue ?? ((task) => FileDownloader().enqueue(task)),
        _localFormat = localFormat ?? ((id) => _localSongFormat(_db, id)) {
+    // the default folder is the app's own support directory, which is where
+    // every client kept the library before the setting existed
+    _defaultDir =
+        defaultDir ??
+        () async {
+          final support = await getApplicationSupportDirectory();
+          return path.join(support.path, "downloaded_songs");
+        };
+    // scoped storage: an Android app writes to its own external files dir and
+    // nowhere else without a storage permission
+    _androidBase = androidBase ??
+        () async {
+          if (!Platform.isAndroid) return null;
+          final dir = await getExternalStorageDirectory();
+          return dir?.path;
+        };
+    _cancelGroup = cancelGroup ??
+        (() => FileDownloader().cancelAll(group: _taskGroup));
+    _syncPass = syncPass ?? (() => update(true));
+    _taskLocation =
+        taskLocation ??
+        () async {
+          final custom = _customFolder;
+          if (custom == null) {
+            return (
+              base: BaseDirectory.applicationSupport,
+              directory: "downloaded_songs",
+            );
+          }
+          final (base, directory, _) = await Task.split(
+            filePath: path.join(custom, "song"),
+          );
+          return (base: base, directory: directory);
+        };
     // a song starred while favorites download is enabled belongs in the
     // offline library too, and no page has to be open for that to happen
     _favorites.addListener(_onFavoritesChanged);
@@ -189,11 +253,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // no sync pass can then run against an empty request set and take a
     // synced collection's files for files that left the library.
     loadSyncedCollections(await _db.managers.collectionDownloadTable.get());
-    final applicationSupport = await getApplicationSupportDirectory();
-    _dir = path.join(applicationSupport.path, "downloaded_songs");
+    await resolveSyncFolder();
     final dir = await Directory(_dir!).create(recursive: true);
 
     if (Platform.isAndroid) {
+      // the plugin's own cache dir under the support directory is not part of
+      // the library, and old builds left it behind
+      final applicationSupport = await getApplicationSupportDirectory();
       applicationSupport.list().forEach((file) {
         if (path
             .basename(file.path)
@@ -238,6 +304,34 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       }
     }
     notifyListeners();
+  }
+
+  /// Resolves the folder the sync writes to: the stored setting when it is
+  /// usable, the app's own folder otherwise. A folder on a drive that is not
+  /// mounted, a permission the OS revoked, or a folder deleted by hand must
+  /// not take the library with it, so an unusable path falls back to the app's
+  /// own folder for this run and the setting is kept for the next.
+  ///
+  /// The seam the settings tests drive: [init] continues into the download
+  /// plugin, which a test run does not load.
+  @visibleForTesting
+  Future<void> resolveSyncFolder() async {
+    _dir = await _defaultDir();
+    final storedFolder = await _keyValue.loadString(syncFolderKey);
+    if (storedFolder == null) return;
+    final validated = await validateSyncFolder(
+      storedFolder,
+      androidBase: await _androidBase(),
+    );
+    switch (validated) {
+      case Ok(:final value):
+        _customFolder = value;
+        _dir = value;
+      case Err(:final error):
+        Log.debug(
+          "stored sync folder '$storedFolder' is not usable: $error, using the default location",
+        );
+    }
   }
 
   @override
@@ -344,6 +438,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     final tasks = <DownloadTask>[];
     final taskIds = <String>[];
     final now = DateTime.now();
+    final location = await _taskLocation();
     for (final id in songIds) {
       if (_failures.active(id, now)) {
         // a song whose last transfer failed is left out of this pass; the
@@ -362,8 +457,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           url: uri.toString(),
           httpRequestMethod: "GET",
           allowPause: true,
-          baseDirectory: BaseDirectory.applicationSupport,
-          directory: "downloaded_songs",
+          baseDirectory: location.base,
+          directory: location.directory,
           filename: id,
           requiresWiFi: true,
           taskId: id,
@@ -408,6 +503,90 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     update(true);
     return const Result.ok(null);
   }
+
+  /// The folder the user picked, absolute. Null when the library is in the
+  /// app's own folder, which is the state every client had before the setting
+  /// existed.
+  String? _customFolder;
+
+  /// The folder the sync writes to. Null before [init] has resolved it, so a
+  /// page shows nothing until the app actually has a folder.
+  String? get syncFolder => _dir;
+
+  /// Whether the library is in the app's own folder. The settings page shows
+  /// the "Use default location" control only when the user picked a folder.
+  bool get syncFolderIsDefault => _customFolder == null;
+
+  /// Moves the offline library to [requested] and stores the choice. The path
+  /// is validated first — created when missing, proven writable — so a bad
+  /// path never leaves the library half-moved. Files already synced move with
+  /// their names, which are the song ids, so the next sync pass finds them in
+  /// the new folder as downloaded. Transfers in flight are canceled so none
+  /// lands in the folder the library has left, and the sync pass re-enqueues
+  /// whatever the new folder does not hold.
+  ///
+  /// Asking for the app's own folder is the reset: the setting is removed,
+  /// exactly as [resetSyncFolder] does.
+  Future<Result<void>> setSyncFolder(String requested) async {
+    if (kIsWeb) return const Result.ok(null);
+    final validated = await validateSyncFolder(
+      requested,
+      androidBase: await _androidBase(),
+    );
+    switch (validated) {
+      case Err(:final error):
+        return Result.error(error);
+      case Ok(:final value):
+        if (_dir != null && path.equals(value, _dir!)) {
+          // the folder the app is already writing to: nothing to move, nothing
+          // to store, and no reason to re-run the sync
+          return const Result.ok(null);
+        }
+        final old = _dir;
+        if (old != null) {
+          final counts = await moveSyncLibraryFiles(old, value);
+          Log.debug(
+            "moved ${counts.moved} synced files to '$value', ${counts.failed} left behind",
+          );
+        }
+        final isDefault = path.equals(value, await _defaultDir());
+        if (isDefault) {
+          // the app's own folder IS the default: the setting is removed, not
+          // pointed at the default path, so a fresh client behaves the same
+          await _keyValue.remove(syncFolderKey);
+          _customFolder = null;
+        } else {
+          try {
+            await _keyValue.store(syncFolderKey, value);
+          } on Exception catch (e) {
+            return Result.error(e);
+          }
+          _customFolder = value;
+        }
+        _dir = value;
+        await _cancelGroup();
+        notifyListeners();
+        _syncPass();
+        return const Result.ok(null);
+    }
+  }
+
+  /// Puts the library back in the app's own folder and forgets the custom
+  /// setting. The files move back the same way they moved out.
+  Future<Result<void>> resetSyncFolder() async {
+    if (_customFolder == null) return const Result.ok(null);
+    return setSyncFolder(await _defaultDir());
+  }
+
+  /// Where a task writes. The default location stays `applicationSupport` +
+  /// `downloaded_songs`: that is the path every existing client's records
+  /// point at, and the plugin resolves it itself. A folder the user picked is
+  /// an absolute path, so the task is split with the plugin's own rule — it
+  /// knows which base each platform resolves and what the `directory` field
+  /// must hold for it. Injectable: the plugin's split asks path_provider,
+  /// which a test run does not provide.
+  late final Future<({BaseDirectory base, String directory})> Function()
+  _taskLocation;
 
   bool _downloadFavorites = false;
 
@@ -723,14 +902,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     await _db.managers.songDownloadTable.create(
       (o) => o(songId: song.id, added: DateTime.now()),
     );
+    final location = await _taskLocation();
     final enqueued = await _enqueue(
       DownloadTask(
         group: _taskGroup,
         url: uri.toString(),
         httpRequestMethod: "GET",
         allowPause: true,
-        baseDirectory: BaseDirectory.applicationSupport,
-        directory: "downloaded_songs",
+        baseDirectory: location.base,
+        directory: location.directory,
         filename: song.id,
         requiresWiFi: true,
         taskId: song.id,
@@ -763,17 +943,36 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // the in-memory state is cleared even when init never created the
     // directory: a logout must not leave a synced collection behind
     Log.trace("clearing download status");
+    final library = _downloadStatus.keys.toList();
+    final custom = _customFolder;
     _downloadStatus.clear();
     _paused.clear();
     _syncedCollections.clear();
+    // the folder setting is wiped with the rest of the database on logout, so
+    // the in-memory copy must not outlive the account that set it
+    _customFolder = null;
     // the library is gone, so nothing has failed; a fresh library starts
     // with every song eligible again
     _failures.clearAll();
     notifyListeners();
     if (_dir == null) return;
     try {
-      Log.trace("deleting song download directory");
-      await Directory(_dir!).delete(recursive: true);
+      if (custom != null) {
+        // the user picked this folder: the app deletes the files it wrote
+        // there (named by song id), never the folder it does not own
+        for (final id in library) {
+          final file = File(path.join(_dir!, id));
+          if (file.existsSync()) {
+            unawaited(file.delete());
+          }
+        }
+        // the setting is gone with the database, so the app goes back to its
+        // own folder for the next account
+        _dir = await _defaultDir();
+      } else {
+        Log.trace("deleting song download directory");
+        await Directory(_dir!).delete(recursive: true);
+      }
     } catch (_) {}
   }
 
