@@ -174,8 +174,9 @@ class _AlbumListItemState extends State<AlbumListItem> {
               },
             ),
             // native only: a browser keeps no offline library. The label is the
-            // collection's own sync state, and the row indicator stays the only
-            // per-song visual state, so nothing is duplicated.
+            // collection's request, not its files: Synced means the request is
+            // recorded, and the settings page is where the sync's progress
+            // shows. The row indicator stays the only per-song visual state.
             if (viewModel.syncSupported)
               ContextMenuOption(
                 icon: viewModel.synced

@@ -72,7 +72,7 @@ String downloadFormatKey({
 /// The format a stored task URL asked for, read from its path and transcode
 /// params. A `/rest/download` URL is the original bytes; a `/rest/stream` URL
 /// is the transcode it names. The signature fields are not part of the format.
-String downloadFormatKeyOfUri(Uri uri) {
-  if (!uri.path.contains('/stream')) return 'original';
-  return 'transcode:${uri.queryParameters['format'] ?? ''}:${uri.queryParameters['maxBitRate'] ?? ''}';
-}
+String downloadFormatKeyOfUri(Uri uri) => downloadFormatKey(
+  mode: uri.path.endsWith('/stream') ? DownloadMode.stream : DownloadMode.plain,
+  params: uri.queryParameters,
+);

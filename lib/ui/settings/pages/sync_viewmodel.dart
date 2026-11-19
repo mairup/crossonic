@@ -3,7 +3,7 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
 import 'dart:async';
@@ -38,14 +38,12 @@ enum SyncStatus {
 class SyncViewModel extends ChangeNotifier {
   final SongDownloader _downloader;
 
-  SyncQuality _quality;
-
-  SyncQuality get syncQuality => _quality;
-
-  bool _favoritesDownload;
+  /// The quality the background sync stores songs in, read through to the
+  /// downloader that owns it.
+  SyncQuality get syncQuality => _downloader.syncQuality;
 
   /// Whether every favorite song is kept in the offline library.
-  bool get favoritesDownload => _favoritesDownload;
+  bool get favoritesDownload => _downloader.downloadFavorites;
 
   SyncProgress _progress = const SyncProgress();
 
@@ -66,39 +64,25 @@ class SyncViewModel extends ChangeNotifier {
   /// There is nothing to configure on a browser: it has no offline library.
   bool get localSyncSupported => _downloader.localSyncSupported;
 
-  SyncViewModel({required SongDownloader downloader})
-    : _downloader = downloader,
-      _quality = downloader.syncQuality,
-      _favoritesDownload = downloader.downloadFavorites {
+  bool _disposed = false;
+
+  SyncViewModel({required this._downloader}) {
     _downloader.addListener(_onDownloaderChanged);
     unawaited(_refreshProgress());
   }
 
   void _onDownloaderChanged() {
-    final quality = _downloader.syncQuality;
-    final favorites = _downloader.downloadFavorites;
-    final changed = quality != _quality || favorites != _favoritesDownload;
-    _quality = quality;
-    _favoritesDownload = favorites;
-    if (changed) notifyListeners();
-    // the download status map changes on every task status update, so the
-    // progress is re-read on every notification, not only on setting changes
+    // the downloader owns the settings and the task status map together, so
+    // every notification refreshes the page: the settings are read through to
+    // the downloader and the progress snapshot is re-read, nothing is mirrored.
     unawaited(_refreshProgress());
   }
 
   Future<void> _refreshProgress() async {
     final progress = await _downloader.syncProgress();
-    if (
-      progress.total == _progress.total &&
-      progress.downloaded == _progress.downloaded &&
-      progress.queued == _progress.queued &&
-      progress.downloading == _progress.downloading &&
-      progress.paused == _progress.paused &&
-      progress.failed == _progress.failed &&
-      progress.target == _progress.target
-    ) {
-      return;
-    }
+    // the settings page is a pushed route, so a background sync can outlive it:
+    // a snapshot that lands after dispose must not notify a disposed model
+    if (_disposed) return;
     _progress = progress;
     notifyListeners();
   }
@@ -118,6 +102,7 @@ class SyncViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _downloader.removeListener(_onDownloaderChanged);
     super.dispose();
   }

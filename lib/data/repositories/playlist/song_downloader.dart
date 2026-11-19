@@ -71,9 +71,6 @@ class SyncProgress {
   /// Songs that are in the library but not on disk yet. The counts are taken
   /// over the library only, so this is never negative.
   int get remaining => total - downloaded;
-
-  /// True while any song is queued or transferring.
-  bool get active => queued > 0 || downloading > 0;
 }
 
 /// The format songs in the offline library are stored in. [best] keeps the
@@ -94,9 +91,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// Key the "keep every favorite song offline" setting is stored under.
   static const favoritesDownloadKey = "favorites.download";
 
-  /// Key the offline-library storage quality is stored under. The UI toggle in
-  /// the sync settings writes the same key; it is the API contract between the
-  /// settings page and the sync logic.
+  /// Key the offline-library storage quality is stored under. [init] reads it
+  /// back and [setSyncQuality] writes it, so the choice survives a restart.
+  /// Nothing else may write it: a direct write skips the re-fetch of the files
+  /// the old setting asked for.
   static const syncQualityKey = "sync.quality";
 
   /// The default quality: the format the sync flow has always stored, so
@@ -187,6 +185,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     _syncQuality = syncQualityFromStored(
       await _keyValue.loadString(syncQualityKey),
     );
+    // the requests survive a restart, so they are loaded before _dir exists:
+    // no sync pass can then run against an empty request set and take a
+    // synced collection's files for files that left the library.
+    loadSyncedCollections(await _db.managers.collectionDownloadTable.get());
     final applicationSupport = await getApplicationSupportDirectory();
     _dir = path.join(applicationSupport.path, "downloaded_songs");
     final dir = await Directory(_dir!).create(recursive: true);
@@ -235,13 +237,6 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         }
       }
     }
-    // the requests survive a restart: a collection the user asked to keep
-    // offline is still in the library after the app comes back
-    _syncedCollections.addAll(
-      (await _db.managers.collectionDownloadTable.get()).map(
-        (r) => (SyncCollectionType.values.byName(r.type), r.id),
-      ),
-    );
     notifyListeners();
   }
 
@@ -313,25 +308,19 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
     for (final f in await dir.list().toList()) {
       final id = path.basename(f.path);
-      if (songIds.contains(id)) {
-        if (await _formatMatches(formatById[id], id)) {
-          songIds.remove(id);
-          _downloadStatus[id] = DownloadStatus.downloaded;
-          Log.trace("found downloaded file for song $id");
-        } else {
-          // the file is in the format the setting no longer asks for: drop it
-          // and its record, and leave the id in songIds so it is re-fetched
-          File(f.path).delete();
-          FileDownloader().database.deleteRecordWithId(id);
-          _downloadStatus.remove(id);
-          Log.debug("re-fetching song $id in the selected format");
-        }
-      } else {
-        File(f.path).delete();
-        FileDownloader().database.deleteRecordWithId(id);
-        _downloadStatus.remove(id);
-        Log.debug("deleted downloaded file for song $id");
+      if (songIds.contains(id) && await _formatMatches(formatById[id], id)) {
+        songIds.remove(id);
+        _downloadStatus[id] = DownloadStatus.downloaded;
+        Log.trace("found downloaded file for song $id");
+        continue;
       }
+      // the file left the library, or its format is not the one the setting
+      // asks for: drop the file and its record; in the second case the id stays
+      // in songIds, so the wanted format is fetched again
+      File(f.path).delete();
+      FileDownloader().database.deleteRecordWithId(id);
+      _downloadStatus.remove(id);
+      Log.debug("deleted downloaded file for song $id");
     }
 
     for (final id in songIds.toList()) {
@@ -463,6 +452,19 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   bool isCollectionSynced(SyncCollectionType type, String id) =>
       _syncedCollections.contains((type, id));
 
+  /// Loads the recorded requests into the set [isCollectionSynced] reads, so a
+  /// restart returns to them. A type this build does not know (a newer version
+  /// wrote it) is dropped, exactly like an unknown quality falls back to the
+  /// default.
+  @visibleForTesting
+  void loadSyncedCollections(Iterable<db.CollectionDownloadTableData> rows) {
+    for (final r in rows) {
+      final type = SyncCollectionType.values.asNameMap()[r.type];
+      if (type == null) continue;
+      _syncedCollections.add((type, r.id));
+    }
+  }
+
   /// Adds a collection (an album, an artist) to the offline library, or takes
   /// it out. The caller has fetched the collection's songs first: the library
   /// expands a collection through the `song` rows that fetch cached, and the
@@ -518,14 +520,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           .toSet(),
     );
 
-    // collections asked to be kept offline. Their songs are the metadata the
+    // collections asked to be kept offline, taken from the same set
+    // [isCollectionSynced] answers from, so the menu label and the sync can
+    // never disagree about what is requested. Their songs are the metadata the
     // app cached when the collection was opened, so this stays a pure read:
     // an album's songs are the rows of that album, an artist's are the rows
     // whose artist list names it.
-    final collections = await _db.managers.collectionDownloadTable.get();
-    final albumIds = collections
-        .where((r) => r.type == SyncCollectionType.album.name)
-        .map((r) => r.id)
+    final albumIds = _syncedCollections
+        .where((c) => c.$1 == SyncCollectionType.album)
+        .map((c) => c.$2)
         .toList();
     if (albumIds.isNotEmpty) {
       songIds.addAll(
@@ -535,9 +538,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
             .map((r) => r.id),
       );
     }
-    final artistIds = collections
-        .where((r) => r.type == SyncCollectionType.artist.name)
-        .map((r) => r.id)
+    final artistIds = _syncedCollections
+        .where((c) => c.$1 == SyncCollectionType.artist)
+        .map((c) => c.$2)
         .toList();
     if (artistIds.isNotEmpty) {
       songIds.addAll(await _artistSongIds(artistIds));
@@ -757,11 +760,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     Log.trace("canceling download tasks");
     await FileDownloader().cancelAll(group: _taskGroup);
     await FileDownloader().database.deleteAllRecords(group: _taskGroup);
-    if (_dir == null) return;
-    try {
-      Log.trace("deleting song download directory");
-      await Directory(_dir!).delete(recursive: true);
-    } catch (_) {}
+    // the in-memory state is cleared even when init never created the
+    // directory: a logout must not leave a synced collection behind
     Log.trace("clearing download status");
     _downloadStatus.clear();
     _paused.clear();
@@ -770,12 +770,31 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // with every song eligible again
     _failures.clearAll();
     notifyListeners();
+    if (_dir == null) return;
+    try {
+      Log.trace("deleting song download directory");
+      await Directory(_dir!).delete(recursive: true);
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     _favorites.removeListener(_onFavoritesChanged);
     super.dispose();
+  }
+
+  /// The format the current [syncQuality] asks for [id] to be stored in, from
+  /// the metadata the sync already cached. [SyncQuality.best] is the original
+  /// bytes for every source, so it needs no metadata. Null when the row is not
+  /// cached: the sync's own passes never ask the server, and a file is not
+  /// re-fetched on a guess.
+  Future<({DownloadMode mode, Map<String, String> params})?> _wantedFormat(
+    String id,
+  ) async {
+    if (_syncQuality == SyncQuality.best) {
+      return (mode: DownloadMode.plain, params: const <String, String>{});
+    }
+    return _localFormat(id);
   }
 
   /// Builds the download URL for a song. The format follows the current
@@ -794,14 +813,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (choice != null) {
       return _downloadUri(id, choice.mode, choice.params);
     }
-    if (_syncQuality == SyncQuality.best) {
-      // the original bytes are the same request for every source, so 'best'
-      // needs no metadata at all
-      return _downloadUri(id, DownloadMode.plain, const {});
-    }
-    final cached = await _localFormat(id);
-    if (cached != null) {
-      return _downloadUri(id, cached.mode, cached.params);
+    final wanted = await _wantedFormat(id);
+    if (wanted != null) {
+      return _downloadUri(id, wanted.mode, wanted.params);
     }
     final result = await _subsonicRepo.getSong(id);
     switch (result) {
@@ -811,33 +825,26 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       case Ok():
     }
     final song = result.value;
-    final fmt = _syncDownloadMode(song);
-    return _downloadUri(id, fmt.mode, fmt.params);
-  }
-
-  /// The request for [song] under the current [syncQuality]. 'best' is the
-  /// original bytes; 'compressed' is the existing format rule. Pure.
-  ({DownloadMode mode, Map<String, String> params}) _syncDownloadMode(Song song) {
-    if (_syncQuality == SyncQuality.best) {
-      return (mode: DownloadMode.plain, params: <String, String>{});
-    }
-    return determineDownloadMode(
+    final fmt = determineDownloadMode(
       song.contentType,
       song.bitRate,
       suffix: song.suffix,
     );
+    return _downloadUri(id, fmt.mode, fmt.params);
   }
 
   /// Whether the bytes a stored task produced match the format the current
-  /// [syncQuality] asks for. The format is read from the task URL, not from
-  /// its signature, so this compares the format, not the auth fields. A task
-  /// whose format can't be read, or a song whose metadata is unavailable this
-  /// round, is left in place: the file is not re-fetched on a guess.
+  /// [syncQuality] asks for. [storedKey] was read from the task URL, not its
+  /// signature, so this compares the format, not the auth fields. A task whose
+  /// format can't be read, or a song whose metadata is not cached, is left in
+  /// place: a pass over the stored files never asks the server, and a file is
+  /// not re-fetched on a guess.
   Future<bool> _formatMatches(String? storedKey, String id) async {
     if (storedKey == null) return true;
-    final uri = await downloadUriFor(id);
-    if (uri == null) return true;
-    return downloadFormatKeyOfUri(uri) == storedKey;
+    final wanted = await _wantedFormat(id);
+    if (wanted == null) return true;
+    return downloadFormatKey(mode: wanted.mode, params: wanted.params) ==
+        storedKey;
   }
 
   /// Builds the transfer URL for [id] in [mode] with [params], signed for the

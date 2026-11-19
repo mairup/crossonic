@@ -9,6 +9,7 @@
 import 'dart:io';
 
 import 'package:auto_route/auto_route.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/system_integration.dart';
 import 'package:crossonic/ui/common/dialogs/confirmation.dart';
@@ -71,7 +72,9 @@ class _SettingsPageState extends State<SettingsPage> {
             trailing: const Icon(Icons.arrow_forward_ios),
             onTap: () => context.router.push(const TranscodingRoute()),
           ),
-          if (!kIsWeb)
+          // the page's own gate: a browser keeps no offline library, so there
+          // is nothing to configure on it
+          if (context.read<SongDownloader>().localSyncSupported)
             ListTile(
               title: const Text("Local Synchronization"),
               trailing: const Icon(Icons.arrow_forward_ios),

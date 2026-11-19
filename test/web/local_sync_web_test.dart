@@ -10,7 +10,6 @@
 library;
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
-import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
@@ -126,7 +125,6 @@ void main() {
     expect(progress.total, 0);
     expect(progress.downloaded, 0);
     expect(progress.queued, 0);
-    expect(progress.active, isFalse);
   });
 
   // The thin client has no offline library, so the quality setting has no

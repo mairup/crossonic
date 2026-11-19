@@ -3,7 +3,7 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -122,57 +122,30 @@ void main() {
   });
 
   group('downloader notification', () {
-    test('re-reads and notifies when the quality changes', () {
-      final vm = buildViewModel();
-      final listener =
-          verify(
-                () => downloader.addListener(captureAny()),
-              ).captured.single
-              as void Function();
+    test(
+        'a downloader notification refreshes the settings and notifies',
+        () async {
+          final vm = buildViewModel();
+          final listener =
+              verify(
+                    () => downloader.addListener(captureAny()),
+                  ).captured.single
+                  as void Function();
 
-      var notified = false;
-      vm.addListener(() => notified = true);
-      when(() => downloader.syncQuality).thenReturn(SyncQuality.compressed);
-      listener();
+          var notified = false;
+          vm.addListener(() => notified = true);
+          when(() => downloader.syncQuality).thenReturn(SyncQuality.compressed);
+          when(() => downloader.downloadFavorites).thenReturn(true);
+          listener();
+          // the page is refreshed as the progress read completes
+          await Future<void>.delayed(Duration.zero);
 
-      expect(vm.syncQuality, SyncQuality.compressed);
-      expect(notified, isTrue);
-      vm.dispose();
-    });
-
-    test('an unchanged quality notifies nothing', () {
-      final vm = buildViewModel();
-      final listener =
-          verify(
-                () => downloader.addListener(captureAny()),
-              ).captured.single
-              as void Function();
-
-      var notified = false;
-      vm.addListener(() => notified = true);
-      listener();
-
-      expect(notified, isFalse);
-      vm.dispose();
-    });
-
-    test('re-reads and notifies when the favorites setting changes', () {
-      final vm = buildViewModel();
-      final listener =
-          verify(
-                () => downloader.addListener(captureAny()),
-              ).captured.single
-              as void Function();
-
-      var notified = false;
-      vm.addListener(() => notified = true);
-      when(() => downloader.downloadFavorites).thenReturn(true);
-      listener();
-
-      expect(vm.favoritesDownload, isTrue);
-      expect(notified, isTrue);
-      vm.dispose();
-    });
+          expect(vm.syncQuality, SyncQuality.compressed);
+          expect(vm.favoritesDownload, isTrue);
+          expect(notified, isTrue);
+          vm.dispose();
+        },
+    );
   });
 
   group('progress and status', () {
@@ -261,23 +234,6 @@ void main() {
       expect(notified, isTrue);
       vm.dispose();
     });
-
-    test('an unchanged progress notifies nothing', () async {
-      final vm = buildViewModel();
-      final listener =
-          verify(
-                () => downloader.addListener(captureAny()),
-              ).captured.single
-              as void Function();
-
-      var notified = false;
-      vm.addListener(() => notified = true);
-      listener();
-      await Future<void>.delayed(Duration.zero);
-
-      expect(notified, isFalse);
-      vm.dispose();
-    });
   });
 
   group('dispose', () {
@@ -287,6 +243,19 @@ void main() {
       vm.dispose();
 
       verify(() => downloader.removeListener(any())).called(1);
+    });
+
+    test('a snapshot that lands after dispose notifies nothing', () async {
+      final vm = buildViewModel();
+      var notified = false;
+      vm.addListener(() => notified = true);
+
+      vm.dispose();
+      // the settings page is a pushed route, so a background sync can outlive
+      // it: the progress read completes after the model is gone
+      await Future<void>.delayed(Duration.zero);
+
+      expect(notified, isFalse);
     });
   });
 }

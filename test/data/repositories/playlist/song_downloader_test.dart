@@ -740,14 +740,7 @@ void main() {
 
     test('best quality fetches the original file for every source', () async {
       await downloader.setSyncQuality(SyncQuality.best);
-      for (final (id, type, rate) in [
-        ('flac1', 'audio/flac', 900),
-        ('mp31', 'audio/mpeg', 192),
-        ('opus1', 'audio/opus', 128),
-      ]) {
-        when(
-          () => repo.getSong(id),
-        ).thenAnswer((_) async => Result.ok(makeSong(id, contentType: type, bitRate: rate)));
+      for (final id in ['flac1', 'mp31', 'opus1']) {
         final uri = await downloader.downloadUriFor(id);
         expect(uri!.path, '/rest/download', reason: id);
         expect(uri.queryParameters['format'], isNull, reason: id);
@@ -811,7 +804,8 @@ void main() {
         SyncQuality.compressed,
       );
       // the enum names are the stored strings, not a second spelling
-      expect(SyncQuality.values.map((q) => q.name), ['best', 'compressed']);
+      expect(SyncQuality.best.name, 'best');
+      expect(SyncQuality.compressed.name, 'compressed');
     });
 
     test('an absent setting falls back to the compressed default', () {

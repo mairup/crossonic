@@ -299,11 +299,11 @@ class _SongListItemState extends State<SongListItem> {
                     },
                   ),
                   // one Download on every platform: it saves one file through
-                  // the platform's save dialog for the client to keep, and the
-                  // offline library stays what the collection downloads (a
-                  // playlist, the favorites) write, not a per-row toggle. A
-                  // closed dialog reports CanceledException, which the save
-                  // keeps silent.
+                  // the platform's save dialog for the client to keep. The
+                  // Sync entry above is the one that writes the offline
+                  // library, as do the collection downloads (a playlist, the
+                  // favorites). A closed dialog reports CanceledException,
+                  // which the save keeps silent.
                   ContextMenuOption(
                     icon: Icons.download,
                     title: "Download",

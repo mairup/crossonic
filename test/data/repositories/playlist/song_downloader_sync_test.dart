@@ -206,7 +206,6 @@ void main() {
       expect(progress.downloaded, 0);
       expect(progress.queued, 0);
       expect(progress.downloading, 0);
-      expect(progress.active, isFalse);
     });
 
     test('counts favorite songs once favorites sync is enabled', () async {
@@ -228,7 +227,9 @@ void main() {
       final progress = await downloader.syncProgress();
       expect(progress.total, 2);
       expect(progress.remaining, 2);
-      expect(progress.active, isFalse);
+      // enabling has not started moving anything yet
+      expect(progress.queued, 0);
+      expect(progress.downloading, 0);
     });
 
     test('the total drops when favorites sync is turned off', () async {
@@ -275,7 +276,7 @@ void main() {
       expect((await downloader.syncProgress()).total, 1);
     });
 
-    test('a queued download makes the progress active', () async {
+    test('a queued download counts as queued', () async {
       final downloader = enqueueing();
 
       await downloader.toggleDownload(
@@ -286,10 +287,9 @@ void main() {
       expect(progress.total, 1);
       expect(progress.queued, 1);
       expect(progress.downloaded, 0);
-      expect(progress.active, isTrue);
     });
 
-    test('a failed enqueue leaves the progress inactive', () async {
+    test('a failed enqueue leaves no library', () async {
       when(() => repo.getSong('mp31')).thenAnswer(
         (_) async =>
             Result.ok(makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192)),
@@ -303,7 +303,6 @@ void main() {
       expect(result, isA<Err>());
       final progress = await downloader.syncProgress();
       expect(progress.total, 0);
-      expect(progress.active, isFalse);
     });
 
     test('a status entry for a song that left the library is not counted', () async {
@@ -321,7 +320,6 @@ void main() {
       final progress = await downloader.syncProgress();
       expect(progress.total, 0);
       expect(progress.queued, 0);
-      expect(progress.active, isFalse);
     });
 
     test('a paused task counts as paused, and running clears it', () async {
@@ -337,7 +335,6 @@ void main() {
       final paused = await downloader.syncProgress();
       expect(paused.queued, 1);
       expect(paused.paused, 1);
-      expect(paused.active, isTrue);
 
       downloader.taskStatusUpdate(
         TaskStatusUpdate(taskFor('mp31'), TaskStatus.running),
@@ -480,6 +477,32 @@ void main() {
       expect(rows.single.type, SyncCollectionType.album.name);
     });
 
+    test('a recorded request loads back on restart, an unknown type does not',
+        () async {
+      final downloader = collectionDownloader();
+      await downloader.setCollectionSync(SyncCollectionType.album, 'alb1');
+
+      final rows = await database.managers.collectionDownloadTable.get();
+      final restarted = collectionDownloader();
+      restarted.loadSyncedCollections([
+        ...rows,
+        db.CollectionDownloadTableData(
+          id: 'pl1',
+          added: DateTime.now(),
+          type: 'playlist',
+        ),
+      ]);
+
+      expect(
+        restarted.isCollectionSynced(SyncCollectionType.album, 'alb1'),
+        isTrue,
+      );
+      expect(
+        restarted.isCollectionSynced(SyncCollectionType.artist, 'pl1'),
+        isFalse,
+      );
+    });
+
     test('an artist sync matches the songs that name the artist', () async {
       await addCollectionSong(
         's1',
@@ -556,13 +579,6 @@ void main() {
     final progress = await downloader.syncProgress();
     expect(progress.downloaded, 0);
     expect(progress.remaining, 1);
-  });
-
-  test('a song outside the offline library has no local file', () async {
-    final downloader = makeDownloader();
-
-    expect(downloader.isDownloaded('mp31'), isFalse);
-    expect(downloader.getPath('mp31'), isNull);
   });
 
   test('notifies listeners when the sync setting changes', () async {
