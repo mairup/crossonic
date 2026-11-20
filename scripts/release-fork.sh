@@ -184,6 +184,46 @@ release_tags() { # full-version release tags merged into main, oldest first
   git tag -l 'v*' --merged origin/main | grep -v -- '-' | sort -V || true
 }
 
+build_release_body() { # $1 = kind (beta|stable), $2 = tag, $3 = target_ref, $4 = prev_ref (optional)
+  # Callers can pass curated release notes via RELEASE_NOTES_FILE or RELEASE_NOTES.
+  # Otherwise generate a concise, hash-free bullet list of non-merge, non-bump commits
+  # since the previous tag.
+  local kind=$1 tag=$2 target=$3 prev=${4:-}
+  if [ -n "${RELEASE_NOTES_FILE:-}" ] && [ -f "$RELEASE_NOTES_FILE" ]; then
+    cat "$RELEASE_NOTES_FILE"
+    return 0
+  fi
+  if [ -n "${RELEASE_NOTES:-}" ]; then
+    printf '%s\n' "$RELEASE_NOTES"
+    return 0
+  fi
+  if [ -z "$prev" ]; then
+    prev=$(git describe --tags --abbrev=0 "${target}^" 2>/dev/null || true)
+  fi
+  local log_args=(--no-merges --format='- %s')
+  if [ -n "$prev" ]; then
+    log_args+=("${prev}..${target}")
+  else
+    log_args+=(-n 20 "$target")
+  fi
+  local bullets
+  bullets=$(git log "${log_args[@]}" \
+    | grep -Ev '^- Bump (the dev \+build|version)\b' || true)
+  local header
+  if [ "$kind" = "beta" ]; then
+    header="Beta build from the \`dev\` branch. Enable Beta updates in Settings -> Updates to install in-app, or download below."
+    if [ -z "$bullets" ]; then
+      bullets="- Maintenance rebuild${prev:+ of \`$prev\`} with build number bumped (no app changes)."
+    fi
+  else
+    header="Release \`$tag\`."
+    if [ -z "$bullets" ]; then
+      bullets="- Maintenance release of \`$tag\`."
+    fi
+  fi
+  printf '%s\n\n%s\n' "$header" "$bullets"
+}
+
 # A host without the toolchain must fail here, loudly, and not minutes later as
 # "gate prep failed" inside the pipeline (that is how the g14-only FLUTTER path
 # surfaced on nab9).
@@ -612,7 +652,8 @@ publish_dev_beta() { # open beta channel: the Forgejo prerelease of the dev buil
     log "release $tag exists (id $id) — completing its assets"
   fi
   if [ -z "$id" ]; then
-    local body="Dev beta build $ver, built from the dev branch ($(git rev-parse --short "$DEV_SHA"))."$'\n\n'"The in-app updater installs full releases only, so this build is a manual install — once the same build is released, the app offers that release."$'\n\n'"$(git log --oneline -12 "$DEV_SHA" | sed 's/^/- /')"
+    local body
+    body=$(build_release_body beta "$tag" "$DEV_SHA")
     id=$(curl -s -X POST -H "Authorization: token $(forgejo_token)" -H "Content-Type: application/json" \
       -d "$(jq -n --arg tag "$tag" --arg body "$body" --arg target "$DEV_SHA" '{tag_name:$tag, target_commitish:$target, name:$tag, body:$body, draft:false, prerelease:true}')" \
       "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases" | jq -r '.id // empty')
@@ -689,7 +730,8 @@ publish_app() {
     notify "no Forgejo token - release $tag not published"
     return 1
   fi
-  local body="Release $tag from main $(git rev-parse --short origin/main)."$'\n\n'"$(git log --oneline "$LAST_TAG..origin/main" | sed 's/^/- /')"
+  local body
+  body=$(build_release_body stable "$tag" origin/main "$LAST_TAG")
   local id
   id=$(curl -s -X POST -H "Authorization: token $tok" -H "Content-Type: application/json" \
     -d "$(jq -n --arg tag "$tag" --arg body "$body" '{tag_name:$tag, name:$tag, body:$body, draft:false, prerelease:false}')" \
