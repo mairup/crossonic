@@ -12,6 +12,7 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -19,10 +20,11 @@ import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/ui/settings/pages/sync_page.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
-import 'package:flutter_form_builder/flutter_form_builder.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
@@ -41,11 +43,23 @@ class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
 class MockSongDownloader extends Mock implements SongDownloader {}
 
-/// The acceptance surface: the favorites sync toggle and the quality choice are
-/// shown in the Local Synchronization page, and a change runs through to
-/// [SongDownloader], which persists it and notifies the page. The downloader is
-/// real (in-memory database) so the page sees the notification the real setter
-/// produces.
+class FakeSyncFolderSafClient extends Fake implements SyncFolderSafClient {
+  final Set<String> validTrees = {};
+
+  @override
+  Future<Result<void>> validateTreeUri(String treeUri) async {
+    if (validTrees.contains(treeUri)) {
+      return const Result.ok(null);
+    }
+    return const Result.error(AppException('Cannot access folder'));
+  }
+
+  @override
+  Future<Map<String, String>> listChildren(String treeUri) async => const {};
+}
+
+/// The acceptance surface: the favorites sync toggle, quality segments, folder
+/// picker, and top-right reset action in the Local Synchronization page.
 void main() {
   late db.Database database;
   late KeyValueRepository keyValue;
@@ -79,7 +93,6 @@ void main() {
         supportsPost: false,
       ),
     );
-    // generateQuery passes the requested parameters through unchanged
     when(
       () => subsonic.generateQuery(
         any(),
@@ -89,8 +102,6 @@ void main() {
     ).thenAnswer(
       (i) => i.positionalArguments[0] as Map<String, Iterable<String>>,
     );
-    // enabling the favorites sync fetches the starred songs first, so the
-    // metadata to download exists
     when(
       () => subsonicRepo.getStarredSongs(),
     ).thenAnswer((_) async => const Result.ok(<Song>[]));
@@ -108,9 +119,6 @@ void main() {
     await database.close();
   });
 
-  /// A real downloader for the settings display tests. The sync pass itself
-  /// needs the platform plugin, so the tests drive the queue through
-  /// [SongDownloader.taskStatusUpdate], the callback the platform reports.
   SongDownloader makeDownloader({FavoritesRepository? favorites}) =>
       SongDownloader(
         db: database,
@@ -121,8 +129,6 @@ void main() {
         favorites: favorites ?? MockFavoritesRepository(),
       );
 
-  /// A song the sync can resolve a format for from its cached row, so the
-  /// sync pass never asks the mock server for metadata.
   Future<void> addSong(
     String id, {
     String title = 'Song',
@@ -139,15 +145,12 @@ void main() {
     ),
   );
 
-  /// The task the platform reports for a song: the task id is the song id,
-  /// as the sync builds it.
-  DownloadTask taskFor(String id) =>
-      DownloadTask(
-        group: "song_download",
-        url: "http://music.example:4533/rest/download?id=$id",
-        filename: id,
-        taskId: id,
-      );
+  DownloadTask taskFor(String id) => DownloadTask(
+    group: "song_download",
+    url: "http://music.example:4533/rest/download?id=$id",
+    filename: id,
+    taskId: id,
+  );
 
   Future<void> pumpPage(WidgetTester tester, SongDownloader source) {
     return tester.pumpWidget(
@@ -158,34 +161,29 @@ void main() {
     );
   }
 
-  Future<void> openPicker(WidgetTester tester) async {
-    // the closed field shows the current label, which is not the one the test
-    // is about to pick, so open the menu by its widget
-    await tester.tap(find.byType(DropdownMenu<SyncQuality>));
-    await tester.pumpAndSettle();
-  }
-
-  testWidgets('shows the quality choice with both options', (tester) async {
+  testWidgets('shows Original and Compressed quality segments', (tester) async {
     await pumpPage(tester, downloader);
 
     expect(find.text('Local Synchronization'), findsOneWidget);
-    expect(find.text('Quality of synced songs'), findsOneWidget);
-
-    await openPicker(tester);
-
-    expect(find.text('Compressed MP3'), findsWidgets);
-    expect(find.text('Best available quality'), findsWidgets);
+    expect(find.byType(SegmentedButton<SyncQuality>), findsOneWidget);
+    expect(find.text('Original'), findsOneWidget);
+    expect(find.text('Compressed'), findsOneWidget);
+    expect(find.textContaining('transcoded by the server'), findsNothing);
+    expect(find.textContaining('FLAC stays lossless'), findsNothing);
   });
 
-  testWidgets('picking Compressed MP3 stores the setting and updates the help',
+  testWidgets('selecting Original or Compressed stores the quality setting',
       (tester) async {
-    // start from the other option: the closed field then shows 'Best
-    // available quality', so the label to tap is the menu entry alone
-    await downloader.setSyncQuality(SyncQuality.best);
     await pumpPage(tester, downloader);
+    expect(downloader.syncQuality, SyncQuality.compressed);
 
-    await openPicker(tester);
-    await tester.tap(find.text('Compressed MP3'));
+    await tester.tap(find.text('Original'));
+    await tester.pumpAndSettle();
+
+    expect(downloader.syncQuality, SyncQuality.best);
+    expect(await keyValue.loadString(SongDownloader.syncQualityKey), 'best');
+
+    await tester.tap(find.text('Compressed'));
     await tester.pumpAndSettle();
 
     expect(downloader.syncQuality, SyncQuality.compressed);
@@ -193,33 +191,29 @@ void main() {
       await keyValue.loadString(SongDownloader.syncQualityKey),
       'compressed',
     );
-    expect(
-      find.textContaining('transcoded by the server at up to 320 kbps'),
-      findsOneWidget,
-    );
   });
 
   testWidgets('the page shows the persisted quality, not the default', (
     tester,
   ) async {
-    // the real setter is the path the settings page takes: it writes the key
-    // and the in-memory state the page renders
     await downloader.setSyncQuality(SyncQuality.best);
-    expect(await keyValue.loadString(SongDownloader.syncQualityKey), 'best');
-
     await pumpPage(tester, downloader);
 
-    expect(find.text('Best available quality'), findsOneWidget);
-    expect(find.text('Compressed MP3'), findsNothing);
+    final segmented = tester.widget<SegmentedButton<SyncQuality>>(
+      find.byType(SegmentedButton<SyncQuality>),
+    );
+    expect(segmented.selected, {SyncQuality.best});
   });
 
-  testWidgets('offers the favorites sync as a toggle, off by default', (
-    tester,
-  ) async {
+  testWidgets('offers the favorites sync as a concise toggle, off by default',
+      (tester) async {
     await pumpPage(tester, downloader);
 
-    expect(find.text('Local Synchronization'), findsOneWidget);
-    expect(find.text('Keep favorite songs offline'), findsOneWidget);
+    expect(find.text('Sync favorite songs'), findsOneWidget);
+    expect(
+      find.textContaining('Downloads every song you star'),
+      findsNothing,
+    );
     expect(
       tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
       isFalse,
@@ -282,11 +276,7 @@ void main() {
     );
   });
 
-  group('background sync status', () {
-    /// The acceptance path: star songs, turn the sync on, and the page must
-    /// show what the background sync is doing. The sync pass itself needs the
-    /// plugin, so the queueing is reported the way the platform reports it:
-    /// one task status update per song.
+  group('sync status', () {
     Future<SongDownloader> enableWith(
       WidgetTester tester,
       List<String> ids,
@@ -316,13 +306,13 @@ void main() {
       return source;
     }
 
-    testWidgets('enabling the sync shows the queued work as background activity', (
+    testWidgets('enabling the sync shows concise queued status', (
       tester,
     ) async {
       await enableWith(tester, ['fav1', 'fav2']);
 
-      expect(find.text('Background sync'), findsOneWidget);
-      expect(find.text('Syncing 0 of 2 songs'), findsOneWidget);
+      expect(find.text('Sync status'), findsOneWidget);
+      expect(find.text('Syncing 0 / 2'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
     });
 
@@ -334,8 +324,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Syncing 0 of 2 songs'), findsOneWidget);
-      expect(find.text('Now: Song fav1 - Artist fav1'), findsOneWidget);
+      expect(find.text('Syncing 0 / 2'), findsOneWidget);
+      expect(find.text('Song fav1 - Artist fav1'), findsOneWidget);
     });
 
     testWidgets('a paused queue shows the sync as paused', (tester) async {
@@ -348,15 +338,11 @@ void main() {
       }
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Sync paused - 2 songs not downloaded yet'),
-        findsOneWidget,
-      );
+      expect(find.text('Paused (2 remaining)'), findsOneWidget);
     });
 
-    testWidgets('the status shows the library complete when the transfers end', (
-      tester,
-    ) async {
+    testWidgets('the status shows the library complete when the transfers end',
+        (tester) async {
       final source = await enableWith(tester, ['fav1', 'fav2']);
 
       for (final id in ['fav1', 'fav2']) {
@@ -366,7 +352,7 @@ void main() {
       }
       await tester.pumpAndSettle();
 
-      expect(find.text('All 2 songs saved offline'), findsOneWidget);
+      expect(find.text('2 songs synced'), findsOneWidget);
       expect(find.textContaining('Syncing'), findsNothing);
     });
 
@@ -378,39 +364,43 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('1 song failed. It will be tried again later.'),
-        findsOneWidget,
-      );
+      expect(find.text('1 failed'), findsOneWidget);
     });
 
     testWidgets('an empty library shows no status section', (tester) async {
       await pumpPage(tester, downloader);
 
-      expect(find.text('Background sync'), findsNothing);
+      expect(find.text('Sync status'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
     });
   });
 
-  testWidgets('a browser shows no quality toggle', (tester) async {
+  testWidgets('a browser shows concise unsupported message and no controls', (
+    tester,
+  ) async {
     final browser = MockSongDownloader();
     when(() => browser.localSyncSupported).thenReturn(false);
     when(() => browser.syncQuality).thenReturn(SyncQuality.compressed);
     when(() => browser.downloadFavorites).thenReturn(false);
+    when(() => browser.syncFolderDisplay).thenReturn('Default');
+    when(() => browser.hasCustomSettings).thenReturn(false);
     when(
       () => browser.syncProgress(),
     ).thenAnswer((_) async => const SyncProgress());
 
     await pumpPage(tester, browser);
 
-    expect(find.text('Quality of synced songs'), findsNothing);
-    expect(find.text('Keep favorite songs offline'), findsNothing);
+    expect(find.byType(SegmentedButton<SyncQuality>), findsNothing);
     expect(find.byType(SwitchListTile), findsNothing);
-    expect(find.text('Background sync'), findsNothing);
-    expect(find.textContaining('no offline library'), findsOneWidget);
+    expect(find.byIcon(Icons.settings_backup_restore), findsNothing);
+    expect(find.text('Sync status'), findsNothing);
+    expect(
+      find.text('Local sync is only available in the native app.'),
+      findsOneWidget,
+    );
   });
 
-  group('sync folder', () {
+  group('sync folder and reset', () {
     late Directory temp;
     late String appDir;
 
@@ -423,10 +413,10 @@ void main() {
       await temp.delete(recursive: true);
     });
 
-    /// A downloader whose plugin calls are stubbed: the folder validation, the
-    /// storage and the notification are the real path, the download plugin is
-    /// not loaded by a test run.
-    SongDownloader makeFolderDownloader() => SongDownloader(
+    SongDownloader makeFolderDownloader({
+      SyncFolderSafClient? saf,
+      Future<String?> Function({String? initialSafUri})? pickDirectory,
+    }) => SongDownloader(
       db: database,
       auth: auth,
       subsonic: subsonic,
@@ -436,121 +426,151 @@ void main() {
       defaultDir: () async => appDir,
       cancelGroup: () async {},
       syncPass: () {},
+      saf: saf,
+      pickDirectory: pickDirectory,
     );
 
-    /// The path the user is typing, applied through the page's own control.
-    /// The page scrolls, so the button is brought into view before it is tapped,
-    /// and the write the tap starts is settled before the test looks at the
-    /// result.
-    Future<void> applyPath(WidgetTester tester, String value) async {
-      await tester.enterText(find.byType(FormBuilderTextField), value);
-      await tester.pump();
-      await tester.ensureVisible(find.text('Apply'));
-      await tester.tap(find.text('Apply'));
-      await tester.pumpAndSettle();
-    }
-
-    testWidgets("the folder section shows the app's own folder and the field", (
-      tester,
-    ) async {
-      await pumpPage(tester, makeFolderDownloader());
+    testWidgets(
+        'shows read-only Default label and Choose button without text fields',
+        (tester) async {
+      final source = makeFolderDownloader();
+      await source.resolveSyncFolder();
+      await pumpPage(tester, source);
 
       expect(find.text('Sync folder'), findsOneWidget);
-      expect(
-        find.text("Synced songs are stored in the app's own folder."),
-        findsOneWidget,
-      );
-      expect(find.byType(FormBuilderTextField), findsOneWidget);
+      expect(find.text('Default'), findsOneWidget);
+      expect(find.text('Choose'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(TextFormField), findsNothing);
+      expect(find.text('Apply'), findsNothing);
       expect(find.text('Use default location'), findsNothing);
-    });
-
-    testWidgets('applying a folder stores the setting and shows the new path', (
-      tester,
-    ) async {
-      final folder = path.join(temp.path, 'music-sync');
-      final source = makeFolderDownloader();
-      await source.resolveSyncFolder();
-      await pumpPage(tester, source);
-
-      await applyPath(tester, folder);
-      await tester.pumpAndSettle();
-
-      expect(source.syncFolder, folder);
       expect(
-        await keyValue.loadString(SongDownloader.syncFolderKey),
-        folder,
-        reason: 'the setting is stored, so a restart comes back to the folder',
-      );
-      expect(find.textContaining('Synced songs are stored in:'), findsOneWidget);
-      expect(find.text('Use default location'), findsOneWidget);
-    });
-
-    testWidgets('the field is prefilled with the folder the app uses', (
-      tester,
-    ) async {
-      final folder = path.join(temp.path, 'music-sync');
-      final source = makeFolderDownloader();
-      await source.resolveSyncFolder();
-      await source.setSyncFolder(folder);
-      await pumpPage(tester, source);
-
-      expect(
-        tester.widget<FormBuilderTextField>(find.byType(FormBuilderTextField)).initialValue,
-        folder,
+        find.textContaining('Changing this moves the songs'),
+        findsNothing,
       );
     });
 
-    testWidgets('a relative path is refused before anything is stored', (
-      tester,
-    ) async {
-      final source = makeFolderDownloader();
+    testWidgets('tapping Choose opens picker, updates folder, and handles cancel',
+        (tester) async {
+      final picked = path.join(temp.path, 'music-sync');
+      var pickCount = 0;
+      String? nextPick = picked;
+      final source = makeFolderDownloader(
+        pickDirectory: ({initialSafUri}) async {
+          pickCount++;
+          return nextPick;
+        },
+      );
       await source.resolveSyncFolder();
       await pumpPage(tester, source);
 
-      await applyPath(tester, 'music/sync');
-
-      expect(find.text('Enter a full path'), findsOneWidget);
-      expect(source.syncFolder, appDir);
-      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
-    });
-
-    testWidgets('a folder that cannot be written reports the failure', (
-      tester,
-    ) async {
-      final target = Directory(path.join(temp.path, 'read-only'));
-      // the widget test runs in a fake clock, so the setup must be synchronous
-      target.createSync();
-      Process.runSync('chmod', ['500', target.path]);
-      final source = makeFolderDownloader();
-      await source.resolveSyncFolder();
-      await pumpPage(tester, source);
-
-      await applyPath(tester, target.path);
-
-      // the path is refused, so the app keeps using the folder it had
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Cannot write'), findsOneWidget);
-      expect(source.syncFolder, appDir);
-      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
-    });
-
-    testWidgets("the reset moves the library back to the app's own folder", (
-      tester,
-    ) async {
-      final folder = path.join(temp.path, 'music-sync');
-      final source = makeFolderDownloader();
-      await source.resolveSyncFolder();
-      await source.setSyncFolder(folder);
-      await pumpPage(tester, source);
-
-      await tester.ensureVisible(find.text('Use default location'));
-      await tester.tap(find.text('Use default location'));
+      await tester.tap(find.text('Choose'));
       await tester.pumpAndSettle();
 
+      expect(pickCount, 1);
+      expect(source.syncFolder, picked);
+      expect(find.text(picked), findsOneWidget);
+
+      nextPick = null;
+      await tester.tap(find.text('Choose'));
+      await tester.pumpAndSettle();
+
+      expect(pickCount, 2);
+      expect(source.syncFolder, picked);
+    });
+
+    testWidgets('tapping Choose reports picker errors', (tester) async {
+      final source = makeFolderDownloader(
+        pickDirectory: ({initialSafUri}) async =>
+            throw const AppException('Picker unavailable'),
+      );
+      await source.resolveSyncFolder();
+      await pumpPage(tester, source);
+
+      await tester.tap(find.text('Choose'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Picker unavailable'), findsOneWidget);
+      expect(source.syncFolderIsDefault, isTrue);
+    });
+
+    testWidgets('Android uses Choose button with no text input and formats SAF path',
+        (tester) async {
+      const safUri =
+          'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic';
+      final saf = FakeSyncFolderSafClient()..validTrees.add(safUri);
+      final source = makeFolderDownloader(
+        saf: saf,
+        pickDirectory: ({initialSafUri}) async => safUri,
+      );
+      await source.resolveSyncFolder();
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        await pumpPage(tester, source);
+
+        expect(find.text('Choose'), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+
+        await tester.tap(find.text('Choose'));
+        await tester.pumpAndSettle();
+
+        expect(source.syncFolder, safUri);
+        expect(find.text('Internal storage/Music/Crossonic'), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets(
+        'top-right reset icon is disabled at defaults and resets after Yes confirmation',
+        (tester) async {
+      final customFolder = path.join(temp.path, 'custom-music');
+      final source = makeFolderDownloader(
+        pickDirectory: ({initialSafUri}) async => customFolder,
+      );
+      await source.resolveSyncFolder();
+      await pumpPage(tester, source);
+
+      IconButton resetButton() => tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.settings_backup_restore),
+      );
+
+      expect(resetButton().onPressed, isNull);
+
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Original'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose'));
+      await tester.pumpAndSettle();
+
+      expect(resetButton().onPressed, isNotNull);
+
+      // Declining the dialog leaves settings customized
+      await tester.tap(find.byIcon(Icons.settings_backup_restore));
+      await tester.pumpAndSettle();
+      expect(find.text('Reset to defaults?'), findsOneWidget);
+
+      await tester.tap(find.text('No'));
+      await tester.pumpAndSettle();
+
+      expect(source.downloadFavorites, isTrue);
+      expect(source.syncQuality, SyncQuality.best);
+      expect(source.syncFolder, customFolder);
+
+      // Confirming resets all 3 settings
+      await tester.tap(find.byIcon(Icons.settings_backup_restore));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Yes'));
+      await tester.pumpAndSettle();
+
+      expect(source.downloadFavorites, isFalse);
+      expect(source.syncQuality, SyncQuality.compressed);
       expect(source.syncFolderIsDefault, isTrue);
       expect(source.syncFolder, appDir);
-      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
-      expect(find.text('Use default location'), findsNothing);
+      expect(find.text('Default'), findsOneWidget);
+      expect(resetButton().onPressed, isNull);
     });
   });
 }

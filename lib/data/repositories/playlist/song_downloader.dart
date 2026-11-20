@@ -19,6 +19,7 @@ import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder.dart';
+import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -29,6 +30,7 @@ import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/save_file.dart';
 import 'package:drift/drift.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart'
     show KeyValueStore;
@@ -160,11 +162,26 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// tested without the download plugin.
   late final void Function() _syncPass;
 
+  /// Bridge for Android Storage Access Framework operations. Injectable for
+  /// tests.
+  late final SyncFolderSafClient _saf;
+
+  /// Reactivates a persisted iOS security-scoped bookmark URI into a usable
+  /// local directory path. Injectable for tests.
+  late final Future<String?> Function(String bookmark) _activateBookmark;
+
+  /// Opens the platform folder picker. Injectable for tests.
+  late final Future<String?> Function({String? initialSafUri}) _pickDirectory;
+
   /// Songs whose last transfer failed are kept out of the queue for a while,
   /// so a song the server cannot serve is not re-enqueued on every sync pass.
   final DownloadFailureCooldown _failures = DownloadFailureCooldown();
 
   final Map<String, DownloadStatus> _downloadStatus = {};
+
+  /// Maps song id -> `content://` document URI while using an Android SAF
+  /// folder.
+  final Map<String, String> _safFileUris = {};
 
   /// Queued tasks the platform cannot transfer right now (the wifi
   /// requirement is not met). A paused task is still queued, so it stays
@@ -196,6 +213,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     Future<void> Function()? cancelGroup,
     void Function()? syncPass,
     Future<({BaseDirectory base, String directory})> Function()? taskLocation,
+    SyncFolderSafClient? saf,
+    Future<String?> Function(String bookmark)? activateBookmark,
+    Future<String?> Function({String? initialSafUri})? pickDirectory,
   }) : _client = client ?? http.Client(),
        _saveBytes = saveBytes ?? saveBytesToDisk,
        _enqueue = enqueue ?? ((task) => FileDownloader().enqueue(task)),
@@ -234,12 +254,37 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           );
           return (base: base, directory: directory);
         };
+    _saf = saf ?? MethodChannelSyncFolderSaf();
+    _activateBookmark =
+        activateBookmark ??
+        (bookmark) async {
+          final uri = await FileDownloader().uri.activate(Uri.parse(bookmark));
+          if (uri == null || uri.scheme != 'file') return null;
+          return uri.toFilePath();
+        };
+    _pickDirectory =
+        pickDirectory ??
+        ({String? initialSafUri}) async {
+          if (kIsWeb) return null;
+          if (defaultTargetPlatform == TargetPlatform.android) {
+            return _saf.pickDirectory(initialUri: initialSafUri);
+          }
+          if (defaultTargetPlatform == TargetPlatform.iOS) {
+            final picked = await FileDownloader().uri.pickDirectory(
+              persistedUriPermission: true,
+            );
+            return picked?.toString();
+          }
+          return FilePicker.getDirectoryPath(dialogTitle: "Sync folder");
+        };
     // a song starred while favorites download is enabled belongs in the
     // offline library too, and no page has to be open for that to happen
     _favorites.addListener(_onFavoritesChanged);
   }
 
   String? _dir;
+
+  bool get _isSafFolder => _dir != null && isSafTreeUri(_dir!);
 
   Future<void> init() async {
     if (kIsWeb) return;
@@ -254,7 +299,6 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // synced collection's files for files that left the library.
     loadSyncedCollections(await _db.managers.collectionDownloadTable.get());
     await resolveSyncFolder();
-    final dir = await Directory(_dir!).create(recursive: true);
 
     if (Platform.isAndroid) {
       // the plugin's own cache dir under the support directory is not part of
@@ -277,15 +321,30 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // the folder may be one the user already kept other files in, so only a
     // file that belongs to the offline library counts as a downloaded song
     final library = await offlineSongIds();
-    _downloadStatus.addEntries(
-      await dir
-          .list()
-          .where((f) => library.contains(path.basename(f.path)))
-          .map(
-            (f) => MapEntry(path.basename(f.path), DownloadStatus.downloaded),
-          )
-          .toList(),
-    );
+    if (_isSafFolder) {
+      try {
+        final children = await _saf.listChildren(_dir!);
+        for (final entry in children.entries) {
+          if (library.contains(entry.key)) {
+            _safFileUris[entry.key] = entry.value;
+            _downloadStatus[entry.key] = DownloadStatus.downloaded;
+          }
+        }
+      } catch (e) {
+        Log.debug("failed to list SAF sync folder '$_dir': $e");
+      }
+    } else {
+      final dir = await Directory(_dir!).create(recursive: true);
+      _downloadStatus.addEntries(
+        await dir
+            .list()
+            .where((f) => library.contains(path.basename(f.path)))
+            .map(
+              (f) => MapEntry(path.basename(f.path), DownloadStatus.downloaded),
+            )
+            .toList(),
+      );
+    }
     for (final t in await _db.managers.downloadTask
         .filter(
           (f) =>
@@ -321,8 +380,44 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   @visibleForTesting
   Future<void> resolveSyncFolder() async {
     _dir = await _defaultDir();
+    _customFolder = null;
+    _safFileUris.clear();
     final storedFolder = await _keyValue.loadString(syncFolderKey);
     if (storedFolder == null) return;
+    if (isSafTreeUri(storedFolder)) {
+      final validated = await _saf.validateTreeUri(storedFolder);
+      switch (validated) {
+        case Ok():
+          _customFolder = storedFolder;
+          _dir = storedFolder;
+        case Err(:final error):
+          Log.debug(
+            "stored sync folder '$storedFolder' is not usable: $error, using the default location",
+          );
+      }
+      return;
+    }
+    if (isBookmarkUri(storedFolder)) {
+      final activated = await _activateBookmark(storedFolder);
+      if (activated != null) {
+        final validated = await validateSyncFolder(activated);
+        switch (validated) {
+          case Ok(:final value):
+            _customFolder = storedFolder;
+            _dir = value;
+            return;
+          case Err(:final error):
+            Log.debug(
+              "stored sync folder '$storedFolder' is not usable: $error, using the default location",
+            );
+            return;
+        }
+      }
+      Log.debug(
+        "stored sync folder '$storedFolder' could not be activated, using the default location",
+      );
+      return;
+    }
     final validated = await validateSyncFolder(
       storedFolder,
       androidBase: await _androidBase(),
@@ -358,10 +453,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
   @override
   String? getPath(String songId) {
-    if (kIsWeb || _dir == null) return null;
-    final p = path.join(_dir!, songId);
-    if (isDownloaded(songId)) return p;
-    return null;
+    if (kIsWeb || _dir == null || !isDownloaded(songId)) return null;
+    if (_isSafFolder) return _safFileUris[songId];
+    return path.join(_dir!, songId);
   }
 
   Timer? _updateDebounce;
@@ -381,114 +475,169 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   Future<void> _update() async {
     if (kIsWeb || _updating || _dir == null) return;
     _updating = true;
-    Log.debug("updating download status of songs in the offline library");
-    final songIds = await offlineSongIds();
+    try {
+      Log.debug("updating download status of songs in the offline library");
+      final songIds = await offlineSongIds();
 
-    final records = await FileDownloader().database.allRecords(
-      group: _taskGroup,
-    );
-    Log.trace("canceling downloads that are no longer needed");
-    await FileDownloader().cancelAll(
-      tasks: records
-          .where((r) => !songIds.contains(r.taskId))
-          .map((r) => r.task),
-    );
+      final records = await FileDownloader().database.allRecords(
+        group: _taskGroup,
+      );
+      Log.trace("canceling downloads that are no longer needed");
+      await FileDownloader().cancelAll(
+        tasks: records
+            .where((r) => !songIds.contains(r.taskId))
+            .map((r) => r.task),
+      );
 
-    // the format each stored task asked the server for, keyed by song id; a
-    // file is only kept if its format is the one the current setting wants
-    final formatById = {
-      for (final r in records) r.taskId: downloadFormatKeyOfUri(
-        Uri.parse(r.task.url),
-      ),
-    };
+      // the format each stored task asked the server for, keyed by song id; a
+      // file is only kept if its format is the one the current setting wants
+      final formatById = {
+        for (final r in records) r.taskId: downloadFormatKeyOfUri(
+          Uri.parse(r.task.url),
+        ),
+      };
 
-    final dir = await Directory(_dir!).create(recursive: true);
-
-    for (final f in await dir.list().toList()) {
-      final id = path.basename(f.path);
-      // a file the app did not write has no task record, and the folder may be
-      // one the user already kept other files in: those are not the sync's to
-      // delete, however the library changes
-      if (!formatById.containsKey(id)) {
-        Log.debug("leaving '$id' alone: not a file this app downloaded");
-        continue;
-      }
-      if (songIds.contains(id) && await _formatMatches(formatById[id], id)) {
-        songIds.remove(id);
-        _downloadStatus[id] = DownloadStatus.downloaded;
-        Log.trace("found downloaded file for song $id");
-        continue;
-      }
-      // the file left the library, or its format is not the one the setting
-      // asks for: drop the file and its record; in the second case the id stays
-      // in songIds, so the wanted format is fetched again
-      File(f.path).delete();
-      FileDownloader().database.deleteRecordWithId(id);
-      _downloadStatus.remove(id);
-      Log.debug("deleted downloaded file for song $id");
-    }
-
-    for (final id in songIds.toList()) {
-      final record = await FileDownloader().database.recordForId(id);
-      if (record != null) {
-        if (record.status.isFinalState) {
-          await FileDownloader().database.deleteRecordWithId(id);
+      if (_isSafFolder) {
+        final Map<String, String> children;
+        try {
+          children = await _saf.listChildren(_dir!);
+        } catch (e) {
+          Log.debug("failed to list SAF sync folder '$_dir': $e");
+          return;
+        }
+        for (final entry in children.entries) {
+          final id = entry.key;
+          final docUri = entry.value;
+          if (!formatById.containsKey(id)) {
+            Log.debug("leaving '$id' alone: not a file this app downloaded");
+            continue;
+          }
+          if (songIds.contains(id) &&
+              await _formatMatches(formatById[id], id)) {
+            songIds.remove(id);
+            _safFileUris[id] = docUri;
+            _downloadStatus[id] = DownloadStatus.downloaded;
+            Log.trace("found downloaded file for song $id");
+            continue;
+          }
+          await _saf.deleteDocument(docUri);
+          _safFileUris.remove(id);
+          FileDownloader().database.deleteRecordWithId(id);
           _downloadStatus.remove(id);
-        } else {
-          songIds.remove(id);
+          Log.debug("deleted downloaded file for song $id");
+        }
+      } else {
+        final dir = await Directory(_dir!).create(recursive: true);
+
+        for (final f in await dir.list().toList()) {
+          final id = path.basename(f.path);
+          // a file the app did not write has no task record, and the folder may be
+          // one the user already kept other files in: those are not the sync's to
+          // delete, however the library changes
+          if (!formatById.containsKey(id)) {
+            Log.debug("leaving '$id' alone: not a file this app downloaded");
+            continue;
+          }
+          if (songIds.contains(id) &&
+              await _formatMatches(formatById[id], id)) {
+            songIds.remove(id);
+            _downloadStatus[id] = DownloadStatus.downloaded;
+            Log.trace("found downloaded file for song $id");
+            continue;
+          }
+          // the file left the library, or its format is not the one the setting
+          // asks for: drop the file and its record; in the second case the id stays
+          // in songIds, so the wanted format is fetched again
+          File(f.path).delete();
+          FileDownloader().database.deleteRecordWithId(id);
+          _downloadStatus.remove(id);
+          Log.debug("deleted downloaded file for song $id");
         }
       }
-    }
 
-    if (songIds.isNotEmpty) {
-      Log.debug(
-        "found ${songIds.length} songs that still need to be downloaded, enqueuing...",
+      for (final id in songIds.toList()) {
+        final record = await FileDownloader().database.recordForId(id);
+        if (record != null) {
+          if (record.status.isFinalState) {
+            await FileDownloader().database.deleteRecordWithId(id);
+            _downloadStatus.remove(id);
+          } else {
+            songIds.remove(id);
+          }
+        }
+      }
+
+      if (songIds.isNotEmpty) {
+        Log.debug(
+          "found ${songIds.length} songs that still need to be downloaded, enqueuing...",
+        );
+      }
+
+      final tasks = <DownloadTask>[];
+      final taskIds = <String>[];
+      final now = DateTime.now();
+      final location = _isSafFolder ? null : await _taskLocation();
+      for (final id in songIds) {
+        if (_failures.active(id, now)) {
+          // a song whose last transfer failed is left out of this pass; the
+          // cooldown expires and the next update() retries it
+          continue;
+        }
+        final uri = await downloadUriFor(id);
+        // a song whose metadata can't be resolved this round is skipped;
+        // the next update() retries it
+        if (uri == null) {
+          continue;
+        }
+        tasks.add(_buildDownloadTask(id, uri, location));
+        taskIds.add(id);
+      }
+
+      final result = await FileDownloader().enqueueAll(tasks);
+      _downloadStatus.addEntries(
+        // taskIds is built alongside tasks, so the enqueue result indexes line
+        // up with the ids; indexing songIds would shift after a skipped song.
+        taskIds.indexed
+            .where((i) => result[i.$1] && !_downloadStatus.containsKey(i.$2))
+            .map((i) => MapEntry(i.$2, DownloadStatus.enqueued)),
+      );
+    } finally {
+      _updating = false;
+    }
+  }
+
+  DownloadTask _buildDownloadTask(
+    String id,
+    Uri uri,
+    ({BaseDirectory base, String directory})? location,
+  ) {
+    if (_isSafFolder) {
+      return UriDownloadTask(
+        group: _taskGroup,
+        url: uri.toString(),
+        httpRequestMethod: "GET",
+        allowPause: false,
+        directoryUri: Uri.parse(_dir!),
+        filename: id,
+        requiresWiFi: true,
+        taskId: id,
+        updates: Updates.status,
+        retries: 5,
       );
     }
-
-    final tasks = <DownloadTask>[];
-    final taskIds = <String>[];
-    final now = DateTime.now();
-    final location = await _taskLocation();
-    for (final id in songIds) {
-      if (_failures.active(id, now)) {
-        // a song whose last transfer failed is left out of this pass; the
-        // cooldown expires and the next update() retries it
-        continue;
-      }
-      final uri = await downloadUriFor(id);
-      // a song whose metadata can't be resolved this round is skipped;
-      // the next update() retries it
-      if (uri == null) {
-        continue;
-      }
-      tasks.add(
-        DownloadTask(
-          group: _taskGroup,
-          url: uri.toString(),
-          httpRequestMethod: "GET",
-          allowPause: true,
-          baseDirectory: location.base,
-          directory: location.directory,
-          filename: id,
-          requiresWiFi: true,
-          taskId: id,
-          updates: Updates.status,
-          retries: 5,
-        ),
-      );
-      taskIds.add(id);
-    }
-
-    final result = await FileDownloader().enqueueAll(tasks);
-    _downloadStatus.addEntries(
-      // taskIds is built alongside tasks, so the enqueue result indexes line
-      // up with the ids; indexing songIds would shift after a skipped song.
-      taskIds.indexed
-          .where((i) => result[i.$1] && !_downloadStatus.containsKey(i.$2))
-          .map((i) => MapEntry(i.$2, DownloadStatus.enqueued)),
+    return DownloadTask(
+      group: _taskGroup,
+      url: uri.toString(),
+      httpRequestMethod: "GET",
+      allowPause: true,
+      baseDirectory: location!.base,
+      directory: location.directory,
+      filename: id,
+      requiresWiFi: true,
+      taskId: id,
+      updates: Updates.status,
+      retries: 5,
     );
-    _updating = false;
   }
 
   SyncQuality _syncQuality = defaultSyncQuality;
@@ -524,78 +673,253 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// page shows nothing until the app actually has a folder.
   String? get syncFolder => _dir;
 
-  /// Whether the library is in the app's own folder. The settings page shows
-  /// the "Use default location" control only when the user picked a folder.
+  /// Whether the library is in the app's own folder.
   bool get syncFolderIsDefault => _customFolder == null;
 
-  /// Moves the offline library to [requested] and stores the choice. The path
-  /// is validated first — created when missing, proven writable — so a bad
-  /// path never leaves the library half-moved. Files already synced move with
-  /// their names, which are the song ids, so the next sync pass finds them in
-  /// the new folder as downloaded; files the app did not write stay where they
-  /// are. Transfers in flight are canceled before anything moves, so none
-  /// lands in the folder the library has left, and the sync pass re-enqueues
-  /// whatever the new folder does not hold.
+  /// Human-readable label for the current sync folder.
+  String get syncFolderDisplay =>
+      formatSyncFolderDisplay(_dir, isDefault: syncFolderIsDefault);
+
+  /// Whether any local synchronization setting differs from its default.
+  bool get hasCustomSettings =>
+      _downloadFavorites ||
+      _syncQuality != defaultSyncQuality ||
+      !syncFolderIsDefault;
+
+  /// Moves the offline library to [requested] and stores the choice. Supports
+  /// filesystem paths, Android SAF tree URIs, and iOS security-scoped bookmark
+  /// URIs. Files already synced move with their names (the song ids); files
+  /// the app did not write stay where they are. Transfers in flight are
+  /// canceled before anything moves, and the sync pass re-enqueues whatever the
+  /// new folder does not hold.
   ///
   /// Asking for the app's own folder is the reset: the setting is removed,
   /// exactly as [resetSyncFolder] does.
   Future<Result<void>> setSyncFolder(String requested) async {
     if (kIsWeb) return const Result.ok(null);
-    final defaultDir = await _defaultDir();
-    final isDefault = path.equals(
-      path.normalize(requested.trim()),
-      path.normalize(defaultDir),
-    );
-    // the app's own folder is not one the user picks: on Android it is the
-    // internal support dir, which is outside the tree scoped storage lets the
-    // app write to, so the base check would refuse the app's own library
-    final validated = await validateSyncFolder(
-      requested,
-      androidBase: isDefault ? null : await _androidBase(),
-    );
-    switch (validated) {
-      case Err(:final error):
-        return Result.error(error);
-      case Ok(:final value):
-        if (_dir != null && path.equals(value, _dir!)) {
-          // the folder the app is already writing to: nothing to move, nothing
-          // to store, and no reason to re-run the sync
-          return const Result.ok(null);
-        }
-        final old = _dir;
-        // the setting lands before the files move: a store that fails must
-        // change nothing, while a move that fails after it is repaired by the
-        // pass below re-downloading what did not arrive
-        try {
-          if (isDefault) {
-            await _keyValue.remove(syncFolderKey);
-          } else {
-            await _keyValue.store(syncFolderKey, value);
-          }
-        } on Exception catch (e) {
-          return Result.error(e);
-        }
-        // cancel before the move: a transfer that finishes while the files are
-        // moving would land in the folder the library is leaving, after the
-        // move has already looked at it, and stay behind
-        await _cancelGroup();
-        if (old != null) {
-          // only the files the app wrote move; a folder the user picked may
-          // already hold their own files, which are none of the sync's business
-          final owned = {...await offlineSongIds(), ..._downloadStatus.keys};
-          final counts = await moveSyncLibraryFiles(old, value, owned);
-          Log.debug(
-            "moved ${counts.moved} synced files to '$value', ${counts.failed} left behind",
-          );
-        }
-        // the app's own folder IS the default: the setting is absent there, not
-        // pointed at the default path, so a fresh client behaves the same
-        _customFolder = isDefault ? null : value;
-        _dir = value;
-        notifyListeners();
-        _syncPass();
+    final trimmed = requested.trim();
+
+    String? storedValue;
+    late final String activeDir;
+    var targetIsDefault = false;
+    var targetIsSaf = false;
+
+    if (isSafTreeUri(trimmed)) {
+      final validated = await _saf.validateTreeUri(trimmed);
+      switch (validated) {
+        case Err(:final error):
+          return Result.error(error);
+        case Ok():
+      }
+      if (_customFolder != null && _customFolder == trimmed) {
         return const Result.ok(null);
+      }
+      storedValue = trimmed;
+      activeDir = trimmed;
+      targetIsSaf = true;
+    } else if (isBookmarkUri(trimmed)) {
+      final activated = await _activateBookmark(trimmed);
+      if (activated == null) {
+        return const Result.error(
+          AppException("Cannot access selected folder"),
+        );
+      }
+      final validated = await validateSyncFolder(activated);
+      switch (validated) {
+        case Err(:final error):
+          return Result.error(error);
+        case Ok(:final value):
+          if (_dir != null && path.equals(value, _dir!)) {
+            return const Result.ok(null);
+          }
+          storedValue = trimmed;
+          activeDir = value;
+      }
+    } else {
+      final defaultDir = await _defaultDir();
+      targetIsDefault = path.equals(
+        path.normalize(trimmed),
+        path.normalize(defaultDir),
+      );
+      // the app's own folder is not one the user picks: on Android it is the
+      // internal support dir, which is outside the tree scoped storage lets the
+      // app write to, so the base check would refuse the app's own library
+      final validated = await validateSyncFolder(
+        trimmed,
+        androidBase: targetIsDefault ? null : await _androidBase(),
+      );
+      switch (validated) {
+        case Err(:final error):
+          return Result.error(error);
+        case Ok(:final value):
+          if (_dir != null && path.equals(value, _dir!)) {
+            // the folder the app is already writing to: nothing to move,
+            // nothing to store, and no reason to re-run the sync
+            return const Result.ok(null);
+          }
+          storedValue = targetIsDefault ? null : value;
+          activeDir = value;
+      }
     }
+
+    final old = _dir;
+    final oldIsSaf = old != null && isSafTreeUri(old);
+    // the setting lands before the files move: a store that fails must
+    // change nothing, while a move that fails after it is repaired by the
+    // pass below re-downloading what did not arrive
+    try {
+      if (targetIsDefault) {
+        await _keyValue.remove(syncFolderKey);
+      } else {
+        await _keyValue.store(syncFolderKey, storedValue!);
+      }
+    } on Exception catch (e) {
+      return Result.error(e);
+    }
+    // cancel before the move: a transfer that finishes while the files are
+    // moving would land in the folder the library is leaving, after the
+    // move has already looked at it, and stay behind
+    await _cancelGroup();
+    final newSafUris = <String, String>{};
+    if (old != null) {
+      // only the files the app wrote move; a folder the user picked may
+      // already hold their own files, which are none of the sync's business
+      final owned = {...await offlineSongIds(), ..._downloadStatus.keys};
+      if (!oldIsSaf && !targetIsSaf) {
+        final counts = await moveSyncLibraryFiles(old, activeDir, owned);
+        Log.debug(
+          "moved ${counts.moved} synced files to '$activeDir', ${counts.failed} left behind",
+        );
+      } else {
+        final counts = await _moveBetweenSafAndLocal(
+          from: old,
+          fromIsSaf: oldIsSaf,
+          to: activeDir,
+          toIsSaf: targetIsSaf,
+          owned: owned,
+          newSafUris: newSafUris,
+        );
+        Log.debug(
+          "moved ${counts.moved} synced files to '$activeDir', ${counts.failed} left behind",
+        );
+      }
+    }
+    // the app's own folder IS the default: the setting is absent there, not
+    // pointed at the default path, so a fresh client behaves the same
+    _customFolder = targetIsDefault ? null : storedValue;
+    _dir = activeDir;
+    _safFileUris
+      ..clear()
+      ..addAll(newSafUris);
+    notifyListeners();
+    _syncPass();
+    return const Result.ok(null);
+  }
+
+  Future<({int moved, int failed})> _moveBetweenSafAndLocal({
+    required String from,
+    required bool fromIsSaf,
+    required String to,
+    required bool toIsSaf,
+    required Set<String> owned,
+    required Map<String, String> newSafUris,
+  }) async {
+    var moved = 0;
+    var failed = 0;
+    try {
+      if (!fromIsSaf && toIsSaf) {
+        if (!Directory(from).existsSync()) return (moved: 0, failed: 0);
+        final existing = await _saf.listChildren(to);
+        for (final entry in Directory(from).listSync()) {
+          if (entry is! File) continue;
+          final id = path.basename(entry.path);
+          if (!owned.contains(id)) continue;
+          try {
+            final destUri = await _saf.copyFileToTree(
+              sourcePath: entry.path,
+              treeUri: to,
+              displayName: id,
+              existingDocUri: existing[id],
+            );
+            newSafUris[id] = destUri;
+            try {
+              entry.deleteSync();
+            } on Exception catch (_) {}
+            moved++;
+          } on Exception catch (_) {
+            _downloadStatus.remove(id);
+            failed++;
+          }
+        }
+      } else if (fromIsSaf && toIsSaf) {
+        final srcChildren = await _saf.listChildren(from);
+        final existing = await _saf.listChildren(to);
+        for (final entry in srcChildren.entries) {
+          final id = entry.key;
+          if (!owned.contains(id)) continue;
+          try {
+            final destUri = await _saf.copyDocumentToTree(
+              sourceDocUri: entry.value,
+              destTreeUri: to,
+              displayName: id,
+              existingDocUri: existing[id],
+            );
+            newSafUris[id] = destUri;
+            await _saf.deleteDocument(entry.value);
+            moved++;
+          } on Exception catch (_) {
+            _downloadStatus.remove(id);
+            failed++;
+          }
+        }
+      } else if (fromIsSaf && !toIsSaf) {
+        Directory(to).createSync(recursive: true);
+        final srcChildren = await _saf.listChildren(from);
+        for (final entry in srcChildren.entries) {
+          final id = entry.key;
+          if (!owned.contains(id)) continue;
+          try {
+            await _saf.copyDocumentToFile(
+              sourceDocUri: entry.value,
+              destPath: path.join(to, id),
+            );
+            await _saf.deleteDocument(entry.value);
+            moved++;
+          } on Exception catch (_) {
+            _downloadStatus.remove(id);
+            failed++;
+          }
+        }
+      }
+    } on Exception catch (e) {
+      Log.debug("failed to move sync library files from '$from' to '$to': $e");
+      _downloadStatus.removeWhere((id, _) => owned.contains(id));
+    }
+    return (moved: moved, failed: failed);
+  }
+
+  /// Opens the platform's native folder picker and applies the chosen folder.
+  /// Returns `true` when a folder was selected and applied, `false` when the
+  /// user canceled the picker.
+  Future<Result<bool>> pickSyncFolder() async {
+    if (kIsWeb) return const Result.ok(false);
+    final String? chosen;
+    try {
+      chosen = await _pickDirectory(
+        initialSafUri:
+            _customFolder != null && isSafTreeUri(_customFolder!)
+                ? _customFolder
+                : null,
+      );
+    } on Exception catch (e) {
+      return Result.error(e);
+    }
+    if (chosen == null) return const Result.ok(false);
+    final result = await setSyncFolder(chosen);
+    return switch (result) {
+      Ok() => const Result.ok(true),
+      Err(:final error) => Result.error(error),
+    };
   }
 
   /// Puts the library back in the app's own folder and forgets the custom
@@ -603,6 +927,74 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   Future<Result<void>> resetSyncFolder() async {
     if (_customFolder == null) return const Result.ok(null);
     return setSyncFolder(await _defaultDir());
+  }
+
+  /// Resets favorites sync, sync quality, and sync folder to their defaults.
+  /// Favorite-only files are pruned before moving back from a custom folder so
+  /// they are neither copied back needlessly nor orphaned in the old folder.
+  Future<Result<void>> resetSyncSettings() async {
+    if (kIsWeb) return const Result.ok(null);
+    try {
+      await _keyValue.store(favoritesDownloadKey, false);
+      await _keyValue.store(syncQualityKey, defaultSyncQuality.name);
+    } on Exception catch (e) {
+      return Result.error(e);
+    }
+    _downloadFavorites = false;
+    _syncQuality = defaultSyncQuality;
+
+    if (_customFolder != null) {
+      await _cancelGroup();
+      final keep = await offlineSongIds();
+      final pruneIds = _downloadStatus.keys
+          .where((id) => !keep.contains(id))
+          .toList();
+      if (pruneIds.isNotEmpty) {
+        if (_isSafFolder) {
+          try {
+            final children =
+                pruneIds.any((id) => !_safFileUris.containsKey(id))
+                    ? await _saf.listChildren(_dir!)
+                    : const <String, String>{};
+            for (final id in pruneIds) {
+              final uri = _safFileUris.remove(id) ?? children[id];
+              if (uri != null) {
+                await _saf.deleteDocument(uri);
+              }
+              _downloadStatus.remove(id);
+            }
+          } on Exception catch (e) {
+            Log.debug("failed to prune SAF files during reset: $e");
+            for (final id in pruneIds) {
+              _safFileUris.remove(id);
+              _downloadStatus.remove(id);
+            }
+          }
+        } else if (_dir != null) {
+          for (final id in pruneIds) {
+            final file = File(path.join(_dir!, id));
+            if (file.existsSync()) {
+              try {
+                file.deleteSync();
+              } on Exception catch (_) {}
+            }
+            _downloadStatus.remove(id);
+          }
+        }
+      }
+      final folderResult = await setSyncFolder(await _defaultDir());
+      switch (folderResult) {
+        case Err(:final error):
+          notifyListeners();
+          return Result.error(error);
+        case Ok():
+          return const Result.ok(null);
+      }
+    }
+
+    notifyListeners();
+    _syncPass();
+    return const Result.ok(null);
   }
 
   /// Where a task writes. The default location stays `applicationSupport` +
@@ -854,6 +1246,12 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         _paused.remove(status.task.taskId);
         _failures.clear(status.task.taskId);
         _downloadStatus[status.task.taskId] = DownloadStatus.downloaded;
+        if (status.task case final UriTask uriTask when uriTask.fileUri != null) {
+          _safFileUris[status.task.taskId] = uriTask.fileUri.toString();
+        } else if (_isSafFolder &&
+            !_safFileUris.containsKey(status.task.taskId)) {
+          unawaited(_refreshSafUri(status.task.taskId));
+        }
       case TaskStatus.notFound || TaskStatus.failed || TaskStatus.canceled:
         // a deliberate cancel (the song left the library) is not a failure;
         // only a transfer the server refused keeps the song out of the queue
@@ -863,7 +1261,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         _paused.remove(status.task.taskId);
         // a failed transcode must not leave a partial file behind;
         // download files are keyed by taskId
-        _deletePartialFile(status.task.taskId);
+        _deletePartialFile(status.task.taskId, task: status.task);
         _downloadStatus.remove(status.task.taskId);
       case TaskStatus.waitingToRetry || TaskStatus.paused:
         // a paused task stays queued, so the sync pass sees it as pending;
@@ -892,8 +1290,33 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   @visibleForTesting
   void taskStatusUpdate(TaskStatusUpdate update) => _statusCallback(update);
 
-  void _deletePartialFile(String taskId) {
+  Future<void> _refreshSafUri(String taskId) async {
+    final dir = _dir;
+    if (dir == null || !isSafTreeUri(dir)) return;
+    try {
+      final children = await _saf.listChildren(dir);
+      final uri = children[taskId];
+      if (uri != null && _dir == dir) {
+        _safFileUris[taskId] = uri;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  void _deletePartialFile(String taskId, {Task? task}) {
     if (_dir == null) return;
+    if (_isSafFolder) {
+      final fromTask = switch (task) {
+        final UriTask t => t.fileUri?.toString(),
+        _ => null,
+      };
+      final uri = fromTask ?? _safFileUris.remove(taskId);
+      if (uri != null) {
+        Log.trace("deleting partial download for song $taskId");
+        unawaited(_saf.deleteDocument(uri));
+      }
+      return;
+    }
     final file = File(path.join(_dir!, taskId));
     if (file.existsSync()) {
       Log.trace("deleting partial download for song $taskId");
@@ -912,9 +1335,17 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           .delete();
       await FileDownloader().cancelTaskWithId(song.id);
       await FileDownloader().database.deleteRecordWithId(song.id);
-      final file = File(path.join(_dir!, song.id));
-      if (file.existsSync()) {
-        await file.delete();
+      if (_isSafFolder) {
+        final uri = _safFileUris.remove(song.id) ??
+            (await _saf.listChildren(_dir!))[song.id];
+        if (uri != null) {
+          await _saf.deleteDocument(uri);
+        }
+      } else {
+        final file = File(path.join(_dir!, song.id));
+        if (file.existsSync()) {
+          await file.delete();
+        }
       }
       _downloadStatus.remove(song.id);
       notifyListeners();
@@ -929,22 +1360,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     await _db.managers.songDownloadTable.create(
       (o) => o(songId: song.id, added: DateTime.now()),
     );
-    final location = await _taskLocation();
-    final enqueued = await _enqueue(
-      DownloadTask(
-        group: _taskGroup,
-        url: uri.toString(),
-        httpRequestMethod: "GET",
-        allowPause: true,
-        baseDirectory: location.base,
-        directory: location.directory,
-        filename: song.id,
-        requiresWiFi: true,
-        taskId: song.id,
-        updates: Updates.status,
-        retries: 5,
-      ),
-    );
+    final location = _isSafFolder ? null : await _taskLocation();
+    final enqueued = await _enqueue(_buildDownloadTask(song.id, uri, location));
     if (!enqueued) {
       // The row is inserted before the enqueue; a row with no task would make
       // _update() re-enqueue this song forever, showing a phantom download state.
@@ -972,7 +1389,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     Log.trace("clearing download status");
     final library = _downloadStatus.keys.toList();
     final custom = _customFolder;
+    final safUris = Map<String, String>.from(_safFileUris);
     _downloadStatus.clear();
+    _safFileUris.clear();
     _paused.clear();
     _syncedCollections.clear();
     // the folder setting is wiped with the rest of the database on logout, so
@@ -985,12 +1404,21 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (_dir == null) return;
     try {
       if (custom != null) {
-        // the user picked this folder: the app deletes the files it wrote
-        // there (named by song id), never the folder it does not own
-        for (final id in library) {
-          final file = File(path.join(_dir!, id));
-          if (file.existsSync()) {
-            unawaited(file.delete());
+        if (isSafTreeUri(custom)) {
+          for (final id in library) {
+            final uri = safUris[id];
+            if (uri != null) {
+              unawaited(_saf.deleteDocument(uri));
+            }
+          }
+        } else {
+          // the user picked this folder: the app deletes the files it wrote
+          // there (named by song id), never the folder it does not own
+          for (final id in library) {
+            final file = File(path.join(_dir!, id));
+            if (file.existsSync()) {
+              unawaited(file.delete());
+            }
           }
         }
         // the setting is gone with the database, so the app goes back to its

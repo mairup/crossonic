@@ -10,6 +10,7 @@ package org.crossonic.app;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.view.KeyEvent;
 import androidx.annotation.NonNull;
 import androidx.media3.session.MediaController;
@@ -26,6 +27,7 @@ public class MainActivity extends FlutterActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        SyncFolderSaf.attachActivity(this);
         CLog.debug("MainActivity.onStart", "Connecting to playback service", null);
         SessionToken sessionToken = new SessionToken(this, new ComponentName(this, PlaybackService.class));
         mediaControllerFuture = new MediaController.Builder(this, sessionToken).buildAsync();
@@ -44,6 +46,20 @@ public class MainActivity extends FlutterActivity {
         MediaController.releaseFuture(mediaControllerFuture);
 
         FlutterIntegration.removeMethodCallback("setInterceptVolumeKeys");
+    }
+
+    @Override
+    protected void onDestroy() {
+        SyncFolderSaf.detachActivity(this);
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (SyncFolderSaf.handleActivityResult(this, requestCode, resultCode, data)) {
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override

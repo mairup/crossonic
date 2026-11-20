@@ -411,7 +411,8 @@ public class CrossonicPlayer implements Player {
             // there is no alternative to seeking
             return true;
         }
-        if (Objects.requireNonNull(uri.getScheme()).equalsIgnoreCase("file")) {
+        final String scheme = uri.getScheme();
+        if (scheme != null && (scheme.equalsIgnoreCase("file") || scheme.equalsIgnoreCase("content"))) {
             return true;
         }
         if (Objects.equals(uri.getQueryParameter("format"), "raw")) {

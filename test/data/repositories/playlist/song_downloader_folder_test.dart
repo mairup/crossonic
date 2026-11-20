@@ -12,12 +12,14 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -36,6 +38,108 @@ class MockSubsonicAuth extends Mock implements SubsonicAuth {}
 class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
 class MockKeyValueRepository extends Mock implements KeyValueRepository {}
+
+class FakeSyncFolderSafClient implements SyncFolderSafClient {
+  final Set<String> validTrees = {};
+  final Map<String, Map<String, String>> trees = {};
+  final Map<String, List<int>> docBytes = {};
+  Future<String?> Function({String? initialUri})? onPickDirectory;
+  int _nextId = 1;
+
+  void addTree(String treeUri, {Map<String, List<int>> files = const {}}) {
+    validTrees.add(treeUri);
+    trees[treeUri] = {};
+    for (final entry in files.entries) {
+      final docUri = _docUri(treeUri, entry.key);
+      trees[treeUri]![entry.key] = docUri;
+      docBytes[docUri] = entry.value;
+    }
+  }
+
+  String _docUri(String treeUri, String name) =>
+      '$treeUri/document/${_nextId++}_$name';
+
+  @override
+  Future<String?> pickDirectory({String? initialUri}) async {
+    if (onPickDirectory != null) {
+      return onPickDirectory!(initialUri: initialUri);
+    }
+    return null;
+  }
+
+  @override
+  Future<Result<void>> validateTreeUri(String treeUri) async {
+    if (validTrees.contains(treeUri)) {
+      return const Result.ok(null);
+    }
+    return const Result.error(AppException('Selected folder is not accessible'));
+  }
+
+  @override
+  Future<Map<String, String>> listChildren(String treeUri) async {
+    if (!validTrees.contains(treeUri)) {
+      throw const AppException('Selected folder is not accessible');
+    }
+    return Map<String, String>.from(trees[treeUri] ?? const {});
+  }
+
+  @override
+  Future<bool> deleteDocument(String documentUri) async {
+    docBytes.remove(documentUri);
+    for (final tree in trees.values) {
+      tree.removeWhere((_, uri) => uri == documentUri);
+    }
+    return true;
+  }
+
+  @override
+  Future<String> copyFileToTree({
+    required String sourcePath,
+    required String treeUri,
+    required String displayName,
+    String? existingDocUri,
+  }) async {
+    if (!validTrees.contains(treeUri)) {
+      throw const AppException('Target SAF folder unavailable');
+    }
+    final bytes = File(sourcePath).readAsBytesSync();
+    final destUri = existingDocUri ?? _docUri(treeUri, displayName);
+    trees[treeUri]![displayName] = destUri;
+    docBytes[destUri] = bytes;
+    return destUri;
+  }
+
+  @override
+  Future<void> copyDocumentToFile({
+    required String sourceDocUri,
+    required String destPath,
+  }) async {
+    final bytes = docBytes[sourceDocUri];
+    if (bytes == null) {
+      throw const AppException('Source SAF document missing');
+    }
+    final file = File(destPath);
+    file.parent.createSync(recursive: true);
+    file.writeAsBytesSync(bytes);
+  }
+
+  @override
+  Future<String> copyDocumentToTree({
+    required String sourceDocUri,
+    required String destTreeUri,
+    required String displayName,
+    String? existingDocUri,
+  }) async {
+    final bytes = docBytes[sourceDocUri];
+    if (bytes == null || !validTrees.contains(destTreeUri)) {
+      throw const AppException('Copy between SAF trees failed');
+    }
+    final destUri = existingDocUri ?? _docUri(destTreeUri, displayName);
+    trees[destTreeUri]![displayName] = destUri;
+    docBytes[destUri] = List<int>.from(bytes);
+    return destUri;
+  }
+}
 
 /// The folder setting: what a stored path resolves to at startup, what a
 /// change moves and stores, and what the tasks are built to write to. The
@@ -119,6 +223,8 @@ void main() {
     List<DownloadTask>? enqueued,
     KeyValueRepository? keyValueOverride,
     void Function()? onCancel,
+    SyncFolderSafClient? saf,
+    Future<String?> Function({String? initialSafUri})? pickDirectory,
   }) {
     final downloader = SongDownloader(
       db: database,
@@ -153,6 +259,8 @@ void main() {
                   enqueued.add(task);
                   return true;
                 },
+      saf: saf,
+      pickDirectory: pickDirectory,
     );
     // the seam reads the instance it belongs to, so a folder change is seen
     downloaderFolder = () => downloader.syncFolder ?? appDir;
@@ -530,6 +638,218 @@ void main() {
 
       expect(tasks.single.baseDirectory, BaseDirectory.applicationSupport);
       expect(tasks.single.directory, "downloaded_songs");
+    });
+  });
+
+  group('Android SAF folder', () {
+    const safTreeA =
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic';
+    const safTreeB =
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FOther';
+
+    test('resolveSyncFolder accepts valid SAF tree URI and falls back when invalid',
+        () async {
+      final saf = FakeSyncFolderSafClient()..addTree(safTreeA);
+      await keyValue.store(SongDownloader.syncFolderKey, safTreeA);
+
+      final valid = makeDownloader(saf: saf);
+      await valid.resolveSyncFolder();
+
+      expect(valid.syncFolder, safTreeA);
+      expect(valid.syncFolderIsDefault, isFalse);
+      expect(valid.syncFolderDisplay, 'Internal storage/Music/Crossonic');
+
+      await keyValue.store(SongDownloader.syncFolderKey, safTreeB);
+      final invalid = makeDownloader(saf: saf);
+      await invalid.resolveSyncFolder();
+
+      expect(invalid.syncFolder, appDir);
+      expect(invalid.syncFolderIsDefault, isTrue);
+      expect(
+        await keyValue.loadString(SongDownloader.syncFolderKey),
+        safTreeB,
+      );
+    });
+
+    test('moves owned files default -> SAF -> SAF -> default without touching user files',
+        () async {
+      final saf = FakeSyncFolderSafClient()
+        ..addTree(safTreeA, files: {'user.mp3': 'keep'.codeUnits})
+        ..addTree(safTreeB);
+
+      final old = Directory(appDir)..createSync(recursive: true);
+      await File(path.join(old.path, 'song1')).writeAsString('bytes1');
+      await File(path.join(old.path, 'user_local.mp3')).writeAsString('mine');
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'song1', added: DateTime.now()),
+      );
+
+      final downloader = makeDownloader(saf: saf);
+      await downloader.resolveSyncFolder();
+
+      expect(await downloader.setSyncFolder(safTreeA), isA<Ok>());
+      expect(File(path.join(old.path, 'song1')).existsSync(), isFalse);
+      expect(File(path.join(old.path, 'user_local.mp3')).existsSync(), isTrue);
+      expect(saf.trees[safTreeA]!.keys, containsAll(['song1', 'user.mp3']));
+
+      // Move SAF -> SAF
+      expect(await downloader.setSyncFolder(safTreeB), isA<Ok>());
+      expect(saf.trees[safTreeA]!.keys, equals(['user.mp3']));
+      expect(saf.trees[safTreeB]!.keys, equals(['song1']));
+
+      // Reset SAF -> default
+      expect(await downloader.resetSyncFolder(), isA<Ok>());
+      expect(downloader.syncFolderIsDefault, isTrue);
+      expect(saf.trees[safTreeB], isEmpty);
+      expect(File(path.join(appDir, 'song1')).readAsStringSync(), 'bytes1');
+    });
+
+    test('SAF downloads build UriDownloadTask and resolve content URI playback path',
+        () async {
+      final saf = FakeSyncFolderSafClient()..addTree(safTreeA);
+      await addSong('mp31');
+      final tasks = <DownloadTask>[];
+      final downloader = makeDownloader(saf: saf, enqueued: tasks);
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncFolder(safTreeA);
+
+      await downloader.toggleDownload(song('mp31'));
+
+      expect(tasks.single, isA<UriDownloadTask>());
+      final uriTask = tasks.single as UriDownloadTask;
+      expect(uriTask.directoryUri, Uri.parse(safTreeA));
+      expect(uriTask.filename, 'mp31');
+
+      const docUri =
+          '$safTreeA/document/primary%3AMusic%2FCrossonic%2Fmp31';
+      final completedTask = UriDownloadTask.fromJson({
+        ...uriTask.toJson(),
+        'filename': ':::mp31::::::$docUri:::',
+      });
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(completedTask, TaskStatus.complete),
+      );
+
+      expect(downloader.isDownloaded('mp31'), isTrue);
+      expect(downloader.getPath('mp31'), docUri);
+    });
+  });
+
+  group('pickSyncFolder', () {
+    test('canceled picker returns Ok(false) and leaves settings unchanged',
+        () async {
+      final downloader = makeDownloader(
+        pickDirectory: ({initialSafUri}) async => null,
+      );
+      await downloader.resolveSyncFolder();
+
+      final result = await downloader.pickSyncFolder();
+
+      expect(result, isA<Ok<bool>>());
+      expect((result as Ok<bool>).value, isFalse);
+      expect(downloader.syncFolderIsDefault, isTrue);
+    });
+
+    test('picked folder applies and returns Ok(true)', () async {
+      final picked = path.join(temp.path, 'picked-music');
+      final downloader = makeDownloader(
+        pickDirectory: ({initialSafUri}) async => picked,
+      );
+      await downloader.resolveSyncFolder();
+
+      final result = await downloader.pickSyncFolder();
+
+      expect(result, isA<Ok<bool>>());
+      expect((result as Ok<bool>).value, isTrue);
+      expect(downloader.syncFolder, picked);
+      expect(downloader.syncFolderIsDefault, isFalse);
+    });
+
+    test('picker exception returns Err', () async {
+      final downloader = makeDownloader(
+        pickDirectory: ({initialSafUri}) async =>
+            throw const AppException('Permission denied'),
+      );
+      await downloader.resolveSyncFolder();
+
+      final result = await downloader.pickSyncFolder();
+
+      expect(result, isA<Err<bool>>());
+    });
+  });
+
+  group('resetSyncSettings', () {
+    test(
+        'resets favorites, quality, and folder while pruning favorite-only files and preserving kept + user files',
+        () async {
+      when(() => repo.getStarredSongs())
+          .thenAnswer((_) async => const Result.ok(<Song>[]));
+
+      final customDir = Directory(path.join(temp.path, 'custom-music'))
+        ..createSync();
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'keep1', added: DateTime.now()),
+      );
+      await database.managers.favoritesTable.create(
+        (o) => o(
+          id: 'fav1',
+          type: FavoriteType.song.name,
+          starred: DateTime.now(),
+        ),
+      );
+
+      final downloader = makeDownloader();
+      await downloader.resolveSyncFolder();
+      await downloader.setSyncQuality(SyncQuality.best);
+      await downloader.setFavoritesDownload(true);
+      await downloader.setSyncFolder(customDir.path);
+
+      // Simulate synced files + a user-owned file in the custom folder
+      await File(path.join(customDir.path, 'keep1')).writeAsString('keep');
+      await File(path.join(customDir.path, 'fav1')).writeAsString('fav');
+      await File(path.join(customDir.path, 'My own track.mp3'))
+          .writeAsString('mine');
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(
+          DownloadTask(url: 'http://music.example/keep1', taskId: 'keep1'),
+          TaskStatus.complete,
+        ),
+      );
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(
+          DownloadTask(url: 'http://music.example/fav1', taskId: 'fav1'),
+          TaskStatus.complete,
+        ),
+      );
+
+      expect(downloader.hasCustomSettings, isTrue);
+
+      final result = await downloader.resetSyncSettings();
+
+      expect(result, isA<Ok>());
+      expect(downloader.downloadFavorites, isFalse);
+      expect(downloader.syncQuality, SyncQuality.compressed);
+      expect(downloader.syncFolderIsDefault, isTrue);
+      expect(downloader.syncFolder, appDir);
+      expect(downloader.hasCustomSettings, isFalse);
+
+      expect(
+        await keyValue.loadBool(SongDownloader.favoritesDownloadKey),
+        isFalse,
+      );
+      expect(
+        await keyValue.loadString(SongDownloader.syncQualityKey),
+        'compressed',
+      );
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), isNull);
+
+      expect(File(path.join(appDir, 'keep1')).readAsStringSync(), 'keep');
+      expect(File(path.join(appDir, 'fav1')).existsSync(), isFalse);
+      expect(File(path.join(customDir.path, 'fav1')).existsSync(), isFalse);
+      expect(
+        File(path.join(customDir.path, 'My own track.mp3')).existsSync(),
+        isTrue,
+      );
     });
   });
 }

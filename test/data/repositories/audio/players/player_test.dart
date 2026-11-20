@@ -116,6 +116,23 @@ void main() {
     expect(p.streamUri(makeSong("downloaded")), Uri.file(localPath));
   });
 
+  test("a downloaded song on Android SAF plays from its content URI", () async {
+    const contentUri =
+        "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2Fs1";
+    final p = TestAudioPlayer(
+      downloader: FakeLocalSongSource({"saf": contentUri}),
+      filePlayback: true,
+    );
+    await p.configureServerURL(
+      streamUri: Uri.parse("https://crossonic.example/rest/stream?c=crossonic"),
+      coverUri: Uri.parse("https://crossonic.example/rest/getCoverArt"),
+      supportsTimeOffset: true,
+      supportsTimeOffsetMs: true,
+    );
+
+    expect(p.streamUri(makeSong("saf")), Uri.parse(contentUri));
+  });
+
   test("a downloaded song plays from its local file at a resume position", () async {
     final p = await configured();
 

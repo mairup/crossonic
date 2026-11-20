@@ -52,6 +52,7 @@ public class FlutterIntegration {
         CLog.debug("FlutterIntegration.getEngine", "Creating new engine", null);
         flutterEngine = new FlutterEngine(context.getApplicationContext());
         FlutterEngineCache.getInstance().put(ENGINE_ID, flutterEngine);
+        SyncFolderSaf.register(context.getApplicationContext(), flutterEngine.getDartExecutor().getBinaryMessenger());
         methodChannel = new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), "org.crossonic.app.player.methods");
         methodChannel.setMethodCallHandler(FlutterIntegration::onMethodCall);
         new EventChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), "org.crossonic.app.player.events").setStreamHandler(new EventChannel.StreamHandler() {

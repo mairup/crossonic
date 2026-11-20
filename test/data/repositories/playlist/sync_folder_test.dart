@@ -9,6 +9,7 @@
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/playlist/sync_folder.dart';
+import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
@@ -197,6 +198,68 @@ void main() {
 
       expect(counts.moved, 0);
       expect(counts.failed, 0);
+    });
+  });
+
+  group('sync folder helpers', () {
+    test('recognizes Android SAF tree URIs and iOS bookmark URIs', () {
+      expect(
+        isSafTreeUri(
+          'content://com.android.externalstorage.documents/tree/primary%3AMusic',
+        ),
+        isTrue,
+      );
+      expect(isSafTreeUri('/home/mai/Music'), isFalse);
+
+      expect(isBookmarkUri('urlbookmark://abc123'), isTrue);
+      expect(isBookmarkUri('/home/mai/Music'), isFalse);
+    });
+
+    test('formats default, desktop, and Android SAF folder labels', () {
+      expect(
+        formatSyncFolderDisplay('/app/downloaded_songs', isDefault: true),
+        'Default',
+      );
+      expect(formatSyncFolderDisplay(null, isDefault: false), 'Default');
+      expect(
+        formatSyncFolderDisplay('/home/mai/Music/crossonic', isDefault: false),
+        '/home/mai/Music/crossonic',
+      );
+      expect(
+        formatSyncFolderDisplay(
+          'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic',
+          isDefault: false,
+        ),
+        'Internal storage/Music/Crossonic',
+      );
+      expect(
+        formatSyncFolderDisplay(
+          'content://com.android.externalstorage.documents/tree/primary%3A',
+          isDefault: false,
+        ),
+        'Internal storage',
+      );
+      expect(
+        formatSyncFolderDisplay(
+          'content://com.android.externalstorage.documents/tree/home%3ACrossonic',
+          isDefault: false,
+        ),
+        'Documents/Crossonic',
+      );
+      expect(
+        formatSyncFolderDisplay(
+          'content://com.android.externalstorage.documents/tree/1234-5678%3AMusic',
+          isDefault: false,
+        ),
+        '1234-5678/Music',
+      );
+      expect(
+        formatSyncFolderDisplay(
+          'content://com.example.provider/tree/custom_root',
+          isDefault: false,
+        ),
+        'custom_root',
+      );
     });
   });
 }

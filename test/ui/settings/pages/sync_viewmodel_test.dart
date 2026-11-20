@@ -6,11 +6,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
+
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -23,14 +24,10 @@ class MockSongDownloader extends Mock implements SongDownloader {}
 void main() {
   late MockSongDownloader downloader;
 
-  // mocktail needs a valid SyncQuality to build the `any()` matcher, and a
-  // String for the folder path
-  setUpAll(
-    () => {
-      registerFallbackValue(SyncQuality.best),
-      registerFallbackValue(''),
-    },
-  );
+  setUpAll(() {
+    registerFallbackValue(SyncQuality.best);
+    registerFallbackValue('');
+  });
 
   setUp(() {
     downloader = MockSongDownloader();
@@ -39,13 +36,15 @@ void main() {
     when(() => downloader.localSyncSupported).thenReturn(true);
     when(() => downloader.syncFolder).thenReturn(null);
     when(() => downloader.syncFolderIsDefault).thenReturn(true);
+    when(() => downloader.syncFolderDisplay).thenReturn('Default');
+    when(() => downloader.hasCustomSettings).thenReturn(false);
     when(() => downloader.setSyncQuality(any()))
         .thenAnswer((_) async => const Result.ok(null));
     when(() => downloader.setFavoritesDownload(any()))
         .thenAnswer((_) async => const Result.ok(null));
-    when(() => downloader.setSyncFolder(any()))
-        .thenAnswer((_) async => const Result.ok(null));
-    when(() => downloader.resetSyncFolder())
+    when(() => downloader.pickSyncFolder())
+        .thenAnswer((_) async => const Result.ok(false));
+    when(() => downloader.resetSyncSettings())
         .thenAnswer((_) async => const Result.ok(null));
     // the view model refreshes the progress on every notification, so the
     // mock must answer that call like the real downloader does
@@ -83,6 +82,19 @@ void main() {
       expect(vm.favoritesDownload, isTrue);
       vm.dispose();
     });
+
+    test('reads folder display and custom settings flag from the downloader',
+        () {
+      when(() => downloader.syncFolderDisplay)
+          .thenReturn('Internal storage/Music');
+      when(() => downloader.hasCustomSettings).thenReturn(true);
+
+      final vm = buildViewModel();
+
+      expect(vm.syncFolderDisplay, 'Internal storage/Music');
+      expect(vm.hasCustomSettings, isTrue);
+      vm.dispose();
+    });
   });
 
   group('updateQuality', () {
@@ -96,10 +108,9 @@ void main() {
     });
 
     test('reports the result the setting write produced', () async {
-      when(() => downloader.setSyncQuality(any()))
-          .thenAnswer(
-            (_) async => const Result.error(AppException("Setting not saved")),
-          );
+      when(() => downloader.setSyncQuality(any())).thenAnswer(
+        (_) async => const Result.error(AppException("Setting not saved")),
+      );
 
       final vm = buildViewModel();
 
@@ -136,32 +147,32 @@ void main() {
 
   group('downloader notification', () {
     test(
-        'a downloader notification refreshes the settings and notifies',
-        () async {
-          final vm = buildViewModel();
-          final listener =
-              verify(
-                    () => downloader.addListener(captureAny()),
-                  ).captured.single
-                  as void Function();
+      'a downloader notification refreshes the settings and notifies',
+      () async {
+        final vm = buildViewModel();
+        final listener =
+            verify(
+                  () => downloader.addListener(captureAny()),
+                ).captured.single
+                as void Function();
 
-          var notified = false;
-          vm.addListener(() => notified = true);
-          when(() => downloader.syncQuality).thenReturn(SyncQuality.compressed);
-          when(() => downloader.downloadFavorites).thenReturn(true);
-          listener();
-          // the page is refreshed as the progress read completes
-          await Future<void>.delayed(Duration.zero);
+        var notified = false;
+        vm.addListener(() => notified = true);
+        when(() => downloader.syncQuality).thenReturn(SyncQuality.compressed);
+        when(() => downloader.downloadFavorites).thenReturn(true);
+        listener();
+        // the page is refreshed as the progress read completes
+        await Future<void>.delayed(Duration.zero);
 
-          expect(vm.syncQuality, SyncQuality.compressed);
-          expect(vm.favoritesDownload, isTrue);
-          expect(notified, isTrue);
-          vm.dispose();
-        },
+        expect(vm.syncQuality, SyncQuality.compressed);
+        expect(vm.favoritesDownload, isTrue);
+        expect(notified, isTrue);
+        vm.dispose();
+      },
     );
   });
 
-  group('sync folder', () {
+  group('sync folder and reset', () {
     test('reads the folder the downloader uses', () {
       when(() => downloader.syncFolder).thenReturn('/data/music-sync');
 
@@ -180,58 +191,49 @@ void main() {
       vm.dispose();
     });
 
-    test('updateFolder writes through to the downloader', () {
+    test('pickFolder tracks busy and movingFolder while running', () async {
+      final completer = Completer<Result<bool>>();
+      when(() => downloader.pickSyncFolder()).thenAnswer((_) => completer.future);
+
       final vm = buildViewModel();
+      expect(vm.busy, isFalse);
+      expect(vm.movingFolder, isFalse);
 
-      vm.updateFolder('/data/music-sync');
+      final pending = vm.pickFolder();
+      expect(vm.busy, isTrue);
+      expect(vm.movingFolder, isTrue);
 
-      verify(() => downloader.setSyncFolder('/data/music-sync')).called(1);
+      completer.complete(const Result.ok(true));
+      final result = await pending;
+
+      expect(result, isA<Ok<bool>>());
+      expect((result as Ok<bool>).value, isTrue);
+      expect(vm.busy, isFalse);
+      expect(vm.movingFolder, isFalse);
+      verify(() => downloader.pickSyncFolder()).called(1);
       vm.dispose();
     });
 
-    test('reports the result the path validation produced', () async {
-      when(() => downloader.setSyncFolder(any())).thenAnswer(
-        (_) async => const Result.error(AppException("Cannot write to '/x'")),
-      );
+    test('resetDefaults writes through to the downloader and clears busy flags',
+        () async {
+      final completer = Completer<Result<void>>();
+      when(() => downloader.resetSyncSettings())
+          .thenAnswer((_) => completer.future);
 
       final vm = buildViewModel();
+      final pending = vm.resetDefaults();
+      expect(vm.busy, isTrue);
+      expect(vm.movingFolder, isTrue);
 
-      final result = await vm.updateFolder('/x');
+      completer.complete(const Result.ok(null));
+      final result = await pending;
 
-      expect(result, isA<Err>());
+      expect(result, isA<Ok>());
+      expect(vm.busy, isFalse);
+      expect(vm.movingFolder, isFalse);
+      verify(() => downloader.resetSyncSettings()).called(1);
       vm.dispose();
     });
-
-    test('resetFolder writes through to the downloader', () async {
-      final vm = buildViewModel();
-
-      await vm.resetFolder();
-
-      verify(() => downloader.resetSyncFolder()).called(1);
-      vm.dispose();
-    });
-
-    test(
-        'the folder picker is offered on desktop and not on the mobile platforms',
-        () {
-          final vm = buildViewModel();
-
-          debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-          expect(vm.folderPickerSupported, isTrue);
-
-          // a mobile picker hands back a content URI the app cannot write to,
-          // so there the path field is the only control
-          debugDefaultTargetPlatformOverride = TargetPlatform.android;
-          expect(vm.folderPickerSupported, isFalse);
-
-          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-          expect(vm.folderPickerSupported, isFalse);
-
-          // the binding checks its invariant before tearDown, so reset here
-          debugDefaultTargetPlatformOverride = null;
-          vm.dispose();
-        },
-    );
   });
 
   group('progress and status', () {
@@ -307,9 +309,7 @@ void main() {
 
       var notified = false;
       vm.addListener(() => notified = true);
-      when(
-        () => downloader.syncProgress(),
-      ).thenAnswer(
+      when(() => downloader.syncProgress()).thenAnswer(
         (_) async => const SyncProgress(total: 5, downloaded: 2, queued: 3),
       );
       listener();

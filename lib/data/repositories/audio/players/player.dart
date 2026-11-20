@@ -183,7 +183,11 @@ abstract class AudioPlayer {
     // song that is already on disk hit the network and fail.
     if (supportsFilePlayback) {
       final path = _downloader.getPath(s.id);
-      if (path != null) return path.toFileUri();
+      if (path != null) {
+        return path.startsWith("content://")
+            ? Uri.parse(path)
+            : path.toFileUri();
+      }
     }
 
     final queryParams = {
