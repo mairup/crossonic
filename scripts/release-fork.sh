@@ -95,7 +95,12 @@ DART=""
 APKSIGNER=$(resolve_bin apksigner "${BUILD_TOOLS:+${BUILD_TOOLS}apksigner}" "$HOME/Android/Sdk/build-tools/36.0.0/apksigner") || true
 STATE="$HOME/.local/state/crossonic-release"
 LOG="$STATE/release.log"
-MAI_AI=mai-ai
+# The music stack (navidrome, crossonic, crossonic-dev, ...) moved to nab9 on
+# 2026-11-22; mai-ai keeps a disabled rollback tree that still holds an old
+# crossonic-dev container. Deploying there left this host's public check
+# failing while the stale container answered on a port nobody serves: the web
+# deploy target is nab9, the host whose pod units are the live ones.
+DEPLOY_HOST=nab9
 DEPLOY=/home/mai/www/music-stack/crossonic
 DEV_DEPLOY=/home/mai/www/music-stack/crossonic-dev
 FORGEJO_ENV="$HOME/mind-core/.secrets/forgejo.env"
@@ -351,7 +356,7 @@ bust_bootstrap() { # $1 = remote dir, $2 = sha to bake in; quote-free sed (remot
   # -n is load-bearing: the service runs this script via `git show | bash`, so
   # the script itself is bash's stdin and an ssh without -n would consume the
   # rest of it, silently truncating the run after the first deploy
-  ssh -n "$MAI_AI" "cd $1/web && sed -i -e 's|\?v=[a-zA-Z0-9]\{3,\}|?v=TMP|g' -e 's|main\.dart\.js\([^a-z]\)|main.dart.js?v=$2\1|g' -e 's|main\.dart\.mjs\([^a-z]\)|main.dart.mjs?v=$2\1|g' -e 's|main\.dart\.wasm\([^a-z]\)|main.dart.wasm?v=$2\1|g' -e 's|?v=TMP|?v=$2|g' flutter_bootstrap.js"
+  ssh -n "$DEPLOY_HOST" "cd $1/web && sed -i -e 's|\?v=[a-zA-Z0-9]\{3,\}|?v=TMP|g' -e 's|main\.dart\.js\([^a-z]\)|main.dart.js?v=$2\1|g' -e 's|main\.dart\.mjs\([^a-z]\)|main.dart.mjs?v=$2\1|g' -e 's|main\.dart\.wasm\([^a-z]\)|main.dart.wasm?v=$2\1|g' -e 's|?v=TMP|?v=$2|g' flutter_bootstrap.js"
 }
 
 served_sha() { # $1 = URL of flutter_bootstrap.js -> the entry ref that host is serving
@@ -386,7 +391,7 @@ PY
     notify "⚠️ crossonic pipeline: could not stamp version.json (no deploy state written)"
     return 1
   fi
-  scp -q "$out" "$MAI_AI:$rdir/web/version.json" || {
+  scp -q "$out" "$DEPLOY_HOST:$rdir/web/version.json" || {
     log "FATAL: scp of stamped version.json to $rdir/web failed"
     notify "⚠️ crossonic pipeline: version.json stamp did not reach $rdir"
     return 1; }
@@ -469,9 +474,9 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
   fi
   build_web_zip "$hostfile" || return 1
   if [ "$DRY" -eq 1 ]; then log "DRY: $label web $VER built, not deployed"; return 0; fi
-  scp -q "$STATE/Crossonic-$VER-web.zip" "$STATE/Crossonic-$VER-SHA256SUMS.txt" "$MAI_AI:$rdir/"
+  scp -q "$STATE/Crossonic-$VER-web.zip" "$STATE/Crossonic-$VER-SHA256SUMS.txt" "$DEPLOY_HOST:$rdir/"
   # -n as in bust_bootstrap: keep ssh from eating the piped script on stdin
-  if ! ssh -n "$MAI_AI" "cd $rdir && sha256sum -c 'Crossonic-$VER-SHA256SUMS.txt' && unzip -oq 'Crossonic-$VER-web.zip' -d web"; then
+  if ! ssh -n "$DEPLOY_HOST" "cd $rdir && sha256sum -c 'Crossonic-$VER-SHA256SUMS.txt' && unzip -oq 'Crossonic-$VER-web.zip' -d web"; then
     log "FATAL: $label deploy to mai-ai failed"; notify "⚠️ crossonic pipeline: $label web deploy failed"; return 1
   fi
   stamp_version "$rdir" "$sha" || return 1
@@ -487,13 +492,13 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
   # unit, then read the served build back from the container port and the public
   # URL. The state file is written only once the public host answers with the
   # deployed sha, so a deploy that did not reach the browser is retried next fire.
-  if ! ssh -n "$MAI_AI" "systemctl --user restart '$unit'"; then
+  if ! ssh -n "$DEPLOY_HOST" "systemctl --user restart '$unit'"; then
     log "FATAL: $label pod restart command failed ($unit)"; notify "⚠️ crossonic pipeline: $label pod restart failed ($unit)"; return 1
   fi
   local i active=0 served=""
   for i in 1 2 3 4 5 6 7 8 9 10; do
     sleep 5
-    if ssh -n "$MAI_AI" "systemctl --user is-active --quiet '$unit'"; then active=1; break; fi
+    if ssh -n "$DEPLOY_HOST" "systemctl --user is-active --quiet '$unit'"; then active=1; break; fi
   done
   if [ "$active" -eq 0 ]; then
     log "FATAL: $label pod $unit is not active after restart"
@@ -502,7 +507,7 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
   fi
   log "$label pod $unit restarted (active)"
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    served=$(ssh -n "$MAI_AI" "curl -s --max-time 5 'http://127.0.0.1:$port/flutter_bootstrap.js'" | grep -o 'main\.dart\.js?v=[0-9a-f]\{3,\}' | head -1)
+    served=$(ssh -n "$DEPLOY_HOST" "curl -s --max-time 5 'http://127.0.0.1:$port/flutter_bootstrap.js'" | grep -o 'main\.dart\.js?v=[0-9a-f]\{3,\}' | head -1)
     [ "$served" = "main.dart.js?v=$sha" ] && break
     sleep 5
   done
@@ -529,7 +534,7 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
 
 deploy_web() { # prod: music.mairup.space (crossonic container :4534)
   deploy_web_to "$DEPLOY" "$MAIN_SHA" "https://music.mairup.space/" last_main prod "podman-compose@crossonic.service" 4534 "$APP_HOST_PROD" || return 1
-  scp -q "$MAI_AI:$DEPLOY/README.md" "$STATE/README.md"
+  scp -q "$DEPLOY_HOST:$DEPLOY/README.md" "$STATE/README.md"
   python3 - "$STATE/README.md" "$VER" "$MAIN_SHA" "$(cut -d' ' -f1 "$STATE/Crossonic-$VER-SHA256SUMS.txt")" <<'PY'
 import re, sys
 path, ver, sha, zsha = sys.argv[1:5]
@@ -542,7 +547,7 @@ if n == 0:
     sys.exit(1)
 open(path, "w").write(text)
 PY
-  scp -q "$STATE/README.md" "$MAI_AI:$DEPLOY/README.md"
+  scp -q "$STATE/README.md" "$DEPLOY_HOST:$DEPLOY/README.md"
 }
 
 deploy_dev_web() { # dev: crossonic.mairup.space (crossonic-dev container :4535)
