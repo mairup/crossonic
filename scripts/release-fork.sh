@@ -202,6 +202,52 @@ release_tags() { # full-version release tags merged into main, oldest first
   git tag -l 'v*' --merged origin/main | grep -v -- '-' | sort -V || true
 }
 
+release_bullets() { # $1 = target_ref, $2 = prev_ref (optional)
+  # concise, hash-free bullet list of non-merge, non-bump commits since the
+  # previous tag; shared by the body and the title so they never disagree
+  local target=$1 prev=${2:-}
+  if [ -z "$prev" ]; then
+    prev=$(git describe --tags --abbrev=0 "${target}^" 2>/dev/null || true)
+  fi
+  local log_args=(--no-merges --format='- %s')
+  if [ -n "$prev" ]; then
+    log_args+=("${prev}..${target}")
+  else
+    log_args+=(-n 20 "$target")
+  fi
+  git log "${log_args[@]}" | grep -Ev '^- Bump (the dev \+build|version)\b' || true
+}
+
+# The release TITLE must describe the build, never echo the tag: a beta tester
+# browsing the release list sees "v0.5.3-beta+41" and learns nothing about
+# what is in it. The title comes from the same commit subjects as the body —
+# the newest change first, word-truncated to keep it short. The in-app
+# updater matches asset names, never the title, so naming is safe. Curated
+# notes (RELEASE_NOTES/_FILE) come with a curated title (RELEASE_NAME).
+release_title() { # $1 = kind (beta|stable), $2 = tag, $3 = target_ref, $4 = prev_ref (optional)
+  # two local statements: bash expands ALL right-hand sides of one local before
+  # assigning any, so ver=${tag#v} in one line reads an unset tag under set -u
+  local kind=$1 tag=$2 target=$3 prev=${4:-} summary first
+  local ver=${tag#v}
+  if [ -n "${RELEASE_NAME:-}" ]; then printf '%s\n' "$RELEASE_NAME"; return 0; fi
+  first=$(release_bullets "$target" "$prev" | sed -n '1s/^- //p')
+  if [ -z "$first" ]; then
+    if [ "$kind" = beta ]; then summary="Maintenance rebuild (build number bump)"
+    else summary="Maintenance release"; fi
+  else
+    summary=$first
+    if [ ${#summary} -gt 60 ]; then
+      summary=${summary:0:60}
+      summary=${summary% *}
+    fi
+  fi
+  if [ "$kind" = beta ]; then
+    printf 'Crossonic beta %s — %s\n' "$ver" "$summary"
+  else
+    printf 'Crossonic %s — %s\n' "$ver" "$summary"
+  fi
+}
+
 build_release_body() { # $1 = kind (beta|stable), $2 = tag, $3 = target_ref, $4 = prev_ref (optional)
   # Callers can pass curated release notes via RELEASE_NOTES_FILE or RELEASE_NOTES.
   # Otherwise generate a concise, hash-free bullet list of non-merge, non-bump commits
@@ -215,18 +261,8 @@ build_release_body() { # $1 = kind (beta|stable), $2 = tag, $3 = target_ref, $4 
     printf '%s\n' "$RELEASE_NOTES"
     return 0
   fi
-  if [ -z "$prev" ]; then
-    prev=$(git describe --tags --abbrev=0 "${target}^" 2>/dev/null || true)
-  fi
-  local log_args=(--no-merges --format='- %s')
-  if [ -n "$prev" ]; then
-    log_args+=("${prev}..${target}")
-  else
-    log_args+=(-n 20 "$target")
-  fi
   local bullets
-  bullets=$(git log "${log_args[@]}" \
-    | grep -Ev '^- Bump (the dev \+build|version)\b' || true)
+  bullets=$(release_bullets "$target" "$prev")
   local header
   if [ "$kind" = "beta" ]; then
     header="Beta build from the \`dev\` branch. Enable Beta updates in Settings -> Updates to install in-app, or download below."
@@ -701,10 +737,11 @@ publish_dev_beta() { # open beta channel: the Forgejo prerelease of the dev buil
     log "release $tag exists (id $id) — completing its assets"
   fi
   if [ -z "$id" ]; then
-    local body
+    local body name
     body=$(build_release_body beta "$tag" "$DEV_SHA")
+    name=$(release_title beta "$tag" "$DEV_SHA")
     id=$(curl -s -X POST -H "Authorization: token $(forgejo_token)" -H "Content-Type: application/json" \
-      -d "$(jq -n --arg tag "$tag" --arg body "$body" --arg target "$DEV_SHA" '{tag_name:$tag, target_commitish:$target, name:$tag, body:$body, draft:false, prerelease:true}')" \
+      -d "$(jq -n --arg tag "$tag" --arg name "$name" --arg body "$body" --arg target "$DEV_SHA" '{tag_name:$tag, target_commitish:$target, name:$name, body:$body, draft:false, prerelease:true}')" \
       "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases" | jq -r '.id // empty')
     if [ -z "$id" ] && [ "$(release_lookup "$tag")" = "200" ]; then
       # the create lost a race or its response: adopt the release it made
@@ -779,11 +816,12 @@ publish_app() {
     notify "no Forgejo token - release $tag not published"
     return 1
   fi
-  local body
+  local body name
   body=$(build_release_body stable "$tag" origin/main "$LAST_TAG")
+  name=$(release_title stable "$tag" origin/main "$LAST_TAG")
   local id
-  id=$(curl -s -X POST -H "Authorization: token $tok" -H "Content-Type: application/json" \
-    -d "$(jq -n --arg tag "$tag" --arg body "$body" '{tag_name:$tag, name:$tag, body:$body, draft:false, prerelease:false}')" \
+  id=$(curl -s -X POST -H "Authorization: token ***" -H "Content-Type: application/json" \
+    -d "$(jq -n --arg tag "$tag" --arg name "$name" --arg body "$body" '{tag_name:$tag, name:$name, body:$body, draft:false, prerelease:false}')" \
     "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases" | jq '.id')
   if [ -z "$id" ] || [ "$id" = "null" ]; then
     log "FATAL: Forgejo release create failed"; notify "⚠️ crossonic pipeline: Forgejo release create failed for $tag"; return 1
