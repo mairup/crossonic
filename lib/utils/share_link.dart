@@ -17,9 +17,10 @@ import 'package:share_plus/share_plus.dart';
 // paths, so opening one lands the app on the item page. A link is a pointer
 // to an item, not a server object: no query parameters, no share records,
 // no expiry. Web builds use the app's own origin; native builds use the
-// canonical deep-link domain, which is the build-time APP_HOST (see
-// app_host.dart), registered in the Android intent filter and in the
-// assetlinks.json served by the web deployment at that host.
+// canonical share host (SHARE_HOST, see app_host.dart), which every target
+// configures with the same value — a link is user-facing, so it must open
+// the production deployment even when the build that produced it runs
+// against the dev one.
 
 String albumShareLink(String albumId) => _routeLink("release", albumId);
 

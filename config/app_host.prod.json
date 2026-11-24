@@ -1,3 +1,5 @@
 {
-  "APP_HOST": "music.mairup.space"
+  "APP_HOST": "music.mairup.space",
+  "ALT_HOST": "",
+  "SHARE_HOST": "music.mairup.space"
 }

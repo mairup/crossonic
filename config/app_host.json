@@ -1,3 +1,5 @@
 {
-  "APP_HOST": "crossonic.mairup.space"
+  "APP_HOST": "crossonic.mairup.space",
+  "ALT_HOST": "music.mairup.space",
+  "SHARE_HOST": "music.mairup.space"
 }

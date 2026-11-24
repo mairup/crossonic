@@ -6,19 +6,35 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-// The canonical host of the app's own share and deep links. It is build
+// The hosts of the app's own share and deep links. Both are build
 // configuration, never a literal: the pipeline builds every target with
 // `--dart-define-from-file config/app_host[.prod].json`, which defines
-// APP_HOST, and android/app/build.gradle parses the SAME file to fill the
-// manifestPlaceholders that set the intent-filter host in
-// AndroidManifest.xml. The link builder and the intent filter are then the
-// same host by construction, which is the invariant a mismatch breaks: a
-// share link pointing at a host the app does not claim opens the browser.
+// APP_HOST and SHARE_HOST, and android/app/build.gradle parses the SAME file
+// to fill the manifestPlaceholders that set the intent-filter hosts in
+// AndroidManifest.xml.
 //
-// The third consumer is server-side: the deployment at this host must serve
-// /.well-known/assetlinks.json declaring the fork signing cert for
-// org.crossonic.app, otherwise Android treats the domain as unverified.
+// Two different questions, deliberately not one value:
 //
-// A build with no define has no canonical host. The Android manifest falls
+// * SHARE_HOST is what a share link carries: the canonical, user-facing host,
+//   identical in every target, because a link someone sends must open the
+//   production deployment no matter which build produced it. A beta build
+//   claims the dev host for its own deep links, and sharing that host hands
+//   the recipient a link into the test deployment.
+// * APP_HOST (+ ALT_HOST) is what a build claims in its Android intent
+//   filter. The beta builds claim the canonical host as well, so a link they
+//   themselves hand out opens the app that produced it.
+//
+// A claimed host must serve /.well-known/assetlinks.json with the fork
+// signing cert for org.crossonic.app, otherwise Android treats the domain as
+// unverified and hands the link to the browser.
+//
+// A build with no defines has no canonical host. The Android manifest falls
 // back to the dev config, and share_link.dart produces no link on native.
-const String appShareHost = String.fromEnvironment('APP_HOST');
+const String _appHost = String.fromEnvironment('APP_HOST');
+const String _shareHost = String.fromEnvironment('SHARE_HOST');
+
+/// The host every share link carries: the canonical user-facing deployment.
+///
+/// Falls back to [APP_HOST] for a build configured the pre-split way, so such
+/// a build still links a host it claims instead of dropping its shares.
+const String appShareHost = _shareHost != '' ? _shareHost : _appHost;

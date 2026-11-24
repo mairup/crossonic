@@ -27,17 +27,22 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
-// The canonical share/deep-link host is the SAME value the Dart side reads:
-// the build passes --dart-define-from-file config/app_host[.prod].json, which
-// defines APP_HOST for lib/utils/app_host.dart, and APP_HOST_FILE points at
-// that file. The intent filter in AndroidManifest.xml takes the host from this
-// placeholder, so the link builder and the filter can never disagree. A plain
-// build with no APP_HOST_FILE falls back to the dev config.
+// Share links carry SHARE_HOST (the canonical, user-facing host, the same in
+// every target); the intent filter claims APP_HOST plus ALT_HOST. Both come
+// from the file at APP_HOST_FILE, which is also what --dart-define-from-file
+// hands the Dart side — the link builder and the filter cannot disagree about
+// what the app claims. A beta build shares the canonical host, not the dev
+// host it claims for its own deep links, so only hosts a target actually
+// claims appear in the placeholder. An empty ALT_HOST repeats APP_HOST rather
+// than declaring an empty host. A plain build with no APP_HOST_FILE falls back
+// to the dev config.
 def appHostConfigFile = new File(System.getenv('APP_HOST_FILE') ?: 'config/app_host.json')
 if (!appHostConfigFile.isAbsolute()) {
     appHostConfigFile = new File(rootProject.projectDir.parentFile, appHostConfigFile.path)
 }
-def appHost = new groovy.json.JsonSlurper().parse(appHostConfigFile).APP_HOST
+def appHostConfig = new groovy.json.JsonSlurper().parse(appHostConfigFile)
+def appHost = appHostConfig.APP_HOST
+def appHostAlt = appHostConfig.ALT_HOST ?: appHost
 
 android {
     namespace "org.crossonic.app"
@@ -65,6 +70,7 @@ android {
         versionName flutterVersionName
         resValue "string", "app_name", "Crossonic"
         manifestPlaceholders["appHost"] = appHost
+        manifestPlaceholders["appHostAlt"] = appHostAlt
     }
 
     signingConfigs {

@@ -35,27 +35,38 @@
 # HTTP 200 from a build that is not the deployed one is a FAIL and the state file
 # stays unwritten, so the next fire retries the deploy.
 #
-# APP HOST (single source of truth, 2026-11-10): the app's share/deep-link host
-# is build configuration, never a literal. Two files, one per target:
-#   config/app_host.json       -> dev   crossonic.mairup.space
-#   config/app_host.prod.json  -> prod  music.mairup.space
+# APP HOST (single source of truth, 2026-11-10; share host split out
+# 2026-11-24): the app's hosts are build configuration, never a literal. Two
+# files, one per target, each carrying three keys:
+#   config/app_host.json       dev   APP_HOST=crossonic.mairup.space
+#                                    ALT_HOST=music.mairup.space
+#   config/app_host.prod.json  prod  APP_HOST=music.mairup.space, ALT_HOST=""
+#   both                             SHARE_HOST=music.mairup.space
+# APP_HOST (+ ALT_HOST) is what the build CLAIMS: its Android intent filter, and
+# the deployment whose assetlinks.json verification matches. SHARE_HOST is what
+# its share links CARRY: the canonical, user-facing host, the same in every
+# target. They are separate on purpose: a beta build claims the dev host for its
+# own deep links, and if it also shared that host every link it handed out
+# opened the test deployment (shipped that way in beta+40).
 # Every build reads ONE file on both sides: --dart-define-from-file defines
-# APP_HOST for lib/utils/app_host.dart (the link builder), APP_HOST_FILE is
-# parsed by android/app/build.gradle and fills the intent-filter host. A build
-# must be made with both, from the same file:
+# APP_HOST/ALT_HOST/SHARE_HOST for lib/utils/app_host.dart (the link builder
+# reads only SHARE_HOST), APP_HOST_FILE is parsed by android/app/build.gradle
+# and fills the intent-filter hosts. A build must be made with both, from the
+# same file:
 #   dev  web : APP_HOST_FILE=config/app_host.json flutter build web --wasm \
 #            --dart-define-from-file config/app_host.json
 #   prod apk : APP_HOST_FILE=config/app_host.prod.json flutter build apk \
 #            --split-per-abi --dart-define-from-file config/app_host.prod.json
 # The web app shares from its own origin, so a web bundle carries no host: the
 # deploy step asserts the config file it builds with names the host it deploys
-# to, and every APK's manifest is asserted to claim that host. A plain build
-# with no APP_HOST_FILE gets the dev host in the manifest and no share link on
-# native (documented fallback, not a crash).
-# The host a build points at must serve /.well-known/assetlinks.json declaring
-# the fork signing cert (CN=Crossonic Fork, package org.crossonic.app). Dev has
-# it; music.mairup.space must get its own at the merge-to-main step, and the
-# deploy gate asserts the file for the host it deploys to.
+# to. Every APK's manifest is asserted to claim its config's hosts, and every
+# published APK and the Linux libapp.so are asserted to carry SHARE_HOST (read
+# back out of the artefact, so a build made with the wrong file cannot ship).
+# A plain build with no APP_HOST_FILE gets the dev host in the manifest and no
+# share link on native (documented fallback, not a crash).
+# Every claimed host must serve /.well-known/assetlinks.json declaring the fork
+# signing cert (CN=Crossonic Fork, package org.crossonic.app); both music and
+# crossonic do, and the deploy gate asserts the file for the host it deploys to.
 # Fails safe: the gate blocks every deploy/release; failures notify Mai via Talk DM.
 # Idempotent via state files under ~/.local/state/crossonic-release/, log release.log.
 set -uo pipefail
@@ -97,12 +108,14 @@ FORGEJO_API_URL="${FORGEJO_API_URL:-https://git.mairup.space}"
 PKG=org.crossonic.app
 KEYSTORE="$HOME/keystores/crossonic-fork.jks"
 KEYPASS="$HOME/keystores/crossonic-fork.password"
-# The app host is build configuration, not a literal: every build gets one of
-# these files via --dart-define-from-file (which defines APP_HOST for
-# lib/utils/app_host.dart) and the same file via APP_HOST_FILE, which
-# android/app/build.gradle parses to fill the intent-filter host. The two
-# sides can therefore never disagree. The deployment at the configured host
-# must serve /.well-known/assetlinks.json for the fork signing cert.
+# The app hosts are build configuration, not literals: every build gets one of
+# these files via --dart-define-from-file (which defines APP_HOST and SHARE_HOST
+# for lib/utils/app_host.dart) and the same file via APP_HOST_FILE, which
+# android/app/build.gradle parses to fill the intent-filter hosts. The two
+# sides can therefore never disagree about what the build claims, and the share
+# host is asserted from the artefact before anything is published. Every host a
+# config names must serve /.well-known/assetlinks.json for the fork signing
+# cert.
 APP_HOST_DEV=config/app_host.json
 APP_HOST_PROD=config/app_host.prod.json
 # a dev beta release carries the 4 files the updater asks for (3 APKs + the
@@ -539,50 +552,76 @@ deploy_dev_web() { # dev: crossonic.mairup.space (crossonic-dev container :4535)
   deploy_web_to "$DEV_DEPLOY" "$DEV_SHA" "https://crossonic.mairup.space/" last_dev dev "podman-compose@crossonic-dev.service" 4535 "$APP_HOST_DEV"
 }
 
-assert_apks() { # $1 = dir with APKs, $2 = host the manifest must claim, $3 = host it must NOT claim, $4 = tag
-  local dir=$1 want=$2 other=$3 tag=$4 a
+assert_share_host() { # $1 = APK or bare libapp.so, $2 = canonical share host, $3 = tag
+  local artefact=$1 want=$2 tag=$3
+  # The share host is read back out of the compiled artefact, not from the
+  # config: a build made with the wrong file (or with a future config that
+  # shares its own host) fails here instead of reaching a phone. Dart literals
+  # land in libapp.so as plain ASCII, so no encoding sweep is needed.
+  if ! python3 - "$artefact" "$want" <<'PY'
+import sys, zipfile
+path, want = sys.argv[1], sys.argv[2]
+if path.endswith(".apk"):
+    with zipfile.ZipFile(path) as z:
+        libs = [n for n in z.namelist() if n.endswith("libapp.so")]
+        if not libs:
+            sys.exit(1)
+        data = b"".join(z.read(n) for n in libs)
+else:
+    data = open(path, "rb").read()
+sys.exit(0 if want.encode() in data else 1)
+PY
+  then
+    log "FATAL: $artefact does not carry share host $want — refusing to publish it"
+    notify "⚠️ crossonic pipeline: share host check failed for $tag"
+    return 1
+  fi
+}
+
+assert_apks() { # $1 = dir with APKs, $2 = app host config, $3 = tag
+  local dir=$1 hostfile=$2 tag=$3 a want alt share
+  want=$(jq -r '.APP_HOST' "$hostfile")
+  alt=$(jq -r '.ALT_HOST // ""' "$hostfile")
+  [ -n "$alt" ] || alt=$want
+  share=$(jq -r '.SHARE_HOST' "$hostfile")
   for a in "$dir"/*.apk; do
     # signing provenance: every APK must carry the fork key, never strip/replace
     "$APKSIGNER" verify --print-certs "$a" 2>/dev/null | grep -q "CN=Crossonic Fork" || {
       log "FATAL: $a not signed by CN=Crossonic Fork — aborting release";
       notify "⚠️ crossonic pipeline: APK signing check failed for $tag"; return 1; }
-    # the intent filter must claim the host the app links to; a manifest built
-    # from the other config opens the browser instead of the app. Android
-    # stores manifest strings as UTF-16 in the binary XML, so match both
-    # encodings and reject the other target's host.
-    if ! python3 - "$a" "$want" "$other" <<'PY'
+    # the intent filter must claim every host its config names; a manifest
+    # built from the other config opens the browser instead of the app.
+    # Android stores manifest strings as UTF-16 in the binary XML, so match
+    # both encodings.
+    if ! python3 - "$a" "$want" "$alt" <<'PY'
 import sys, zipfile
-apk, want, other = sys.argv[1], sys.argv[2], sys.argv[3]
+apk, want, alt = sys.argv[1], sys.argv[2], sys.argv[3]
 m = zipfile.ZipFile(apk).read("AndroidManifest.xml")
 def has(h):
     return any(h.encode(e) in m for e in ("utf-8", "utf-16-le", "utf-16-be"))
-sys.exit(0 if has(want) and not has(other) else 1)
+sys.exit(0 if has(want) and has(alt) else 1)
 PY
     then
-      log "FATAL: $a intent filter has no $want"; notify "⚠️ crossonic pipeline: APK host mismatch in $tag"; return 1; fi
+      log "FATAL: $a intent filter does not claim $want + $alt"
+      notify "⚠️ crossonic pipeline: APK host mismatch in $tag"; return 1; fi
+    assert_share_host "$a" "$share" "$tag" || return 1
   done
 }
 
 build_apks() { # $1 = app host config, $2 = version in the asset names, $3 = output dir, $4 = tag, $5 = build name (optional)
-  local hostfile=$1 ver=$2 out=$3 tag=$4 bname=${5:-} want other bargs=""
+  local hostfile=$1 ver=$2 out=$3 tag=$4 bname=${5:-} bargs=""
   # a beta build names itself a prerelease (0.5.3-beta) while its tag carries the
   # build: the installed app then parses as 0.5.3-beta+23, which the release of
   # the same dev build (0.5.3+23) outranks — without it a tester holding the beta
   # would never be offered the release and would stay on the dev app host
   [ -n "$bname" ] && bargs="--build-name=$bname"
-  want=$(jq -r '.APP_HOST' "$hostfile")
-  if [ "$hostfile" = "$APP_HOST_DEV" ]; then
-    other=$(jq -r '.APP_HOST' "$APP_HOST_PROD")
-  else
-    other=$(jq -r '.APP_HOST' "$APP_HOST_DEV")
-  fi
   export APP_HOST_FILE="$hostfile"
   $FLUTTER build apk --split-per-abi $bargs --dart-define-from-file "$hostfile" >/dev/null || { log "FATAL: apk build failed"; notify "⚠️ crossonic pipeline: apk build failed"; return 1; }
   mkdir -p "$out"
   cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$out/Crossonic-$ver-android-arm64v8.apk"
   cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$out/Crossonic-$ver-android-arm32v7.apk"
   cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$out/Crossonic-$ver-android-x64.apk"
-  assert_apks "$out" "$want" "$other" "$tag"
+  assert_apks "$out" "$hostfile" "$tag"
 }
 
 build_appimage() { # $1 = app host config, $2 = version in the file name, $3 = output dir, $4 = tag, $5 = build name (optional)
@@ -592,6 +631,9 @@ build_appimage() { # $1 = app host config, $2 = version in the file name, $3 = o
   [ -n "$bname" ] && bargs="--build-name=$bname"
   log "building linux release bundle"
   $FLUTTER build linux --release $bargs --dart-define-from-file "$hostfile" >/dev/null || { log "FATAL: linux build failed"; notify "⚠️ crossonic pipeline: linux build failed"; return 1; }
+  # the AppImage ships the same link builder: check the share host before it is
+  # packaged, so the Linux build cannot publish the dev host either
+  assert_share_host build/linux/x64/release/bundle/lib/libapp.so "$(jq -r '.SHARE_HOST' "$hostfile")" "$tag" || return 1
   # The AppImage bundles an audio-only LGPL libmpv built from source
   # (scripts/libmpv/build.sh). A host's own libmpv is a different soname/ABI,
   # and /tmp does not survive a reboot, so the build is cached in $STATE and
@@ -623,9 +665,11 @@ publish_dev_beta() { # open beta channel: the Forgejo prerelease of the dev buil
   # the build names itself the prerelease (0.5.3-beta) while the tag carries the
   # build number
   local bname=${ver%%+*}
-  # a beta build is the dev app: the dev host config drives the link builder and
-  # the intent filter, and crossonic.mairup.space is the host that serves the
-  # matching assetlinks.json
+  # a beta build is the dev app for its own deep links: the dev config claims
+  # crossonic.mairup.space (the host that serves the matching assetlinks.json)
+  # and also the canonical host, so links it shares land back in the app. Its
+  # SHARE_HOST is the canonical one in every config — a beta hands out
+  # production links, never links into the test deployment.
   build_apks "$APP_HOST_DEV" "$ver" "$out" "$tag" "$bname" || return 1
   build_appimage "$APP_HOST_DEV" "$ver" "$out" "$tag" "$bname" || return 1
 

@@ -5,13 +5,19 @@ import 'package:crossonic/utils/app_host.dart';
 import 'package:crossonic/utils/share_link.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+// the one host a share link may carry: links are user-facing, so they always
+// open the production deployment, whichever build produced them
+const String _canonicalHost = 'music.mairup.space';
+
 String _hostOf(String link) => Uri.parse(link).host;
 
-String _appHostIn(String file) =>
-    jsonDecode(File(file).readAsStringSync())['APP_HOST'] as String;
+Map<String, dynamic> _configIn(String file) =>
+    jsonDecode(File(file).readAsStringSync()) as Map<String, dynamic>;
 
-// the expected link for a route, built from the configured host. A build with
-// no APP_HOST has no canonical domain, so its links are empty; the same
+String? _valueIn(String file, String key) => _configIn(file)[key] as String?;
+
+// the expected link for a route, built from the configured share host. A build
+// with no APP_HOST has no canonical domain, so its links are empty; the same
 // expectations hold in both cases and nothing here depends on one deployment.
 String _expected(String route, String id) =>
     appShareHost.isEmpty ? "" : "https://$appShareHost/$route/$id";
@@ -21,7 +27,7 @@ void main() {
     // the host is build configuration: the gate runs the suite with
     // --dart-define-from-file, so appShareHost is the value the build was
     // configured with and every link must carry exactly that host.
-    test('the link host is the configured app host', () {
+    test('the link host is the configured share host', () {
       if (appShareHost.isEmpty) return;
       for (final link in [
         albumShareLink('mx1kQv9p'),
@@ -74,22 +80,43 @@ void main() {
   });
 
   group('app host configuration', () {
-    // one value per target in the repo, consumed by the Dart builder and by
-    // the Android manifest placeholder. Neither side may carry a host of its
-    // own, and the two targets must be the two deployments.
-    test('the dev config is the crossonic deployment', () {
-      expect(_appHostIn('config/app_host.json'), 'crossonic.mairup.space');
+    // per target: APP_HOST (+ ALT_HOST) is what the build claims in its intent
+    // filter, SHARE_HOST is what its links carry. The claimed host may differ
+    // per target; the share host may not, because a link leaves the app.
+    for (final file in ['config/app_host.json', 'config/app_host.prod.json']) {
+      test('$file shares the canonical host', () {
+        expect(_valueIn(file, 'SHARE_HOST'), _canonicalHost);
+      });
+    }
+
+    test('the dev config claims the dev deployment', () {
+      expect(_valueIn('config/app_host.json', 'APP_HOST'),
+          'crossonic.mairup.space');
     });
 
-    test('the prod config is the music deployment', () {
-      expect(_appHostIn('config/app_host.prod.json'), 'music.mairup.space');
-    });
-
-    test('the two targets are two different hosts', () {
+    test('the dev config shares the canonical host, not the one it claims', () {
+      // the bug this guards: a beta build that shares its own test deployment
+      // hands recipients a link to the playground instead of the library
       expect(
-        _appHostIn('config/app_host.json'),
-        isNot(_appHostIn('config/app_host.prod.json')),
+        _valueIn('config/app_host.json', 'SHARE_HOST'),
+        isNot(_valueIn('config/app_host.json', 'APP_HOST')),
       );
+    });
+
+    test('the dev config also claims the canonical host', () {
+      // what a beta build shares, it must open: without the second claim a
+      // link it produced lands in the browser on the device that made it
+      expect(_valueIn('config/app_host.json', 'ALT_HOST'), _canonicalHost);
+    });
+
+    test('the prod config claims the host it shares', () {
+      expect(_valueIn('config/app_host.prod.json', 'APP_HOST'), _canonicalHost);
+    });
+
+    test('the link builder reads the share host, not the claimed host', () {
+      final source = File('lib/utils/app_host.dart').readAsStringSync();
+      expect(source, contains("fromEnvironment('SHARE_HOST')"));
+      expect(source, isNot(contains('mairup.space')));
     });
 
     test('the link builder carries no host of its own', () {
@@ -110,11 +137,20 @@ void main() {
       expect(hits, isEmpty);
     });
 
-    test('the Android manifest takes the host from the placeholder', () {
-      final manifest = File('android/app/src/main/AndroidManifest.xml')
-          .readAsStringSync();
+    test('the Android manifest takes the hosts from the placeholders', () {
+      final manifest =
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
       expect(manifest, isNot(contains('mairup.space')));
       expect(manifest, contains(r'android:host="${appHost}"'));
+      expect(manifest, contains(r'android:host="${appHostAlt}"'));
+    });
+
+    test('the release pipeline checks the published share host', () {
+      // the config alone is not the guard: the shipped binary is what shares,
+      // so the pipeline reads the host back out of every artefact it publishes
+      final script = File('scripts/release-fork.sh').readAsStringSync();
+      expect(script, contains('assert_share_host'));
+      expect(script, contains('SHARE_HOST'));
     });
 
     test('a build with no configured host produces no link', () {
