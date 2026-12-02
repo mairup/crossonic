@@ -8,14 +8,18 @@
 
 import 'dart:io';
 
+import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
+import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/main.dart' as app;
+import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/album/album_page.dart';
+import 'package:crossonic/ui/artist/artist_page.dart';
 import 'package:crossonic/ui/home/components/release_list.dart';
 import 'package:crossonic/ui/home/components/releases_datasource.dart';
 import 'package:crossonic/ui/home/components/release_list_viewmodel.dart';
@@ -149,8 +153,9 @@ void main() {
           'skipped=${report.skipped} unreadable=${report.unreadable} '
           'removed=${report.removed} covers=${report.coversExtracted}');
       // The app data survives reinstalling the APK, so a second run sees the
-      // files as already indexed. Assert the resulting index, not the scan delta.
-      expect(report.indexed + report.skipped + report.unreadable, 20,
+      // files as already indexed and reports them as updates. Assert the
+      // resulting index, not the scan delta.
+      expect(report.indexed + report.updated + report.skipped + report.unreadable, 20,
           reason: 'every fixture file must be accounted for by the scan');
 
       final rows = await db
@@ -305,7 +310,30 @@ void main() {
       expect(pos2 > pos1, true,
           reason: 'playback position must advance ($pos1 -> $pos2)');
 
-      // 9. Leave the player stopped so the device is clean, and drain the
+      // 9. The artist detail page renders from the local index. The artist id
+      // is the app's own derivation of the normalized name, so the page is
+      // opened exactly as a share link opens it.
+      final artistId = localArtistId('Test Artist');
+      tester.element(find.byType(MainPage)).router.push(ArtistRoute(artistId: artistId));
+      expect(
+        await waitFor(() => find.byType(ArtistPage).evaluate().isNotEmpty),
+        true,
+        reason: 'the artist page must open for the local artist id',
+      );
+      final artistAlbums = <String>{};
+      final artistOk = await waitFor(() {
+        for (final a in ['First Album', 'Second Album']) {
+          if (find.textContaining(a, findRichText: true).evaluate().isNotEmpty) {
+            artistAlbums.add(a);
+          }
+        }
+        return artistAlbums.length == 2;
+      });
+      record('ARTIST Test Artist albums: ${artistAlbums.length}/2 $artistAlbums');
+      expect(artistOk, true,
+          reason: 'the artist page must list the albums of the local artist');
+
+      // 10. Leave the player stopped so the device is clean, and drain the
       // stop events inside the test: a platform event arriving after teardown
       // reaches a disposed NowPlayingViewModel, which the runner reports as a
       // test failure.
