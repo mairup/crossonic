@@ -9,6 +9,7 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/settings_repository.dart';
 import 'package:crossonic/integrate_appimage.dart';
 import 'package:crossonic/routing/router.gr.dart';
@@ -21,6 +22,7 @@ import 'package:crossonic/ui/main/now_playing/now_playing_desktop.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_expanded.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
 import 'package:crossonic/ui/main/queue_fab.dart';
+import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
 import 'package:crossonic/version_checker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +33,12 @@ import 'package:sliding_up_panel/sliding_up_panel.dart';
 @RoutePage()
 class MainPage extends StatefulWidget {
   const MainPage({super.key});
+
+  /// The hook the local library folder wiring calls after a folder scan
+  /// finished: it refreshes the home viewmodel that is currently alive. Set
+  /// when the home viewmodel is created, cleared when the page is disposed so a
+  /// stale closure never refreshes a dead viewmodel.
+  static void Function()? homeRefresh;
 
   @override
   State<MainPage> createState() => _MainPageState();
@@ -93,12 +101,20 @@ class _MainPageState extends State<MainPage> {
       child: IntegrateAppImage(
         child: AutoHideFABDetector(
           child: ChangeNotifierProvider(
-            create: (context) => HomeViewModel(
-              settings: context.read<SettingsRepository>().homeLayout,
-              subsonicRepository: context.read(),
-              musicFolders: context.read(),
-            ),
-            builder: (context, _) {
+            create: (context) =>
+                SyncViewModel(downloader: context.read<SongDownloader>()),
+            child: ChangeNotifierProvider(
+              create: (context) {
+                final viewModel = HomeViewModel(
+                  settings: context.read<SettingsRepository>().homeLayout,
+                  subsonicRepository: context.read(),
+                  musicFolders: context.read(),
+                  sync: context.read<SyncViewModel>(),
+                );
+                MainPage.homeRefresh = () => viewModel.refresh(false);
+                return viewModel;
+              },
+              builder: (context, _) {
               return Theme(
                 data: theme.copyWith(
                   pageTransitionsTheme: PageTransitionsTheme(
@@ -488,6 +504,7 @@ class _MainPageState extends State<MainPage> {
                 ),
               );
             },
+            ),
           ),
         ),
       ),
@@ -496,6 +513,7 @@ class _MainPageState extends State<MainPage> {
 
   @override
   void dispose() {
+    MainPage.homeRefresh = null;
     _nowPlayingViewModel.dispose();
     _layoutModeManager.dispose();
     super.dispose();

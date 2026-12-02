@@ -25,6 +25,7 @@ import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
+import 'package:crossonic/data/repositories/local_library/local_library_folder_wiring.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_subsonic_service.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
@@ -46,6 +47,7 @@ import 'package:crossonic/data/services/opensubsonic/composite_subsonic_service.
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/data/services/upnp/upnp_service.dart';
 import 'package:crossonic/system_integration.dart';
+import 'package:crossonic/ui/main/main_page.dart';
 import 'package:crossonic/utils/exit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart';
@@ -145,6 +147,11 @@ Future<List<SingleChildWidget>> createProviders({
     await songDownloader.init();
     localLibrary.folder = songDownloader.syncFolder;
     if (localLibrary.folder != null) await localLibrary.refresh();
+    wireLocalLibraryToSyncFolder(
+      downloader: songDownloader,
+      library: localLibrary,
+      onScan: () => MainPage.homeRefresh?.call(),
+    );
     Log.debug("resuming download tasks from background");
     await bd.FileDownloader().resumeFromBackground();
     Timer(const Duration(seconds: 5), () {

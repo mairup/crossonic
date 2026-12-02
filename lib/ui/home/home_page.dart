@@ -18,6 +18,7 @@ import 'package:crossonic/ui/home/components/artist_list.dart';
 import 'package:crossonic/ui/home/components/artist_list_viewmodel.dart';
 import 'package:crossonic/ui/home/components/favorite_artists_datasource.dart';
 import 'package:crossonic/ui/home/components/favorite_songs_datasource.dart';
+import 'package:crossonic/ui/home/components/first_run_folder_card.dart';
 import 'package:crossonic/ui/home/components/random_artists_datasource.dart';
 import 'package:crossonic/ui/home/components/random_songs_datasource.dart';
 import 'package:crossonic/ui/home/components/release_list.dart';
@@ -45,28 +46,46 @@ class HomePage extends StatelessWidget {
                     viewModel.refresh(true);
                     await Future.delayed(const Duration(milliseconds: 500));
                   },
-                  slivers: viewModel.content
-                      .mapIndexed(
-                        (i, o) => SliverPadding(
-                          key: ValueKey("$i-${o.name}"),
-                          padding: const EdgeInsets.only(bottom: 4),
-                          sliver: _optionToWidget(
-                            o,
-                            viewModel.refreshStream,
-                            viewModel.seed,
+                  slivers: [
+                    if (!viewModel.folderConfigured)
+                      const SliverPadding(
+                        padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
+                        sliver: SliverToBoxAdapter(child: FirstRunFolderCard()),
+                      ),
+                    ...viewModel.content.mapIndexed(
+                      (i, o) => SliverPadding(
+                        key: ValueKey("$i-${o.name}"),
+                        padding: const EdgeInsets.only(bottom: 4),
+                        sliver: _optionToWidget(
+                          o,
+                          viewModel.refreshStream,
+                          viewModel.seed,
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  children: [
+                    // a fresh install asks for the folder first, whatever the
+                    // home layout says: the card must show with an empty page
+                    if (!viewModel.folderConfigured)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
+                        child: FirstRunFolderCard(),
+                      ),
+                    const Expanded(
+                      child: Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text(
+                            "Visit Settings‑>Home Layout to configure the content of this page.",
+                            textAlign: TextAlign.center,
                           ),
                         ),
-                      )
-                      .toList(),
-                )
-              : const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text(
-                      "Visit Settings‑>Home Layout to configure the content of this page.",
-                      textAlign: TextAlign.center,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
         );
       },
