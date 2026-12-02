@@ -97,6 +97,14 @@ abstract interface class SyncFolderSafClient {
     required String displayName,
     String? existingDocUri,
   });
+
+  /// Creates the directory chain [relativePath] under [treeUri] (segments
+  /// separated by `/`) and returns the tree URI of the deepest directory, for
+  /// writing a file into it. Existing directories are reused.
+  Future<String> ensureDirectory({
+    required String treeUri,
+    required String relativePath,
+  });
 }
 
 class MethodChannelSyncFolderSaf implements SyncFolderSafClient {
@@ -232,6 +240,25 @@ class MethodChannelSyncFolderSaf implements SyncFolderSafClient {
       return uri;
     } on PlatformException catch (e) {
       throw AppException(e.message ?? 'Failed to copy file');
+    }
+  }
+
+  @override
+  Future<String> ensureDirectory({
+    required String treeUri,
+    required String relativePath,
+  }) async {
+    try {
+      final uri = await _channel.invokeMethod<String>('ensureDirectory', {
+        'treeUri': treeUri,
+        'relativePath': relativePath,
+      });
+      if (uri == null || uri.isEmpty) {
+        throw const AppException('Failed to create folder');
+      }
+      return uri;
+    } on PlatformException catch (e) {
+      throw AppException(e.message ?? 'Failed to create folder');
     }
   }
 }

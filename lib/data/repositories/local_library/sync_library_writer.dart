@@ -1,0 +1,390 @@
+/*
+ * Copyright 2024-2026 Julian Hofmann (+ Crossonic contributors).
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+import 'dart:io';
+
+import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
+import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
+import 'package:crossonic/data/repositories/local_library/tag_writer.dart';
+import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
+import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/playlist/sync_layout.dart';
+import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/services/database/database.dart' as db;
+import 'package:drift/drift.dart';
+import 'package:path/path.dart' as p;
+
+/// Where a written song landed.
+class SyncWriteResult {
+  const SyncWriteResult({
+    required this.uuid,
+    required this.relativePath,
+    required this.location,
+  });
+
+  /// The local identity of the file (the `local_songs` primary key).
+  final String uuid;
+
+  /// The layout path relative to the sync folder root.
+  final String relativePath;
+
+  /// The absolute path, or the SAF content URI the provider assigned.
+  final String location;
+}
+
+/// Writes downloaded songs into the sync folder in the human-first layout
+/// with embedded tags, and keeps the `local_songs` mapping authoritative.
+///
+/// The mapping is the only thing the app reads: it never parses a file name.
+/// Every write embeds the song's tags (server streams carry none), stores the
+/// file at [syncRelativePath] and upserts the row keyed by the server song id,
+/// so a rescan, a re-sync or a migration converge on one row per song.
+class SyncLibraryWriter {
+  SyncLibraryWriter({
+    required this._database,
+    required this._folder,
+    this._tagWriter = const EmbeddingMetadataWriter(),
+    String Function()? newUuid,
+  }) : _newUuid = newUuid ?? uuidV4;
+
+  final db.Database _database;
+  final SyncFolderTarget _folder;
+  final MetadataWriter _tagWriter;
+  final String Function() _newUuid;
+
+  /// Embeds [song]'s tags into [source] and writes it to the layout path.
+  ///
+  /// [extension] is the extension of the bytes actually downloaded (a leading
+  /// dot, e.g. `.mp3`); it wins over the song's reported suffix so the file
+  /// name matches what the server really served. [source] is never modified.
+  Future<SyncWriteResult> writeSong(
+    Song song,
+    File source, {
+    String? extension,
+  }) async {
+    final relativePath = syncRelativePath(song, extension: extension);
+    final tagged = File(
+      '${source.path}.crossonic-tagged-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      _tagWriter.write(source, tagged, song, extension: extension);
+      final existing = await _findExisting(song.id, relativePath);
+      final uuid = existing?.uuid ?? _newUuid();
+      final written = await _folder.writeFile(
+        relativePath,
+        tagged,
+        existingLocation: existing?.contentUri,
+      );
+      await _upsert(uuid, song, relativePath, written, extension);
+      Log.debug(
+        "sync wrote ${song.id} to '${written.relativePath}' (uuid $uuid)",
+      );
+      return SyncWriteResult(
+        uuid: uuid,
+        relativePath: relativePath,
+        location: written.location,
+      );
+    } finally {
+      if (await tagged.exists()) {
+        try {
+          await tagged.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// The existing row for [serverSongId] or for the same layout [relativePath],
+  /// so a re-sync reuses the local identity instead of adding a second row.
+  Future<db.LocalSongsTableData?> _findExisting(
+    String serverSongId,
+    String relativePath,
+  ) async {
+    final byServer = await (_database.select(
+      _database.localSongsTable,
+    )..where((t) => t.serverSongId.equals(serverSongId))).getSingleOrNull();
+    if (byServer != null) return byServer;
+    return (_database.select(
+      _database.localSongsTable,
+    )..where((t) => t.path.equals(relativePath))).getSingleOrNull();
+  }
+
+  Future<void> _upsert(
+    String uuid,
+    Song song,
+    String relativePath,
+    SyncFolderFile written,
+    String? extension,
+  ) async {
+    final year = song.releaseDate?.year ?? song.originalDate?.year;
+    final albumArtist = song.artists.isEmpty
+        ? song.displayArtist
+        : song.artists.first.name;
+    await _database
+        .into(_database.localSongsTable)
+        .insertOnConflictUpdate(
+          db.LocalSongsTableCompanion.insert(
+            uuid: uuid,
+            path: relativePath,
+            contentUri: Value(
+              _folder.storesContentUri ? written.location : null,
+            ),
+            serverSongId: Value(song.id),
+            title: Value(song.title),
+            artist: Value(song.displayArtist),
+            artists: Value(song.artists.map((artist) => artist.name).toList()),
+            album: Value(song.album?.name),
+            albumArtist: Value(albumArtist),
+            discNumber: Value(song.discNr),
+            trackNumber: Value(song.trackNr),
+            year: Value(year),
+            genre: Value(song.genres.isEmpty ? null : song.genres.first),
+            durationMs: Value(song.duration?.inMilliseconds),
+            codec: Value(_codecOf(relativePath, extension)),
+            bitrate: Value(song.bitRate),
+            sampleRate: Value(song.sampleRate),
+            hasCover: const Value(false),
+            coverId: const Value(null),
+            state: const Value('indexed'),
+            lastModified: written.lastModified,
+            fileSize: Value(written.size),
+            scannedAt: DateTime.now(),
+          ),
+        );
+  }
+
+  /// The container format of the written file: its extension without the dot.
+  String? _codecOf(String relativePath, String? extension) {
+    final candidate = extension ?? p.posix.extension(relativePath);
+    final dot = candidate.lastIndexOf('.');
+    final value = dot < 0 ? candidate : candidate.substring(dot + 1);
+    return value.isEmpty ? null : value.toLowerCase();
+  }
+}
+
+/// What one [SyncLibraryMigrator.migrate] pass changed.
+class SyncMigrationReport {
+  const SyncMigrationReport({
+    this.migrated = 0,
+    this.skipped = 0,
+    this.failed = 0,
+  });
+
+  final int migrated;
+  final int skipped;
+  final int failed;
+}
+
+/// Moves files an older build stored flat under the folder root as
+/// `<songId>` into the human-first layout, embedding tags and updating the
+/// mapping on the way.
+class SyncLibraryMigrator {
+  SyncLibraryMigrator({
+    required this._database,
+    required this._folder,
+    this._tagWriter = const EmbeddingMetadataWriter(),
+    required this.resolveSong,
+  });
+
+  final db.Database _database;
+  final SyncFolderTarget _folder;
+  final MetadataWriter _tagWriter;
+  final Future<Song?> Function(String songId) resolveSong;
+
+  /// Migrates the legacy files of [songIds].
+  ///
+  /// A song already mapped to a file that still exists is skipped; a legacy
+  /// file whose metadata cannot be resolved is reported as failed and left in
+  /// place, so a later pass can retry it rather than lose the bytes.
+  Future<SyncMigrationReport> migrate(Iterable<String> songIds) async {
+    final files = await _folder.listFiles();
+    final byName = <String, SyncFolderFile>{
+      for (final file in files) p.posix.basename(file.relativePath): file,
+    };
+    final locations = {for (final file in files) file.location};
+    final rows = await _database.select(_database.localSongsTable).get();
+    final byServer = <String, db.LocalSongsTableData>{
+      for (final row in rows)
+        if (row.serverSongId != null) row.serverSongId!: row,
+    };
+    final writer = SyncLibraryWriter(
+      database: _database,
+      folder: _folder,
+      tagWriter: _tagWriter,
+    );
+
+    var migrated = 0;
+    var skipped = 0;
+    var failed = 0;
+    for (final id in songIds) {
+      final row = byServer[id];
+      if (row != null &&
+          (byName.containsKey(row.path) ||
+              (row.contentUri != null && locations.contains(row.contentUri)))) {
+        skipped++;
+        continue;
+      }
+      final legacy = byName[id];
+      if (legacy == null) {
+        skipped++;
+        continue;
+      }
+      final song = await resolveSong(id);
+      if (song == null) {
+        failed++;
+        continue;
+      }
+      MaterializedSyncFile? materialized;
+      try {
+        materialized = await _folder.materialize(legacy.location);
+        final extension = detectAudioExtension(materialized.file);
+        await writer.writeSong(song, materialized.file, extension: extension);
+        await _folder.delete(legacy.location);
+        migrated++;
+      } catch (e, st) {
+        Log.debug("sync migration failed for song $id", e: e, st: st);
+        failed++;
+      } finally {
+        if (materialized?.temporary ?? false) {
+          try {
+            await materialized!.file.delete();
+          } catch (_) {}
+        }
+      }
+    }
+    final report = SyncMigrationReport(
+      migrated: migrated,
+      skipped: skipped,
+      failed: failed,
+    );
+    Log.debug(
+      "sync migration finished: migrated=${report.migrated} "
+      "skipped=${report.skipped} failed=${report.failed}",
+    );
+    return report;
+  }
+}
+
+/// What one [SyncLibraryCleanup.cleanup] pass removed.
+class SyncCleanupReport {
+  const SyncCleanupReport({this.deletedFiles = 0, this.deletedRows = 0});
+
+  final int deletedFiles;
+  final int deletedRows;
+}
+
+/// Keeps the sync folder and the mapping in step in both directions.
+///
+/// A row whose file vanished is dropped, so the sync pass re-fetches the song.
+/// A file the app owns that has no row is deleted, while a file the user put
+/// in the folder is left alone.
+class SyncLibraryCleanup {
+  SyncLibraryCleanup({
+    required this._database,
+    required this._folder,
+    required this.resolveSong,
+  });
+
+  final db.Database _database;
+  final SyncFolderTarget _folder;
+  final Future<Song?> Function(String songId) resolveSong;
+
+  Future<SyncCleanupReport> cleanup(Iterable<String> libraryIds) async {
+    final files = await _folder.listFiles();
+    final rows = await _database.select(_database.localSongsTable).get();
+    final filesByPath = {for (final file in files) file.relativePath: file};
+    final filesByUri = {for (final file in files) file.location: file};
+
+    var deletedRows = 0;
+    for (final row in rows) {
+      final exists =
+          filesByPath.containsKey(row.path) ||
+          (row.contentUri != null && filesByUri.containsKey(row.contentUri));
+      if (exists) continue;
+      // the file was deleted outside the app: forget the mapping so the song
+      // is fetched again instead of pointing at nothing
+      await (_database.delete(
+        _database.localSongsTable,
+      )..where((t) => t.uuid.equals(row.uuid))).go();
+      deletedRows++;
+    }
+
+    final rowsByPath = {for (final row in rows) row.path: row};
+    final rowsByUri = <String, db.LocalSongsTableData>{
+      for (final row in rows)
+        if (row.contentUri != null) row.contentUri!: row,
+    };
+    final ids = libraryIds.toSet();
+    final managedDirectories = <String>{};
+    for (final id in ids) {
+      final song = await resolveSong(id);
+      if (song != null) managedDirectories.add(syncDirectoryFor(song));
+    }
+
+    var deletedFiles = 0;
+    for (final file in files) {
+      if (rowsByPath.containsKey(file.relativePath) ||
+          rowsByUri.containsKey(file.location)) {
+        continue;
+      }
+      final name = p.posix.basename(file.relativePath);
+      final directory = p.posix.dirname(file.relativePath);
+      // a flat, id-named file is the old build's own naming; an audio file in
+      // a directory this app manages for a known album is one this app wrote.
+      // Anything else may be the user's own file and is never touched.
+      final legacy = !name.contains('.') && ids.contains(name);
+      final managedLayoutFile =
+          isLocalAudioFile(name) && managedDirectories.contains(directory);
+      if (!legacy && !managedLayoutFile) continue;
+      await _folder.delete(file.location);
+      deletedFiles++;
+    }
+    final report = SyncCleanupReport(
+      deletedFiles: deletedFiles,
+      deletedRows: deletedRows,
+    );
+    Log.debug(
+      "sync cleanup finished: deletedFiles=${report.deletedFiles} "
+      "deletedRows=${report.deletedRows}",
+    );
+    return report;
+  }
+}
+
+/// The extension of the audio container [file] actually carries, read from
+/// its first bytes. Legacy downloads were stored without a name or suffix, so
+/// this is the only truthful source for the layout name.
+String detectAudioExtension(File file) {
+  final reader = file.openSync();
+  try {
+    final header = reader.readSync(12);
+    if (header.length >= 4 &&
+        header[0] == 0x66 &&
+        header[1] == 0x4C &&
+        header[2] == 0x61 &&
+        header[3] == 0x43) {
+      return '.flac';
+    }
+    if (header.length >= 4 &&
+        header[0] == 0x4F &&
+        header[1] == 0x67 &&
+        header[2] == 0x67 &&
+        header[3] == 0x53) {
+      reader.setPositionSync(0);
+      final head = reader.readSync(256);
+      final marker = String.fromCharCodes(head);
+      return marker.contains('OpusHead') ? '.opus' : '.ogg';
+    }
+    if (header.length >= 8 &&
+        String.fromCharCodes(header.sublist(4, 8)) == 'ftyp') {
+      return '.m4a';
+    }
+    return '.mp3';
+  } finally {
+    reader.closeSync();
+  }
+}

@@ -137,6 +137,12 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     required String displayName,
     String? existingDocUri,
   }) async => throw UnimplementedError();
+
+  @override
+  Future<String> ensureDirectory({
+    required String treeUri,
+    required String relativePath,
+  }) async => throw UnimplementedError();
 }
 
 const coverFixturePath = 'test/fixtures/local_library';

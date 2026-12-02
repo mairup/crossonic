@@ -165,6 +165,11 @@ public final class SyncFolderSaf {
                         result
                 ));
             }
+            case "ensureDirectory" -> {
+                final String treeUri = call.argument("treeUri");
+                final String relativePath = call.argument("relativePath");
+                executor.execute(() -> handleEnsureDirectory(context, treeUri, relativePath, result));
+            }
             default -> result.notImplemented();
         }
     }
@@ -410,6 +415,80 @@ public final class SyncFolderSaf {
         } catch (Exception e) {
             postError(result, "DELETE_FAILED", e.getMessage() != null ? e.getMessage() : "Failed to delete file");
         }
+    }
+
+    private static void handleEnsureDirectory(
+            @NonNull Context context,
+            @Nullable String treeUriStr,
+            @Nullable String relativePathStr,
+            @NonNull MethodChannel.Result result
+    ) {
+        if (treeUriStr == null || treeUriStr.isEmpty()) {
+            postError(result, "INVALID_FOLDER", "Invalid folder URI");
+            return;
+        }
+        try {
+            final Uri treeUri = Uri.parse(treeUriStr);
+            if (!DocumentsContract.isTreeUri(treeUri)) {
+                postError(result, "INVALID_FOLDER", "Invalid folder URI");
+                return;
+            }
+            final ContentResolver resolver = context.getContentResolver();
+            String parentDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            final String relativePath = relativePathStr == null ? "" : relativePathStr;
+            for (final String segment : relativePath.split("/")) {
+                if (segment.isEmpty()) continue;
+                parentDocId = findOrCreateDirectory(resolver, treeUri, parentDocId, segment);
+            }
+            final String childTreeUri = DocumentsContract.buildTreeDocumentUri(
+                    treeUri.getAuthority(),
+                    parentDocId
+            ).toString();
+            postSuccess(result, childTreeUri);
+        } catch (Exception e) {
+            postError(result, "CREATE_FAILED", e.getMessage() != null ? e.getMessage() : "Failed to create folder");
+        }
+    }
+
+    /**
+     * Returns the document id of the directory named {@code name} under
+     * {@code parentDocId}, creating it when it does not exist.
+     */
+    private static String findOrCreateDirectory(
+            @NonNull ContentResolver resolver,
+            @NonNull Uri treeUri,
+            @NonNull String parentDocId,
+            @NonNull String name
+    ) throws IOException {
+        final Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        final String[] projection = new String[]{
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    final String docId = cursor.getString(0);
+                    final String displayName = cursor.getString(1);
+                    final String mimeType = cursor.getString(2);
+                    if (name.equals(displayName) && DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
+                        return docId;
+                    }
+                }
+            }
+        }
+        final Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId);
+        final Uri created = DocumentsContract.createDocument(
+                resolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                name
+        );
+        if (created == null) {
+            throw new IOException("Failed to create folder " + name);
+        }
+        return DocumentsContract.getDocumentId(created);
     }
 
     private static void handleCopyFileToTree(

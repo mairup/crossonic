@@ -54,12 +54,12 @@ String downloadFilenameForChoice(Song song, DownloadChoice choice) =>
 
 /// The sanitized `<artist> - <title>` (or id fallback) without an extension.
 String _baseName(Song song) {
-  final title = _sanitize(song.title);
-  final artist = _sanitize(song.displayArtist);
+  final title = sanitizeFileName(song.title);
+  final artist = sanitizeFileName(song.displayArtist);
   // a track with no usable title is named by its id: an empty name would
   // leave the browser with nothing to save the file as
   var base = title.isEmpty
-      ? _sanitize(song.id)
+      ? sanitizeFileName(song.id)
       : (artist.isEmpty ? title : "$artist - $title");
   if (base.isEmpty) base = "download";
   if (base.length > _maxBaseLength) {
@@ -78,7 +78,10 @@ String _baseName(Song song) {
 /// would break the download attribute, then collapses whitespace runs so the
 /// name stays one readable line. Unicode is kept: the library has non-ASCII
 /// tags.
-String _sanitize(String value) {
+///
+/// Shared with the sync layout: a path component is sanitized by the same
+/// rule, so a saved download and its library file always agree on the name.
+String sanitizeFileName(String value) {
   final buffer = StringBuffer();
   for (final rune in value.runes) {
     if (rune < 0x20 || rune == 0x7f) continue;

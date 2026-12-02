@@ -158,6 +158,15 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     docBytes[destUri] = List<int>.from(bytes);
     return destUri;
   }
+
+  @override
+  Future<String> ensureDirectory({
+    required String treeUri,
+    required String relativePath,
+  }) async {
+    // the writer tests use their own fake; the settings tests never call this
+    return treeUri;
+  }
 }
 
 /// The folder setting: what a stored path resolves to at startup, what a

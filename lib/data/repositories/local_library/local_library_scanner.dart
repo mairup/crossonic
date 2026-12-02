@@ -90,6 +90,9 @@ class LocalLibraryScanner {
                   uuid: uuid,
                   path: entry.relativePath,
                   contentUri: Value(entry.documentUri),
+                  // a rescan must not forget which server song the file was
+                  // downloaded from: the sync mapping outlives the tag refresh
+                  serverSongId: Value(existing?.serverSongId),
                   title: Value(tags.title),
                   artist: Value(tags.artist),
                   artists: Value(tags.artists),
@@ -133,6 +136,7 @@ class LocalLibraryScanner {
                   uuid: uuid,
                   path: entry.relativePath,
                   contentUri: Value(entry.documentUri),
+                  serverSongId: Value(existing?.serverSongId),
                   codec: Value(_codecOf(entry.relativePath)),
                   state: const Value('unreadable'),
                   hasCover: const Value(false),

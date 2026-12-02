@@ -62,7 +62,7 @@ class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 15;
+  int get schemaVersion => 16;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -170,6 +170,10 @@ class Database extends _$Database {
               await m.createIndex(schema.localSongsArtist);
               await m.createView(schema.localAlbums);
               await m.createView(schema.localArtists);
+            },
+            from15To16: (m, schema) async {
+              await m.addColumn(schema.localSongs, schema.localSongs.serverSongId);
+              await m.createIndex(schema.localSongsServerSong);
             },
           ),
         ),
