@@ -31,7 +31,9 @@ import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/main.dart';
 import 'package:crossonic/routing/router.dart';
+import 'package:crossonic/routing/auth_guard.dart';
 import 'package:crossonic/routing/router.gr.dart';
+import 'package:crossonic/ui/album/album_page.dart';
 import 'package:crossonic/ui/common/buttons.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/web_url_strategy.dart';
@@ -45,6 +47,10 @@ import 'package:provider/single_child_widget.dart';
 import 'package:rxdart/rxdart.dart';
 
 class MockAuthRepository extends Mock implements AuthRepository {}
+
+class MockNavigationResolver extends Mock implements NavigationResolver {}
+
+class MockStackRouter extends Mock implements StackRouter {}
 
 class MockSettingsRepository extends Mock implements SettingsRepository {}
 
@@ -726,6 +732,110 @@ void main() {
     },
   );
 
+  testWidgets('with no real server the app starts on home without a login', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: false, hasServer: false);
+    final router = AppRouter(authRepository: auth);
+    await pumpApp(tester, auth, router);
+
+    expect(router.currentPath, '/home');
+    expect(find.byKey(const ValueKey('username')), findsNothing);
+    expect(find.text('Connect Server'), findsNothing);
+  });
+
+  testWidgets('with no real server browse renders from the local index', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: false, hasServer: false);
+    final router = AppRouter(authRepository: auth);
+    await pumpApp(tester, auth, router);
+
+    router.push(const BrowseRoute());
+    await tester.pumpAndSettle();
+
+    expect(router.currentPath, '/browse');
+    expect(find.byKey(const ValueKey('username')), findsNothing);
+  });
+
+  testWidgets(
+    'with no real server a detail page renders from the local index',
+    (tester) async {
+      final auth = _auth(authenticated: false, hasServer: false);
+      final router = AppRouter(authRepository: auth);
+      await pumpApp(tester, auth, router);
+
+      router.push(AlbumRoute(albumId: 'a1'));
+      await tester.pumpAndSettle();
+
+      expect(router.currentPath, '/home/release/a1');
+      expect(find.byType(AlbumPage), findsOneWidget);
+    },
+  );
+
+  testWidgets('with no real server the login page is bounced to home', (
+    tester,
+  ) async {
+    final auth = _auth(authenticated: false, hasServer: false);
+    final router = AppRouter(authRepository: auth);
+    await pumpApp(tester, auth, router);
+
+    router.push(const LoginRoute());
+    await tester.pumpAndSettle();
+
+    expect(router.currentPath, '/home');
+    expect(find.byKey(const ValueKey('username')), findsNothing);
+  });
+
+  test('with no real server the guard admits every non-login route', () {
+    final auth = _auth(authenticated: false, hasServer: false);
+    final guard = AuthGuard(authRepository: auth);
+    for (final name in [
+      HomeRoute.name,
+      BrowseRoute.name,
+      AlbumsRoute.name,
+      ArtistsRoute.name,
+      AlbumRoute.name,
+      ArtistRoute.name,
+      PlaylistRoute.name,
+    ]) {
+      final resolver = MockNavigationResolver();
+      final router = MockStackRouter();
+      when(() => resolver.routeName).thenReturn(name);
+      when(() => resolver.next(any())).thenReturn(null);
+      when(() => resolver.nextOrBack(any())).thenReturn(null);
+
+      guard.onNavigation(resolver, router);
+
+      verify(() => resolver.next(true)).called(1);
+      verifyNever(() => router.replaceAll(any()));
+    }
+    // connect server is the way to add a server: nextOrBack admits it (true)
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(ConnectServerRoute.name);
+    when(() => resolver.nextOrBack(any())).thenReturn(null);
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.nextOrBack(true)).called(1);
+  });
+
+  test('with no real server the guard bounces login to the app root', () {
+    final auth = _auth(authenticated: false, hasServer: false);
+    final guard = AuthGuard(authRepository: auth);
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(LoginRoute.name);
+    when(() => resolver.next(any())).thenReturn(null);
+    when(() => router.replaceAll(any())).thenAnswer((_) async {});
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.next(false)).called(1);
+    verify(() => router.replaceAll([const MainRoute()])).called(1);
+  });
+
   testWidgets('a web page opened without a share link starts on home', (
     tester,
   ) async {
@@ -754,31 +864,32 @@ void main() {
     expect(router.currentPath, '/home');
   });
 
-  testWidgets('a cold-start canonical list address lands on the tab-rooted list', (
-    tester,
-  ) async {
-    // the app reports '/releases' for the home-tab releases list; opening
-    // that address must resolve to the list, with the tab root in the stack
-    const address = 'https://crossonic.mairup.space/releases';
-    final auth = _auth(authenticated: true);
-    final router = AppRouter(
-      authRepository: auth,
-      browserLocation: () => Uri.parse(address),
-    );
-    await pumpApp(
-      tester,
-      auth,
-      router,
-      deepLinkBuilder: router.deepLink,
-      settle: false,
-    );
-    for (var i = 0; i < 20; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+  testWidgets(
+    'a cold-start canonical list address lands on the tab-rooted list',
+    (tester) async {
+      // the app reports '/releases' for the home-tab releases list; opening
+      // that address must resolve to the list, with the tab root in the stack
+      const address = 'https://crossonic.mairup.space/releases';
+      final auth = _auth(authenticated: true);
+      final router = AppRouter(
+        authRepository: auth,
+        browserLocation: () => Uri.parse(address),
+      );
+      await pumpApp(
+        tester,
+        auth,
+        router,
+        deepLinkBuilder: router.deepLink,
+        settle: false,
+      );
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
 
-    expect(router.currentPath, '/home/releases');
-    expect(canonicalWebPath(router.currentPath), '/releases');
-  });
+      expect(router.currentPath, '/home/releases');
+      expect(canonicalWebPath(router.currentPath), '/releases');
+    },
+  );
 
   testWidgets('the web address is applied once, not on every later deep link', (
     tester,

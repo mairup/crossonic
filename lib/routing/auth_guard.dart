@@ -30,8 +30,15 @@ class AuthGuard extends AutoRouteGuard {
       return;
     }
     if (!_authRepository.hasServer) {
-      resolver.next(false);
-      router.replaceAll([const ConnectServerRoute()]);
+      // local-source rule: with no real server registered, everything renders
+      // from the local library index without a login. ConnectServer stays
+      // reachable (it is how a server is added); Login is bounced to home.
+      if (resolver.routeName == LoginRoute.name) {
+        resolver.next(false);
+        router.replaceAll([const MainRoute()]);
+        return;
+      }
+      resolver.next(true);
       return;
     }
 
