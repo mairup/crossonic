@@ -72,7 +72,9 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     if (validTrees.contains(treeUri)) {
       return const Result.ok(null);
     }
-    return const Result.error(AppException('Selected folder is not accessible'));
+    return const Result.error(
+      AppException('Selected folder is not accessible'),
+    );
   }
 
   @override
@@ -81,6 +83,23 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
       throw const AppException('Selected folder is not accessible');
     }
     return Map<String, String>.from(trees[treeUri] ?? const {});
+  }
+
+  @override
+  Future<List<SafTreeEntry>> listTree(String treeUri) async {
+    if (!validTrees.contains(treeUri)) {
+      throw const AppException('Selected folder is not accessible');
+    }
+    return (trees[treeUri] ?? const {}).entries
+        .map(
+          (entry) => SafTreeEntry(
+            relativePath: entry.key,
+            documentUri: entry.value,
+            lastModified: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+            size: docBytes[entry.value]?.length ?? 0,
+          ),
+        )
+        .toList();
   }
 
   @override
@@ -205,7 +224,6 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-
   /// The folder the downloader under test is writing to, read through its
   /// public getter so the task-location seam follows a folder change.
   String Function() downloaderFolder = () => appDir;
@@ -252,13 +270,12 @@ void main() {
         }
         return (base: BaseDirectory.root, directory: dir.substring(1));
       },
-      enqueue:
-          enqueued == null
-              ? (task) async => true
-              : (task) async {
-                  enqueued.add(task);
-                  return true;
-                },
+      enqueue: enqueued == null
+          ? (task) async => true
+          : (task) async {
+              enqueued.add(task);
+              return true;
+            },
       saf: saf,
       pickDirectory: pickDirectory,
     );
@@ -327,10 +344,8 @@ void main() {
       expect(downloader.syncFolderIsDefault, isFalse);
     });
 
-    test(
-        "an unusable stored folder falls back to the app's own folder, "
-        "and the setting is kept",
-        () async {
+    test("an unusable stored folder falls back to the app's own folder, "
+        "and the setting is kept", () async {
       final file = File(path.join(temp.path, 'not-a-folder'));
       await file.writeAsString('x');
       await keyValue.store(SongDownloader.syncFolderKey, file.path);
@@ -343,14 +358,18 @@ void main() {
       expect(
         await keyValue.loadString(SongDownloader.syncFolderKey),
         file.path,
-        reason: 'the setting is not deleted because the folder is missing today',
+        reason:
+            'the setting is not deleted because the folder is missing today',
       );
     });
 
     test('a stored folder outside the Android base falls back', () async {
       final base = path.join(temp.path, 'app-files');
       await Directory(base).create();
-      await keyValue.store(SongDownloader.syncFolderKey, path.join(temp.path, 'shared'));
+      await keyValue.store(
+        SongDownloader.syncFolderKey,
+        path.join(temp.path, 'shared'),
+      );
 
       final downloader = makeDownloader(androidBasePath: base);
       await downloader.resolveSyncFolder();
@@ -404,7 +423,11 @@ void main() {
 
       expect(File(path.join(folder, 'song1')).readAsStringSync(), 'bytes1');
       expect(File(path.join(old.path, 'song1')).existsSync(), isFalse);
-      expect(cancelled, 1, reason: 'in-flight transfers must not land in the old folder');
+      expect(
+        cancelled,
+        1,
+        reason: 'in-flight transfers must not land in the old folder',
+      );
       expect(syncPasses, 1, reason: 'the sync re-scans the new folder');
     });
 
@@ -454,7 +477,8 @@ void main() {
       expect(
         File(path.join(next, 'song2')).readAsStringSync(),
         'late',
-        reason: 'the cancel runs before the move, so a file that lands then is '
+        reason:
+            'the cancel runs before the move, so a file that lands then is '
             'still in the folder the move walks',
       );
       expect(landing.existsSync(), isFalse);
@@ -508,7 +532,9 @@ void main() {
 
       final downloader = makeDownloader(androidBasePath: base);
       await downloader.resolveSyncFolder();
-      final result = await downloader.setSyncFolder(path.join(temp.path, 'shared'));
+      final result = await downloader.setSyncFolder(
+        path.join(temp.path, 'shared'),
+      );
 
       expect(result, isA<Err>());
       expect((result as Err).error.toString(), contains(base));
@@ -595,20 +621,23 @@ void main() {
       expect(changes, 1);
     });
 
-    test('asking for the folder the app already uses changes nothing', () async {
-      final folder = path.join(temp.path, 'music-sync');
-      final downloader = makeDownloader();
-      await downloader.resolveSyncFolder();
-      await downloader.setSyncFolder(folder);
-      cancelled = 0;
-      syncPasses = 0;
+    test(
+      'asking for the folder the app already uses changes nothing',
+      () async {
+        final folder = path.join(temp.path, 'music-sync');
+        final downloader = makeDownloader();
+        await downloader.resolveSyncFolder();
+        await downloader.setSyncFolder(folder);
+        cancelled = 0;
+        syncPasses = 0;
 
-      final result = await downloader.setSyncFolder(folder);
+        final result = await downloader.setSyncFolder(folder);
 
-      expect(result, isA<Ok>());
-      expect(cancelled, 0);
-      expect(syncPasses, 0);
-    });
+        expect(result, isA<Ok>());
+        expect(cancelled, 0);
+        expect(syncPasses, 0);
+      },
+    );
   });
 
   group('tasks follow the folder', () {
@@ -647,8 +676,7 @@ void main() {
     const safTreeB =
         'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FOther';
 
-    test('resolveSyncFolder accepts valid SAF tree URI and falls back when invalid',
-        () async {
+    test('resolveSyncFolder accepts valid SAF tree URI and falls back when invalid', () async {
       final saf = FakeSyncFolderSafClient()..addTree(safTreeA);
       await keyValue.store(SongDownloader.syncFolderKey, safTreeA);
 
@@ -665,14 +693,10 @@ void main() {
 
       expect(invalid.syncFolder, appDir);
       expect(invalid.syncFolderIsDefault, isTrue);
-      expect(
-        await keyValue.loadString(SongDownloader.syncFolderKey),
-        safTreeB,
-      );
+      expect(await keyValue.loadString(SongDownloader.syncFolderKey), safTreeB);
     });
 
-    test('moves owned files default -> SAF -> SAF -> default without touching user files',
-        () async {
+    test('moves owned files default -> SAF -> SAF -> default without touching user files', () async {
       final saf = FakeSyncFolderSafClient()
         ..addTree(safTreeA, files: {'user.mp3': 'keep'.codeUnits})
         ..addTree(safTreeB);
@@ -704,8 +728,7 @@ void main() {
       expect(File(path.join(appDir, 'song1')).readAsStringSync(), 'bytes1');
     });
 
-    test('SAF downloads build UriDownloadTask and resolve content URI playback path',
-        () async {
+    test('SAF downloads build UriDownloadTask and resolve content URI playback path', () async {
       final saf = FakeSyncFolderSafClient()..addTree(safTreeA);
       await addSong('mp31');
       final tasks = <DownloadTask>[];
@@ -720,8 +743,7 @@ void main() {
       expect(uriTask.directoryUri, Uri.parse(safTreeA));
       expect(uriTask.filename, 'mp31');
 
-      const docUri =
-          '$safTreeA/document/primary%3AMusic%2FCrossonic%2Fmp31';
+      const docUri = '$safTreeA/document/primary%3AMusic%2FCrossonic%2Fmp31';
       final completedTask = UriDownloadTask.fromJson({
         ...uriTask.toJson(),
         'filename': ':::mp31::::::$docUri:::',
@@ -736,19 +758,21 @@ void main() {
   });
 
   group('pickSyncFolder', () {
-    test('canceled picker returns Ok(false) and leaves settings unchanged',
-        () async {
-      final downloader = makeDownloader(
-        pickDirectory: ({initialSafUri}) async => null,
-      );
-      await downloader.resolveSyncFolder();
+    test(
+      'canceled picker returns Ok(false) and leaves settings unchanged',
+      () async {
+        final downloader = makeDownloader(
+          pickDirectory: ({initialSafUri}) async => null,
+        );
+        await downloader.resolveSyncFolder();
 
-      final result = await downloader.pickSyncFolder();
+        final result = await downloader.pickSyncFolder();
 
-      expect(result, isA<Ok<bool>>());
-      expect((result as Ok<bool>).value, isFalse);
-      expect(downloader.syncFolderIsDefault, isTrue);
-    });
+        expect(result, isA<Ok<bool>>());
+        expect((result as Ok<bool>).value, isFalse);
+        expect(downloader.syncFolderIsDefault, isTrue);
+      },
+    );
 
     test('picked folder applies and returns Ok(true)', () async {
       final picked = path.join(temp.path, 'picked-music');
@@ -779,9 +803,7 @@ void main() {
   });
 
   group('resetSyncSettings', () {
-    test(
-        'resets favorites, quality, and folder while pruning favorite-only files and preserving kept + user files',
-        () async {
+    test('resets favorites, quality, and folder while pruning favorite-only files and preserving kept + user files', () async {
       when(() => repo.getStarredSongs())
           .thenAnswer((_) async => const Result.ok(<Song>[]));
 

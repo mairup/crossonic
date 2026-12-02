@@ -87,6 +87,9 @@ dependencies:
   cupertino_ui: ^1.1.1
   image_picker_android: ^0.8.13+23
   image_picker_platform_interface: ^2.11.1
+  # justified: pure-Dart tag parser for the local library scanner (mp3,
+  # ogg/opus, flac, m4a); no native plugin, so scanning stays unit-testable
+  audio_metadata_reader: ^1.8.1
 dependency_overrides:
   # fork: patched to point version checking and auto updates at the fork's
   # Forgejo instance (git.mairup.space) instead of GitHub

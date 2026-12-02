@@ -16,6 +16,21 @@ bool isSafTreeUri(String value) => value.trim().startsWith('content://');
 /// Whether [value] is an iOS security-scoped bookmark URI.
 bool isBookmarkUri(String value) => value.trim().startsWith('urlbookmark://');
 
+/// A file discovered while walking an SAF tree.
+class SafTreeEntry {
+  final String relativePath;
+  final String documentUri;
+  final DateTime lastModified;
+  final int size;
+
+  const SafTreeEntry({
+    required this.relativePath,
+    required this.documentUri,
+    required this.lastModified,
+    required this.size,
+  });
+}
+
 /// Human-readable folder label for the Local Synchronization settings page.
 String formatSyncFolderDisplay(String? folder, {required bool isDefault}) {
   if (isDefault || folder == null || folder.isEmpty) {
@@ -28,10 +43,9 @@ String formatSyncFolderDisplay(String? folder, {required bool isDefault}) {
     }
     final segments = uri.pathSegments;
     final treeIndex = segments.indexOf('tree');
-    final treeDocId =
-        (treeIndex >= 0 && treeIndex + 1 < segments.length)
-            ? segments[treeIndex + 1]
-            : segments.last;
+    final treeDocId = (treeIndex >= 0 && treeIndex + 1 < segments.length)
+        ? segments[treeIndex + 1]
+        : segments.last;
     if (treeDocId.isEmpty) {
       return folder;
     }
@@ -60,6 +74,8 @@ abstract interface class SyncFolderSafClient {
   Future<Result<void>> validateTreeUri(String treeUri);
 
   Future<Map<String, String>> listChildren(String treeUri);
+
+  Future<List<SafTreeEntry>> listTree(String treeUri);
 
   Future<bool> deleteDocument(String documentUri);
 
@@ -117,6 +133,30 @@ class MethodChannelSyncFolderSaf implements SyncFolderSafClient {
         {'treeUri': treeUri},
       );
       return result ?? const {};
+    } on PlatformException catch (e) {
+      throw AppException(e.message ?? 'Failed to list folder contents');
+    }
+  }
+
+  @override
+  Future<List<SafTreeEntry>> listTree(String treeUri) async {
+    try {
+      final result = await _channel.invokeMethod<List>('listTree', {
+        'treeUri': treeUri,
+      });
+      if (result == null) return const [];
+      return result.map((raw) {
+        final map = Map<String, Object?>.from(raw as Map);
+        return SafTreeEntry(
+          relativePath: map['path'] as String,
+          documentUri: map['uri'] as String,
+          lastModified: DateTime.fromMillisecondsSinceEpoch(
+            (map['mtime'] as num).toInt(),
+            isUtc: true,
+          ),
+          size: (map['size'] as num).toInt(),
+        );
+      }).toList();
     } on PlatformException catch (e) {
       throw AppException(e.message ?? 'Failed to list folder contents');
     }

@@ -1,0 +1,46 @@
+/*
+ * Copyright 2024-2026 Julian Hofmann (+ Crossonic contributors).
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+import 'package:crossonic/data/services/database/converters/string_list_converter.dart';
+import 'package:drift/drift.dart';
+
+@TableIndex(name: 'local_songs_path', columns: {#path}, unique: true)
+@TableIndex(name: 'local_songs_album', columns: {#album, #albumArtist})
+@TableIndex(name: 'local_songs_artist', columns: {#artist})
+class LocalSongsTable extends Table {
+  late final uuid = text()();
+  late final contentUri = text().nullable()();
+  late final path = text()();
+  late final title = text().nullable()();
+  late final artist = text().nullable()();
+  late final artists = text()
+      .map(const StringListConverter())
+      .clientDefault(() => "[]")();
+  late final album = text().nullable()();
+  late final albumArtist = text().nullable()();
+  late final discNumber = integer().nullable()();
+  late final trackNumber = integer().nullable()();
+  late final year = integer().nullable()();
+  late final genre = text().nullable()();
+  late final durationMs = integer().nullable()();
+  late final codec = text().nullable()();
+  late final bitrate = integer().nullable()();
+  late final sampleRate = integer().nullable()();
+  late final hasCover = boolean().clientDefault(() => false)();
+  late final coverId = text().nullable()();
+  late final state = text().clientDefault(() => "indexed")();
+  late final lastModified = dateTime()();
+  late final fileSize = integer().nullable()();
+  late final scannedAt = dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {uuid};
+
+  @override
+  String? get tableName => "local_songs";
+}

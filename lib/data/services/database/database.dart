@@ -18,6 +18,7 @@ import 'package:crossonic/data/services/database/tables/cover_cache.dart';
 import 'package:crossonic/data/services/database/tables/download_task.dart';
 import 'package:crossonic/data/services/database/tables/favorites_table.dart';
 import 'package:crossonic/data/services/database/tables/key_value.dart';
+import 'package:crossonic/data/services/database/tables/local_songs.dart';
 import 'package:crossonic/data/services/database/tables/log_message.dart';
 import 'package:crossonic/data/services/database/tables/playlist.dart';
 import 'package:crossonic/data/services/database/tables/playlist_song.dart';
@@ -53,13 +54,15 @@ part 'database.g.dart';
     PriorityQueueSongTable,
     SongDownloadTable,
     CollectionDownloadTable,
+    LocalSongsTable,
   ],
+  include: {'views.drift'},
 )
 class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 14;
+  int get schemaVersion => 15;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -160,15 +163,22 @@ class Database extends _$Database {
             from13To14: (m, schema) async {
               await m.createTable(schema.collectionDownload);
             },
+            from14To15: (m, schema) async {
+              await m.createTable(schema.localSongs);
+              await m.createIndex(schema.localSongsPath);
+              await m.createIndex(schema.localSongsAlbum);
+              await m.createIndex(schema.localSongsArtist);
+              await m.createView(schema.localAlbums);
+              await m.createView(schema.localArtists);
+            },
           ),
         ),
       );
 
       if (kDebugMode) {
         // Fail if the migration broke foreign keys
-        final wrongForeignKeys = await customSelect(
-          'PRAGMA foreign_key_check',
-        ).get();
+        final wrongForeignKeys = await customSelect('PRAGMA foreign_key_check')
+            .get();
         assert(
           wrongForeignKeys.isEmpty,
           '${wrongForeignKeys.map((e) => e.data)}',

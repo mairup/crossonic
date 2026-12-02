@@ -32,8 +32,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -42,6 +46,7 @@ public final class SyncFolderSaf {
     private static final int REQUEST_CODE_PICK_SYNC_FOLDER = 0x5346;
     private static final String PROBE_NAME = ".crossonic-write-probe";
     private static final int COPY_BUFFER_SIZE = 65536;
+    private static final int MAX_TREE_DEPTH = 32;
 
     private static WeakReference<Activity> activityRef = new WeakReference<>(null);
     private static MethodChannel.Result pendingPickResult;
@@ -118,6 +123,10 @@ public final class SyncFolderSaf {
             case "listChildren" -> {
                 final String treeUri = call.argument("treeUri");
                 executor.execute(() -> handleListChildren(context, treeUri, result));
+            }
+            case "listTree" -> {
+                final String treeUri = call.argument("treeUri");
+                executor.execute(() -> handleListTree(context, treeUri, result));
             }
             case "deleteDocument" -> {
                 final String documentUri = call.argument("documentUri");
@@ -306,6 +315,78 @@ public final class SyncFolderSaf {
             postSuccess(result, children);
         } catch (Exception e) {
             postError(result, "LIST_FAILED", e.getMessage() != null ? e.getMessage() : "Failed to list folder contents");
+        }
+    }
+
+    private static void handleListTree(
+            @NonNull Context context,
+            @Nullable String treeUriStr,
+            @NonNull MethodChannel.Result result
+    ) {
+        if (treeUriStr == null || treeUriStr.isEmpty()) {
+            postError(result, "INVALID_FOLDER", "Invalid folder URI");
+            return;
+        }
+        try {
+            final Uri treeUri = Uri.parse(treeUriStr);
+            final List<Map<String, Object>> entries = new ArrayList<>();
+            final Set<String> visited = new HashSet<>();
+            listTreeRecursive(
+                    context.getContentResolver(),
+                    treeUri,
+                    DocumentsContract.getTreeDocumentId(treeUri),
+                    "",
+                    0,
+                    visited,
+                    entries
+            );
+            postSuccess(result, entries);
+        } catch (Exception e) {
+            postError(result, "LIST_FAILED", e.getMessage() != null ? e.getMessage() : "Failed to list folder contents");
+        }
+    }
+
+    private static void listTreeRecursive(
+            @NonNull ContentResolver resolver,
+            @NonNull Uri treeUri,
+            @NonNull String parentDocId,
+            @NonNull String parentPath,
+            int depth,
+            @NonNull Set<String> visited,
+            @NonNull List<Map<String, Object>> out
+    ) {
+        if (depth >= MAX_TREE_DEPTH) return;
+        if (!visited.add(parentDocId)) return;
+        final Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        final String[] projection = new String[]{
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                DocumentsContract.Document.COLUMN_SIZE
+        };
+        try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
+            if (cursor == null) return;
+            while (cursor.moveToNext()) {
+                final String docId = cursor.getString(0);
+                final String displayName = cursor.getString(1);
+                final String mimeType = cursor.getString(2);
+                if (docId == null || displayName == null) continue;
+                final long mtime = cursor.isNull(3) ? 0L : cursor.getLong(3);
+                final long size = cursor.isNull(4) ? 0L : cursor.getLong(4);
+                final String path = parentPath.isEmpty() ? displayName : parentPath + "/" + displayName;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
+                    listTreeRecursive(resolver, treeUri, docId, path, depth + 1, visited, out);
+                    continue;
+                }
+                final Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+                final Map<String, Object> entry = new HashMap<>();
+                entry.put("path", path);
+                entry.put("uri", docUri.toString());
+                entry.put("mtime", mtime);
+                entry.put("size", size);
+                out.add(entry);
+            }
         }
     }
 

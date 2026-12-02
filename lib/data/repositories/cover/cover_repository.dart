@@ -14,6 +14,7 @@ import 'dart:math';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/cover/cover_image_provider.dart';
 import 'package:crossonic/data/repositories/cover/web_helper.dart';
+import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart';
@@ -27,7 +28,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
-class CoverRepository extends BaseCacheManager {
+class CoverRepository extends BaseCacheManager implements LocalCoverStore {
   final AuthRepository _auth;
   final Database _db;
 
@@ -234,6 +235,35 @@ class CoverRepository extends BaseCacheManager {
     if (file.existsSync()) {
       await file.delete();
     }
+  }
+
+  @override
+  Future<void> putCover(
+    String coverId,
+    List<int> bytes, {
+    int size = 1024,
+  }) async {
+    final file = await cacheFile(coverId, size);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes);
+    final now = DateTime.now();
+    await _db
+        .into(_db.coverCacheTable)
+        .insertOnConflictUpdate(
+          CoverCacheTableCompanion.insert(
+            coverId: coverId,
+            size: size,
+            fileFullyWritten: true,
+            downloadTime: now,
+            validTill: now.add(const Duration(days: 3650)),
+            fileSizeKB: max(1, bytes.length ~/ 1000),
+          ),
+        );
+  }
+
+  @visibleForTesting
+  void overrideCacheDir(String path) {
+    _cacheDirPath = path;
   }
 
   Future<File> loadCoverFile(String coverId, int size) async {
