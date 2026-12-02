@@ -7,6 +7,7 @@
  */
 
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crossonic/data/repositories/auth/auth_state.dart';
 import 'package:crossonic/data/repositories/auth/encrypted_storage.dart';
@@ -14,6 +15,7 @@ import 'package:crossonic/data/repositories/auth/encrypted_storage_linux.dart';
 import 'package:crossonic/data/repositories/auth/encrypted_storage_secure_storage.dart';
 import 'package:crossonic/data/repositories/auth/exceptions.dart';
 import 'package:crossonic/data/repositories/auth/models/server_features.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/services/database/database.dart';
@@ -34,66 +36,167 @@ class AuthRepository extends ChangeNotifier {
   final Database _database;
   final EncryptedStorage _storage;
 
-  Uri? _serverUri;
-  AuthState? _state;
+  final List<ServerConfig> _servers = [];
+  final Map<String, AuthState> _authStates = {};
+  final Map<String, ServerFeatures> _serverFeatures = {};
+  String? _activeServerId;
 
   ValueNotifier<ServerFeatures> serverFeatures = ValueNotifier(
     ServerFeatures(),
   );
 
-  Connection get con {
-    if (!isAuthenticated) throw UnauthenticatedException();
-    return Connection(
-      baseUri: _serverUri!,
-      auth: _state!,
-      supportsPost: serverFeatures.value.formPost.contains(1),
-    );
-  }
+  Connection get con => connectionFor(_requireActiveServerId());
 
-  Uri? get serverUri => _serverUri;
+  Uri? get serverUri => _activeServer?.uri;
+
+  List<ServerConfig> get servers => List.unmodifiable(_servers);
+
+  String? get activeServerId => _activeServerId;
 
   AuthRepository({
     required this._openSubsonicService,
     required KeyValueRepository keyValueRepository,
     required this._database,
+    EncryptedStorage? storage,
   }) : _keyValue = keyValueRepository,
-       _storage = kIsWeb || !Platform.isLinux
-           ? EncryptedStorageSecureStorage()
-           : EncryptedStorageLinux(keyValueRepo: keyValueRepository);
+       _storage =
+           storage ??
+           (kIsWeb || !Platform.isLinux
+               ? EncryptedStorageSecureStorage()
+               : EncryptedStorageLinux(keyValueRepo: keyValueRepository));
 
-  static const _serverUriKey = "server_uri";
-  static const _serverFeaturesKey = "server_features";
+  // legacy single-server keys, migrated to the registry in loadState
+  static const _legacyServerUriKey = "server_uri";
+  static const _legacyServerFeaturesKey = "server_features";
+
+  static const _serverConfigsKey = "server_configs";
+
+  static String _featuresKey(String id) => "server_features_$id";
+
+  ServerConfig? get _activeServer {
+    for (final server in _servers) {
+      if (server.id == _activeServerId) return server;
+    }
+    return null;
+  }
+
+  String _requireActiveServerId() {
+    final id = _activeServerId;
+    if (id == null) throw UnauthenticatedException();
+    return id;
+  }
+
+  ServerConfig _requireServer(String id) {
+    for (final server in _servers) {
+      if (server.id == id) return server;
+    }
+    throw ArgumentError.value(id, "id", "unknown server");
+  }
 
   Future<void> loadState() async {
     Log.debug("loading auth state...");
-    final uri = await _keyValue.loadString(_serverUriKey);
-    final features = await _keyValue.loadObject(
-      _serverFeaturesKey,
-      ServerFeatures.fromJson,
+    final configs = await _keyValue.loadObjectList(
+      _serverConfigsKey,
+      ServerConfig.fromJson,
     );
-    if (uri == null || features == null) {
+    if (configs == null) {
+      if (!await _migrateLegacyState()) {
+        Log.debug("no auth state found, logging out...");
+        await logout(false);
+        return;
+      }
+    } else {
+      _servers
+        ..clear()
+        ..addAll(configs);
+      _authStates.clear();
+      _serverFeatures.clear();
+      for (final server in _servers) {
+        final state = await AuthState.loadFor(_storage, server.id);
+        if (state != null) _authStates[server.id] = state;
+        await _loadFeatures(server.id);
+      }
+      if (_servers.isNotEmpty && _activeServerId == null) {
+        _activeServerId = _servers.first.id;
+      } else if (_activeServerId != null && _activeServer == null) {
+        _activeServerId = _servers.isEmpty ? null : _servers.first.id;
+      }
+    }
+
+    final active = _activeServer;
+    if (active == null) {
       Log.debug("no auth state found, logging out...");
       await logout(false);
       return;
     }
-    _serverUri = Uri.parse(uri);
-    serverFeatures.value = features;
-    _state = await AuthState.load(_storage);
+    serverFeatures.value = _serverFeatures[active.id] ?? ServerFeatures();
 
-    await requestLocalNetworkPermissionIfLocal(_serverUri!);
+    await requestLocalNetworkPermissionIfLocal(active.uri);
 
     notifyListeners();
 
     _refreshServerFeatures();
   }
 
-  Future<Result<void>> connect(Uri serverUri) async {
-    Log.debug("connecting to new server");
-    if (_serverUri != null && _serverUri != serverUri) {
-      Log.debug("original server still connected, logging out...");
-      await logout(false);
+  Future<bool> _migrateLegacyState() async {
+    final uri = await _keyValue.loadString(_legacyServerUriKey);
+    if (uri == null) return false;
+
+    Log.debug("migrating legacy server state to registry...");
+    final serverUri = Uri.parse(uri);
+    final id = _generateId();
+    final server = ServerConfig(id: id, label: serverUri.host, uri: serverUri);
+    _servers
+      ..clear()
+      ..add(server);
+    _activeServerId = id;
+
+    final features = await _keyValue.loadObject(
+      _legacyServerFeaturesKey,
+      ServerFeatures.fromJson,
+    );
+    if (features != null) {
+      await _keyValue.store(_featuresKey(id), features);
+      _serverFeatures[id] = features;
     }
 
+    final rawState = await _storage.read(AuthState.storageKey);
+    if (rawState != null) {
+      await _storage.write(AuthState.storageKeyFor(id), rawState);
+      final state = await AuthState.loadFor(_storage, id);
+      if (state != null) _authStates[id] = state;
+    }
+
+    await _persistRegistry();
+
+    await _storage.delete(AuthState.storageKey);
+    await _keyValue.remove(_legacyServerUriKey);
+    await _keyValue.remove(_legacyServerFeaturesKey);
+
+    return true;
+  }
+
+  Future<Result<void>> connect(Uri serverUri) async {
+    Log.debug("connecting to new server");
+    final result = await addServer(serverUri);
+    switch (result) {
+      case Err():
+        return Result.error(result.error);
+      case Ok():
+        return const Result.ok(null);
+    }
+  }
+
+  Future<Result<void>> addServer(Uri serverUri) async {
+    Log.debug("adding server");
+    for (final existing in _servers) {
+      if (existing.uri == serverUri) {
+        Log.debug("server is already registered, activating it");
+        await setActiveServer(existing.id);
+        await _refreshServerFeatures();
+        return const Result.ok(null);
+      }
+    }
     await requestLocalNetworkPermissionIfLocal(serverUri);
 
     final result = await _openSubsonicService.fetchServerInfo(serverUri);
@@ -164,6 +267,15 @@ class AuthRepository extends ChangeNotifier {
       }
     }
 
+    final server = ServerConfig(
+      id: _generateId(),
+      label: serverUri.host,
+      uri: serverUri,
+    );
+    _servers.add(server);
+    _activeServerId = server.id;
+    await _persistRegistry();
+
     serverFeatures.value = ServerFeatures(
       isOpenSubsonic: info.isOpenSubsonic,
       isCrossonic: info.isCrossonic,
@@ -172,7 +284,6 @@ class AuthRepository extends ChangeNotifier {
       supportsTokenAuth: supportsTokenAuth,
       crossonicVersion: crossonicVersion,
     );
-    _serverUri = serverUri;
 
     // calls persistState and notifyListeners
     await _loadOpenSubsonicExtensions();
@@ -180,8 +291,73 @@ class AuthRepository extends ChangeNotifier {
     return const Result.ok(null);
   }
 
+  Future<void> removeServer(String id) async {
+    Log.debug("removing server $id");
+    final index = _servers.indexWhere((s) => s.id == id);
+    if (index == -1) return;
+
+    await _storage.delete(AuthState.storageKeyFor(id));
+    await _keyValue.remove(_featuresKey(id));
+
+    final wasActive = _activeServerId == id;
+    _servers.removeAt(index);
+    _authStates.remove(id);
+    _serverFeatures.remove(id);
+
+    if (wasActive) {
+      if (_servers.isEmpty) {
+        _activeServerId = null;
+        serverFeatures.value = ServerFeatures();
+      } else {
+        _activeServerId = _servers.first.id;
+        serverFeatures.value = await _loadFeatures(_activeServerId!);
+      }
+    }
+
+    await _persistRegistry();
+    notifyListeners();
+  }
+
+  Future<void> setActiveServer(String id) async {
+    _requireServer(id);
+    if (_activeServerId == id) return;
+
+    _activeServerId = id;
+    serverFeatures.value = await _loadFeatures(id);
+    notifyListeners();
+  }
+
+  Future<ServerFeatures> _loadFeatures(String id) async {
+    final features =
+        await _keyValue.loadObject(_featuresKey(id), ServerFeatures.fromJson) ??
+        ServerFeatures();
+    _serverFeatures[id] = features;
+    return features;
+  }
+
+  Connection connectionFor(String serverId) {
+    final server = _requireServer(serverId);
+    final state = _authStates[serverId];
+    if (state == null) throw UnauthenticatedException();
+    return Connection(
+      baseUri: server.uri,
+      auth: state,
+      supportsPost: featuresFor(serverId).formPost.contains(1),
+    );
+  }
+
+  ServerFeatures featuresFor(String serverId) {
+    _requireServer(serverId);
+    if (serverId == _activeServerId) return serverFeatures.value;
+    return _serverFeatures[serverId] ?? ServerFeatures();
+  }
+
+  bool isServerAuthenticated(String id) => _authStates.containsKey(id);
+
   Future<Result<void>> _refreshServerFeatures() async {
-    final result = await _openSubsonicService.fetchServerInfo(_serverUri!);
+    final server = _activeServer;
+    if (server == null) return const Result.ok(null);
+    final result = await _openSubsonicService.fetchServerInfo(server.uri);
     switch (result) {
       case Err<ServerInfo>():
         if (result.error is UnexpectedResponseException) {
@@ -224,11 +400,13 @@ class AuthRepository extends ChangeNotifier {
     String username,
     String password,
   ) async {
+    final id = _activeServerId;
+    if (id == null) return Result.error(UnauthenticatedException());
     AuthState auth = serverFeatures.value.supportsTokenAuth
         ? AuthStateToken(username: username, password: password)
         : AuthStatePassword(username: username, password: password);
     final connection = Connection(
-      baseUri: _serverUri!,
+      baseUri: _activeServer!.uri,
       auth: auth,
       supportsPost: serverFeatures.value.formPost.contains(1),
     );
@@ -252,9 +430,9 @@ class AuthRepository extends ChangeNotifier {
       case Ok():
     }
 
-    _state = auth;
+    _authStates[id] = auth;
 
-    await _persistState();
+    await _persistState(id);
 
     notifyListeners();
 
@@ -266,8 +444,10 @@ class AuthRepository extends ChangeNotifier {
   }
 
   Future<Result<void>> loginApiKey(String apiKey) async {
+    final id = _activeServerId;
+    if (id == null) return Result.error(UnauthenticatedException());
     final connection = Connection(
-      baseUri: _serverUri!,
+      baseUri: _activeServer!.uri,
       auth: AuthStateApiKey(username: "", apiKey: apiKey),
       supportsPost: serverFeatures.value.formPost.contains(1),
     );
@@ -287,12 +467,12 @@ class AuthRepository extends ChangeNotifier {
       case Ok():
     }
 
-    _state = AuthStateApiKey(
+    _authStates[id] = AuthStateApiKey(
       username: result.tryValue?.username ?? "unknown",
       apiKey: apiKey,
     );
 
-    await _persistState();
+    await _persistState(id);
 
     notifyListeners();
 
@@ -300,28 +480,35 @@ class AuthRepository extends ChangeNotifier {
   }
 
   Future<void> logout(bool keepServerUri) async {
+    final id = _activeServerId;
     await _database.clearAll();
-    _state = null;
-    if (!keepServerUri) {
-      _serverUri = null;
-      serverFeatures.value = ServerFeatures();
+    if (id == null) {
+      notifyListeners();
+      return;
     }
-    await _persistState();
-    notifyListeners();
+    if (keepServerUri) {
+      _authStates.remove(id);
+      await _persistState(id);
+      notifyListeners();
+    } else {
+      await removeServer(id);
+    }
   }
 
   Future<void> _loadOpenSubsonicExtensions() async {
+    final id = _activeServerId;
+    final server = _activeServer;
+    if (id == null || server == null) return;
     Log.debug("loading OpenSubsonic extensions...");
     final Result<Iterable<OpenSubsonicExtensionModel>> result;
-    if (isAuthenticated) {
-      result = await _openSubsonicService.getOpenSubsonicExtensions(con);
+    final state = _authStates[id];
+    if (state != null) {
+      result = await _openSubsonicService.getOpenSubsonicExtensions(
+        connectionFor(id),
+      );
     } else {
       result = await _openSubsonicService.getOpenSubsonicExtensions(
-        Connection(
-          baseUri: _serverUri!,
-          auth: EmptyAuth(),
-          supportsPost: false,
-        ),
+        Connection(baseUri: server.uri, auth: EmptyAuth(), supportsPost: false),
       );
     }
     if (result is Ok) {
@@ -358,30 +545,46 @@ class AuthRepository extends ChangeNotifier {
         e: (result as Err).error,
       );
     }
-    await _persistState();
+    await _persistState(id);
     notifyListeners();
   }
 
-  Future<void> _persistState() async {
-    if (_serverUri != null) {
-      Log.trace("storing server info in db...");
-      await _keyValue.store(_serverFeaturesKey, serverFeatures.value);
-      await _keyValue.store(_serverUriKey, _serverUri.toString());
+  Future<void> _persistRegistry() async {
+    await _keyValue.store(
+      _serverConfigsKey,
+      _servers.map((s) => s.toJson()).toList(),
+    );
+  }
+
+  Future<void> _persistState(String id) async {
+    Log.trace("storing server features for $id...");
+    await _keyValue.store(_featuresKey(id), serverFeatures.value);
+    final state = _authStates[id];
+    if (state != null) {
+      Log.trace("storing auth state for $id...");
+      await state.persistFor(_storage, id);
     } else {
-      Log.trace("removing server info from db...");
-      await _keyValue.remove(_serverUriKey);
-      await _keyValue.remove(_serverFeaturesKey);
-    }
-    if (_state != null) {
-      Log.trace("storing auth state in db...");
-      await _state!.persist(_storage);
-    } else {
-      Log.trace("removing auth state from db...");
-      await AuthState.clear(_storage);
+      Log.trace("removing auth state for $id...");
+      await AuthState.clearFor(_storage, id);
     }
   }
 
-  bool get hasServer => _serverUri != null;
+  String _generateId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    // RFC 4122 version 4 + variant bits
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, "0")).join();
+    return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-"
+        "${hex.substring(12, 16)}-${hex.substring(16, 20)}-"
+        "${hex.substring(20)}";
+  }
 
-  bool get isAuthenticated => hasServer && _state != null;
+  bool get hasServer => _servers.isNotEmpty;
+
+  bool get isAuthenticated {
+    final id = _activeServerId;
+    return hasServer && id != null && _authStates.containsKey(id);
+  }
 }

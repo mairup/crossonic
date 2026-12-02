@@ -18,10 +18,24 @@ abstract class AuthState extends SubsonicAuth {
 
   static const String storageKey = "auth_state";
 
+  static String storageKeyFor(String id) => "auth_state_$id";
+
   Future<void> persist(EncryptedStorage storage);
 
-  static Future<AuthState?> load(EncryptedStorage storage) async {
-    final data = await storage.read("auth_state");
+  Map<String, Object?> toJson();
+
+  Future<void> persistFor(EncryptedStorage storage, String id) {
+    return storage.write(storageKeyFor(id), jsonEncode(toJson()));
+  }
+
+  static Future<AuthState?> load(EncryptedStorage storage) =>
+      _load(storage, storageKey);
+
+  static Future<AuthState?> loadFor(EncryptedStorage storage, String id) =>
+      _load(storage, storageKeyFor(id));
+
+  static Future<AuthState?> _load(EncryptedStorage storage, String key) async {
+    final data = await storage.read(key);
     if (data == null) {
       return null;
     }
@@ -38,6 +52,10 @@ abstract class AuthState extends SubsonicAuth {
 
   static Future<void> clear(EncryptedStorage storage) {
     return storage.delete(storageKey);
+  }
+
+  static Future<void> clearFor(EncryptedStorage storage, String id) {
+    return storage.delete(storageKeyFor(id));
   }
 }
 
@@ -57,6 +75,7 @@ class AuthStatePassword extends AuthState {
     );
   }
 
+  @override
   Map<String, Object?> toJson() {
     return {"type": type, "username": username, "password": password};
   }
@@ -86,6 +105,7 @@ class AuthStateToken extends AuthState {
     );
   }
 
+  @override
   Map<String, Object?> toJson() {
     return {"type": type, "username": username, "password": password};
   }
@@ -132,6 +152,7 @@ class AuthStateApiKey extends AuthState {
     );
   }
 
+  @override
   Map<String, Object?> toJson() {
     return {"type": type, "username": username, "key": apiKey};
   }
