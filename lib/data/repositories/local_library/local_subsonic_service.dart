@@ -7,12 +7,16 @@
  */
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
+import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
@@ -42,6 +46,7 @@ import 'package:crossonic/data/services/opensubsonic/models/search_result3_model
 import 'package:crossonic/data/services/opensubsonic/models/server_info.dart';
 import 'package:crossonic/data/services/opensubsonic/models/songs_model.dart';
 import 'package:crossonic/data/services/opensubsonic/models/starred2_model.dart';
+import 'package:crossonic/data/services/opensubsonic/models/structured_lyrics_model.dart';
 import 'package:crossonic/data/services/opensubsonic/models/token_info_model.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/result.dart';
@@ -59,9 +64,175 @@ class LocalSubsonicService extends SubsonicService {
     this.keyValue,
   });
 
-  Result<T> _notImplemented<T>() => const Result.error(
-    SubsonicException(SubsonicErrorCode.notFound, "not implemented yet"),
+  static const _listenBrainzKey = "listenbrainz_local";
+
+  late final KeyValueRepository _keyValues =
+      keyValue ?? KeyValueRepository(database: database);
+
+  String _localScopedId(String id) => "local:${scopeRawId(id)}";
+
+  Future<PlaylistTableData?> _playlistRow(String id) => (database.select(
+    database.playlistTable,
+  )..where((t) => t.id.equals(_localScopedId(id)))).getSingleOrNull();
+
+  PlaylistModel _playlistModel(
+    PlaylistTableData row, {
+    List<ChildModel>? entry,
+  }) => PlaylistModel(
+    id: scopeRawId(row.id),
+    name: row.name,
+    comment: row.comment,
+    owner: "local",
+    public: true,
+    songCount: row.songCount,
+    duration: (row.durationMs / 1000).round(),
+    created: row.created,
+    changed: row.changed,
+    coverArt: row.coverArt,
+    allowedUser: null,
+    entry: entry,
   );
+
+  String _replaceExtension(String path, String extension) {
+    final slash = path.lastIndexOf("/");
+    final backslash = path.lastIndexOf("\\");
+    final separator = slash > backslash ? slash : backslash;
+    final dot = path.lastIndexOf(".");
+    if (dot <= separator) return "$path$extension";
+    return "${path.substring(0, dot)}$extension";
+  }
+
+  Future<String?> _lyricsText(LocalSongsTableData row) async {
+    final source = treeSourceFor(library.folder);
+    if (source == null) return null;
+    final contentUri = row.contentUri;
+    final entry = LocalTreeEntry(
+      relativePath: _replaceExtension(row.path, ".lrc"),
+      documentUri: contentUri == null || contentUri.isEmpty
+          ? null
+          : _replaceExtension(contentUri, ".lrc"),
+      lastModified: row.lastModified,
+      size: 0,
+      isTemporary: contentUri != null && contentUri.isNotEmpty,
+    );
+    File? file;
+    try {
+      file = await source.materialize(entry);
+      if (!await file.exists()) return null;
+      return await file.readAsString();
+    } on Object {
+      return null;
+    } finally {
+      if (entry.isTemporary && file != null) {
+        try {
+          await file.delete();
+        } on Object catch (_) {}
+      }
+    }
+  }
+
+  List<StructuredLyricsLine> _parseLyrics(String value) {
+    final rawLines = value.split("\n");
+    while (rawLines.isNotEmpty && rawLines.last.trim().isEmpty) {
+      rawLines.removeLast();
+    }
+    final pattern = RegExp(r"^\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]");
+    final lines = <StructuredLyricsLine>[];
+    for (final raw in rawLines) {
+      final text = raw.endsWith("\r") ? raw.substring(0, raw.length - 1) : raw;
+      final starts = <double>[];
+      var remaining = text;
+      while (true) {
+        final match = pattern.firstMatch(remaining);
+        if (match == null) break;
+        final minutes = int.parse(match.group(1)!);
+        final seconds = int.parse(match.group(2)!);
+        final fraction = match.group(3);
+        final millis = fraction == null
+            ? 0
+            : int.parse(fraction.padRight(3, "0").substring(0, 3));
+        starts.add(((minutes * 60 + seconds) * 1000 + millis).toDouble());
+        remaining = remaining.substring(match.end);
+      }
+      if (starts.isEmpty) {
+        lines.add((value: text, start: null));
+      } else {
+        for (final start in starts) {
+          lines.add((value: remaining.trimLeft(), start: start));
+        }
+      }
+    }
+    return lines;
+  }
+
+  Future<ScanStatusModel> _scanStatus({bool? fullScan}) async {
+    final rows = await _indexedRows();
+    DateTime? lastScan;
+    for (final row in rows) {
+      if (lastScan == null || row.scannedAt.isAfter(lastScan)) {
+        lastScan = row.scannedAt;
+      }
+    }
+    return ScanStatusModel(
+      scanning: library.scanning,
+      count: rows.length,
+      lastScan: lastScan,
+      startTime: library.scanning ? library.scanStart : null,
+      fullScan: fullScan,
+      scanType: "local",
+    );
+  }
+
+  Future<bool> _disableForeignKeys() async {
+    final row = await database.customSelect("PRAGMA foreign_keys").getSingle();
+    final enabled = row.data.values.first == 1;
+    if (enabled) {
+      await database.customStatement("PRAGMA foreign_keys = OFF");
+    }
+    return enabled;
+  }
+
+  Future<void> _restoreForeignKeys(bool enabled) async {
+    if (enabled) {
+      await database.customStatement("PRAGMA foreign_keys = ON");
+    }
+  }
+
+  Future<Map<String, int?>> _durationsFor(Iterable<String> songIds) async {
+    final rawIds = songIds.map(scopeRawId).toSet();
+    if (rawIds.isEmpty) return const {};
+    final rows = await (database.select(
+      database.localSongsTable,
+    )..where((t) => t.uuid.isIn(rawIds) & t.state.equals("indexed"))).get();
+    return {for (final row in rows) row.uuid: row.durationMs};
+  }
+
+  int _playlistDurationMs(
+    Iterable<String> songIds,
+    Map<String, int?> durations,
+  ) {
+    var duration = 0;
+    for (final id in songIds) {
+      duration += durations[scopeRawId(id)] ?? 0;
+    }
+    return duration;
+  }
+
+  Future<void> _syncPlaylistTotals(String rowId) async {
+    final songs = await (database.select(
+      database.playlistSongTable,
+    )..where((t) => t.playlistId.equals(rowId))).get();
+    final durations = await _durationsFor(songs.map((song) => song.songId));
+    final duration = _playlistDurationMs(
+      songs.map((song) => song.songId),
+      durations,
+    );
+    await database.managers.playlistTable
+        .filter((f) => f.id(rowId))
+        .update(
+          (o) => o(songCount: Value(songs.length), durationMs: Value(duration)),
+        );
+  }
 
   Future<List<LocalSongsTableData>> _indexedRows() => (database.select(
     database.localSongsTable,
@@ -390,7 +561,69 @@ class LocalSubsonicService extends SubsonicService {
     String? comment,
     Iterable<String> songIdToAdd = const [],
     Iterable<int> songIndexToRemove = const [],
-  }) async => _notImplemented();
+  }) async {
+    final row = await _playlistRow(playlistId);
+    if (row == null) {
+      return Result.error(
+        SubsonicException(
+          SubsonicErrorCode.notFound,
+          "Unknown playlist: $playlistId",
+        ),
+      );
+    }
+    final rowId = row.id;
+    final now = DateTime.now();
+    await database.managers.playlistTable
+        .filter((f) => f.id(rowId))
+        .update(
+          (o) => o(
+            name: Value.absentIfNull(name),
+            comment: Value.absentIfNull(comment),
+            changed: Value(now),
+          ),
+        );
+
+    final removals = songIndexToRemove.toSet().toList()
+      ..sort((a, b) => b.compareTo(a));
+    for (final index in removals) {
+      await (database.delete(
+        database.playlistSongTable,
+      )..where((t) => t.playlistId.equals(rowId) & t.index.equals(index))).go();
+      await database.customUpdate(
+        'UPDATE playlist_song SET "index" = "index" - 1 WHERE playlist_id = ? AND "index" > ?',
+        variables: [Variable.withString(rowId), Variable.withInt(index)],
+        updates: {database.playlistSongTable},
+      );
+    }
+
+    final additions = songIdToAdd.toList();
+    if (additions.isNotEmpty) {
+      final last =
+          await (database.select(database.playlistSongTable)
+                ..where((t) => t.playlistId.equals(rowId))
+                ..orderBy([(t) => OrderingTerm.desc(t.index)])
+                ..limit(1))
+              .getSingleOrNull();
+      final start = (last?.index ?? -1) + 1;
+      final foreignKeys = await _disableForeignKeys();
+      try {
+        await database.managers.playlistSongTable.bulkCreate(
+          (o) => additions.asMap().entries.map(
+            (entry) => o(
+              playlistId: rowId,
+              index: start + entry.key,
+              songId: _localScopedId(entry.value),
+            ),
+          ),
+        );
+      } finally {
+        await _restoreForeignKeys(foreignKeys);
+      }
+    }
+
+    await _syncPlaylistTotals(rowId);
+    return const Result.ok(null);
+  }
 
   @override
   Future<Result<void>> setPlaylistCover(
@@ -398,19 +631,75 @@ class LocalSubsonicService extends SubsonicService {
     String id,
     String mime,
     Uint8List cover,
-  ) async => _notImplemented();
+  ) async {
+    final row = await _playlistRow(id);
+    if (row == null) {
+      return Result.error(
+        SubsonicException(SubsonicErrorCode.notFound, "Unknown playlist: $id"),
+      );
+    }
+    final coverId = _localScopedId(id);
+    if (covers case final LocalCoverStore store) {
+      await store.putCover(coverId, cover);
+    }
+    await database.managers.playlistTable
+        .filter((f) => f.id(row.id))
+        .update((o) => o(coverArt: Value(coverId)));
+    return const Result.ok(null);
+  }
 
   @override
-  Future<Result<PlaylistsModel>> getPlaylists(Connection con) async =>
-      _notImplemented();
+  Future<Result<PlaylistsModel>> getPlaylists(Connection con) async {
+    final rows =
+        await (database.select(database.playlistTable)
+              ..where((t) => t.id.like("local:%"))
+              ..orderBy([(t) => OrderingTerm.desc(t.created)]))
+            .get();
+    return Result.ok(
+      PlaylistsModel(playlist: rows.map(_playlistModel).toList()),
+    );
+  }
 
   @override
-  Future<Result<PlaylistModel>> getPlaylist(Connection con, String id) async =>
-      _notImplemented();
+  Future<Result<PlaylistModel>> getPlaylist(Connection con, String id) async {
+    final row = await _playlistRow(id);
+    if (row == null) {
+      return Result.error(
+        SubsonicException(SubsonicErrorCode.notFound, "Unknown playlist: $id"),
+      );
+    }
+    final songs =
+        await (database.select(database.playlistSongTable)
+              ..where((t) => t.playlistId.equals(row.id))
+              ..orderBy([(t) => OrderingTerm.asc(t.index)]))
+            .get();
+    final rawIds = songs.map((song) => scopeRawId(song.songId)).toSet();
+    final indexed = rawIds.isEmpty
+        ? const <LocalSongsTableData>[]
+        : await (database.select(database.localSongsTable)
+                ..where((t) => t.uuid.isIn(rawIds) & t.state.equals("indexed")))
+              .get();
+    final byId = {for (final song in indexed) song.uuid: song};
+    final entries = <ChildModel>[];
+    for (final song in songs) {
+      final indexedSong = byId[scopeRawId(song.songId)];
+      if (indexedSong != null) entries.add(_child(indexedSong));
+    }
+    return Result.ok(_playlistModel(row, entry: entries));
+  }
 
   @override
-  Future<Result<void>> deletePlaylist(Connection con, String id) async =>
-      _notImplemented();
+  Future<Result<void>> deletePlaylist(Connection con, String id) async {
+    final row = await _playlistRow(id);
+    if (row == null) return const Result.ok(null);
+    await (database.delete(
+      database.playlistSongTable,
+    )..where((t) => t.playlistId.equals(row.id))).go();
+    await (database.delete(
+      database.playlistTable,
+    )..where((t) => t.id.equals(row.id))).go();
+    return const Result.ok(null);
+  }
 
   @override
   Future<Result<PlaylistModel?>> createPlaylist(
@@ -418,7 +707,43 @@ class LocalSubsonicService extends SubsonicService {
     String? playlistId,
     String? playlistName,
     Iterable<String> songIds = const [],
-  }) async => _notImplemented();
+  }) async {
+    final rawId = playlistId == null ? uuidV4() : scopeRawId(playlistId);
+    final rowId = _localScopedId(rawId);
+    final songs = songIds.toList();
+    final durations = await _durationsFor(songs);
+    final now = DateTime.now();
+    await database
+        .into(database.playlistTable)
+        .insert(
+          PlaylistTableCompanion.insert(
+            id: rowId,
+            name: playlistName ?? "Playlist",
+            songCount: songs.length,
+            durationMs: _playlistDurationMs(songs, durations),
+            created: now,
+            changed: now,
+          ),
+        );
+    if (songs.isNotEmpty) {
+      final foreignKeys = await _disableForeignKeys();
+      try {
+        await database.managers.playlistSongTable.bulkCreate(
+          (o) => songs.asMap().entries.map(
+            (entry) => o(
+              playlistId: rowId,
+              index: entry.key,
+              songId: _localScopedId(entry.value),
+            ),
+          ),
+        );
+      } finally {
+        await _restoreForeignKeys(foreignKeys);
+      }
+    }
+    final row = await _playlistRow(rawId);
+    return Result.ok(row == null ? null : _playlistModel(row));
+  }
 
   @override
   Future<Result<ChildModel>> getSong(Connection con, String id) async {
@@ -637,13 +962,62 @@ class LocalSubsonicService extends SubsonicService {
     Connection con,
     String artist,
     String title,
-  ) async => _notImplemented();
+  ) async {
+    final targetArtist = normalize(artist);
+    final targetTitle = normalize(title);
+    LocalSongsTableData? row;
+    for (final candidate in await _indexedRows()) {
+      if (normalize(candidate.artist ?? "") == targetArtist &&
+          normalize(candidate.title ?? "") == targetTitle) {
+        row = candidate;
+        break;
+      }
+    }
+    if (row == null) {
+      return Result.error(
+        SubsonicException(
+          SubsonicErrorCode.notFound,
+          "No lyrics for $artist - $title",
+        ),
+      );
+    }
+    final text = await _lyricsText(row);
+    if (text == null) {
+      return Result.error(
+        SubsonicException(
+          SubsonicErrorCode.notFound,
+          "No lyrics for $artist - $title",
+        ),
+      );
+    }
+    return Result.ok(LyricsModel(value: text, artist: artist, title: title));
+  }
 
   @override
   Future<Result<LyricsListModel>> getLyricsBySongId(
     Connection con,
     String id,
-  ) async => _notImplemented();
+  ) async {
+    final row = await _row(id);
+    final text = row == null ? null : await _lyricsText(row);
+    if (row == null || text == null) {
+      return Result.ok(LyricsListModel(structuredLyrics: const []));
+    }
+    return Result.ok(
+      LyricsListModel(
+        structuredLyrics: [
+          StructuredLyricsModel(
+            lang: "zxx",
+            synced: true,
+            line: _parseLyrics(text),
+            displayArtist: row.artist,
+            displayTitle: row.title,
+            offset: null,
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Future<Result<GenresModel>> getGenres(
@@ -687,35 +1061,89 @@ class LocalSubsonicService extends SubsonicService {
     scrobbles,
     bool submission,
     bool includeListenDuration,
-  ) async => _notImplemented();
+  ) async {
+    final items = scrobbles.toList();
+    if (items.isEmpty) return const Result.ok(null);
+    final durations = await _durationsFor(items.map((item) => item.songId));
+    await database.managers.scrobbleTable.bulkCreate(
+      (o) => items.map(
+        (item) => o(
+          songId: _localScopedId(item.songId),
+          startTime: item.time,
+          listenDurationMs: item.listenDuration.inMilliseconds,
+          songDurationMs: Value(durations[scopeRawId(item.songId)]),
+        ),
+      ),
+      mode: InsertMode.replace,
+    );
+    return const Result.ok(null);
+  }
+
+  ListenBrainzConfigModel _defaultListenBrainzConfig() =>
+      ListenBrainzConfigModel(
+        listenBrainzUsername: null,
+        scrobble: true,
+        syncFeedback: false,
+      );
+
+  Future<ListenBrainzConfigModel> _loadListenBrainzConfig() async =>
+      await _keyValues.loadObject(
+        _listenBrainzKey,
+        ListenBrainzConfigModel.fromJson,
+      ) ??
+      _defaultListenBrainzConfig();
+
+  Future<void> _storeListenBrainzConfig(ListenBrainzConfigModel config) =>
+      _keyValues.store(_listenBrainzKey, config.toJson());
 
   @override
   Future<Result<ListenBrainzConfigModel>> getListenBrainzConfig(
     Connection con,
-  ) async => _notImplemented();
+  ) async => Result.ok(await _loadListenBrainzConfig());
 
   @override
   Future<Result<ListenBrainzConfigModel>> connectListenBrainz(
     Connection con,
     String token,
-  ) async => _notImplemented();
+  ) async {
+    final current = await _loadListenBrainzConfig();
+    final config = ListenBrainzConfigModel(
+      listenBrainzUsername: token,
+      scrobble: current.scrobble,
+      syncFeedback: current.syncFeedback,
+    );
+    await _storeListenBrainzConfig(config);
+    return Result.ok(config);
+  }
 
   @override
   Future<Result<ListenBrainzConfigModel>> updateListenBrainzConfig(
     Connection con, {
     bool? scrobble,
     bool? syncFeedback,
-  }) async => _notImplemented();
+  }) async {
+    final current = await _loadListenBrainzConfig();
+    final config = ListenBrainzConfigModel(
+      listenBrainzUsername: current.listenBrainzUsername,
+      scrobble: scrobble ?? current.scrobble,
+      syncFeedback: syncFeedback ?? current.syncFeedback,
+    );
+    await _storeListenBrainzConfig(config);
+    return Result.ok(config);
+  }
 
   @override
   Future<Result<ScanStatusModel>> startScan(
     Connection con, {
     bool fullScan = false,
-  }) async => _notImplemented();
+  }) async {
+    await library.scan();
+    return Result.ok(await _scanStatus(fullScan: fullScan));
+  }
 
   @override
   Future<Result<ScanStatusModel>> getScanStatus(Connection con) async =>
-      _notImplemented();
+      Result.ok(await _scanStatus());
 
   @override
   Future<Result<ArtistsModel>> getArtists(
@@ -762,7 +1190,80 @@ class LocalSubsonicService extends SubsonicService {
     int? songOffset,
     bool? onlyAlbumArtists,
     List<int> musicFolderIds = const [],
-  }) async => _notImplemented();
+  }) async {
+    final rows = await _indexedRows();
+    final groups = _albumRows(rows);
+    final starredSongs = await _favoritesOfType("song");
+    final starredAlbums = await _favoritesOfType("album");
+    final starredArtists = await _favoritesOfType("artist");
+    final target = normalize(query);
+
+    bool matches(String? value) =>
+        target.isEmpty || (value != null && normalize(value).contains(target));
+
+    final filteredSongs =
+        rows
+            .where(
+              (row) =>
+                  matches(row.title) ||
+                  matches(row.artist) ||
+                  matches(row.album),
+            )
+            .toList()
+          ..sort((a, b) => _compareNames(a.title ?? "", b.title ?? ""));
+    final songs = filteredSongs
+        .map((row) => _withStarred(_child(row), starredSongs[row.uuid]))
+        .toList();
+
+    final filteredAlbums =
+        groups.entries
+            .where((entry) => matches(entry.value.first.album))
+            .toList()
+          ..sort(
+            (a, b) => _compareNames(
+              a.value.first.album ?? "",
+              b.value.first.album ?? "",
+            ),
+          );
+    final albums = filteredAlbums
+        .map(
+          (entry) => _albumModel(
+            entry.value,
+            _coverSource(entry.value),
+            starredAlbums[entry.key],
+            withSongs: false,
+          ),
+        )
+        .toList();
+
+    final artistNames = onlyAlbumArtists == true
+        ? {
+            for (final row in rows)
+              if (row.albumArtist != null && row.albumArtist!.isNotEmpty)
+                row.albumArtist!,
+          }
+        : _artistNames(rows);
+    final filteredArtists = artistNames.where(matches).toList()
+      ..sort(_compareNames);
+    final artists = [
+      for (final name in filteredArtists)
+        _artistModel(
+          name,
+          rows,
+          groups,
+          starredAlbums,
+          starredArtists[localArtistId(name)],
+        ),
+    ];
+
+    return Result.ok(
+      SearchResult3Model(
+        song: _page(songs, songCount ?? 20, songOffset ?? 0),
+        album: _page(albums, albumCount ?? 20, albumOffset ?? 0),
+        artist: _page(artists, artistCount ?? 20, artistOffset ?? 0),
+      ),
+    );
+  }
 
   @override
   Future<Result<AlbumList2Model>> getAlbumList2(
@@ -1042,7 +1543,22 @@ class LocalSubsonicService extends SubsonicService {
     Iterable<String> ids = const [],
     Iterable<String> albumIds = const [],
     Iterable<String> artistIds = const [],
-  }) async => _notImplemented();
+  }) async {
+    final entries = <({String id, String type})>[
+      for (final id in ids) (id: _localScopedId(id), type: "song"),
+      for (final id in albumIds) (id: _localScopedId(id), type: "album"),
+      for (final id in artistIds) (id: _localScopedId(id), type: "artist"),
+    ];
+    if (entries.isEmpty) return const Result.ok(null);
+    final now = DateTime.now();
+    await database.managers.favoritesTable.bulkCreate(
+      (o) => entries.map(
+        (entry) => o(id: entry.id, starred: now, type: entry.type),
+      ),
+      mode: InsertMode.replace,
+    );
+    return const Result.ok(null);
+  }
 
   @override
   Future<Result<void>> unstar(
@@ -1050,13 +1566,71 @@ class LocalSubsonicService extends SubsonicService {
     Iterable<String> ids = const [],
     Iterable<String> albumIds = const [],
     Iterable<String> artistIds = const [],
-  }) async => _notImplemented();
+  }) async {
+    final songIds = ids.map(_localScopedId).toList();
+    final albums = albumIds.map(_localScopedId).toList();
+    final artists = artistIds.map(_localScopedId).toList();
+    if (songIds.isNotEmpty) {
+      await database.managers.favoritesTable
+          .filter((f) => f.type.equals("song") & f.id.isIn(songIds))
+          .delete();
+    }
+    if (albums.isNotEmpty) {
+      await database.managers.favoritesTable
+          .filter((f) => f.type.equals("album") & f.id.isIn(albums))
+          .delete();
+    }
+    if (artists.isNotEmpty) {
+      await database.managers.favoritesTable
+          .filter((f) => f.type.equals("artist") & f.id.isIn(artists))
+          .delete();
+    }
+    return const Result.ok(null);
+  }
 
   @override
   Future<Result<Starred2Model>> getStarred2(
     Connection con, {
     List<int> musicFolderIds = const [],
-  }) async => _notImplemented();
+  }) async {
+    final rows = await _indexedRows();
+    final groups = _albumRows(rows);
+    final starredSongs = await _favoritesOfType("song");
+    final starredAlbums = await _favoritesOfType("album");
+    final starredArtists = await _favoritesOfType("artist");
+    final songs = <ChildModel>[];
+    for (final row in rows) {
+      final starred = starredSongs[row.uuid];
+      if (starred != null) songs.add(_child(row, starred: starred));
+    }
+    songs.sort((a, b) => _compareNames(a.title, b.title));
+    final albums = <AlbumID3Model>[];
+    for (final entry in groups.entries) {
+      final starred = starredAlbums[entry.key];
+      if (starred != null) {
+        albums.add(
+          _albumModel(
+            entry.value,
+            _coverSource(entry.value),
+            starred,
+            withSongs: false,
+          ),
+        );
+      }
+    }
+    albums.sort((a, b) => _compareNames(a.name, b.name));
+    final artists = <ArtistID3Model>[];
+    for (final name in _artistCandidates(rows)) {
+      final starred = starredArtists[localArtistId(name)];
+      if (starred != null) {
+        artists.add(_artistModel(name, rows, groups, starredAlbums, starred));
+      }
+    }
+    artists.sort((a, b) => _compareNames(a.name, b.name));
+    return Result.ok(
+      Starred2Model(song: songs, album: albums, artist: artists),
+    );
+  }
 
   @override
   Future<Result<RandomSongsModel>> getRandomSongs(
