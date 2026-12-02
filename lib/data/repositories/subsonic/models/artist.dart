@@ -7,6 +7,7 @@
  */
 
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/opensubsonic/models/artistid3_model.dart';
 
 class Artist {
@@ -26,7 +27,9 @@ class Artist {
     required this.genres,
   });
 
-  factory Artist.fromArtistID3Model(ArtistID3Model a) {
+  factory Artist.fromArtistID3Model(ArtistID3Model a, {String? serverId}) {
+    String scoped(String id) => serverId == null ? id : scopeId(serverId, id);
+
     final genreOccurrences = <String, int>{};
     a.album
         ?.expand(
@@ -43,11 +46,13 @@ class Artist {
             .map((entry) => entry.key)
             .toList();
     return Artist(
-      id: a.id,
+      id: scoped(a.id),
       name: a.name,
-      albums: a.album?.map((a) => Album.fromAlbumID3Model(a)).toList(),
+      albums: a.album
+          ?.map((a) => Album.fromAlbumID3Model(a, serverId: serverId))
+          .toList(),
       albumCount: a.albumCount,
-      coverId: a.coverArt ?? a.id,
+      coverId: scoped(a.coverArt ?? a.id),
       genres: genres,
     );
   }

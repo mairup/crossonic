@@ -13,20 +13,31 @@ import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/music_folder.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter/foundation.dart';
 
 class MusicFoldersRepository extends ChangeNotifier {
-  static const String _selectedKey = "music_folders.selected";
+  // selection is stored per server: music_folders.selected_<serverId>
+  static const String _selectedKeyPrefix = "music_folders.selected_";
   static const Duration _debounceDuration = Duration(seconds: 1);
 
   final AuthRepository _auth;
   final SubsonicService _subsonic;
   final KeyValueRepository _keyValue;
 
-  final Set<int> _selected = {};
+  final Map<String, Set<int>> _selected = {};
 
-  Set<int> get selected => UnmodifiableSetView(_selected);
+  /// The selection of the active server; existing callers rely on it.
+  Set<int> get selected {
+    final serverId = _auth.activeServerId;
+    return UnmodifiableSetView(
+      serverId == null ? <int>{} : selectedFor(serverId),
+    );
+  }
+
+  Set<int> selectedFor(String serverId) =>
+      UnmodifiableSetView(_selected[serverId] ?? <int>{});
 
   final StreamController<void> _debounced = StreamController.broadcast();
 
@@ -50,14 +61,24 @@ class MusicFoldersRepository extends ChangeNotifier {
   }
 
   void _onAuthChanged() {
-    if (!_auth.isAuthenticated) {
-      _selected.clear();
-      notifyListeners();
-    }
+    // A single server signing out only drops its own selection; the active
+    // server's selection is what the UI shows.
+    _selected.removeWhere(
+      (serverId, _) => !_auth.isServerAuthenticated(serverId),
+    );
   }
 
-  Future<Result<List<MusicFolder>>> getMusicFolders() async {
-    final result = await _subsonic.getMusicFolders(_auth.con);
+  static String _selectedKey(String serverId) => "$_selectedKeyPrefix$serverId";
+
+  String _resolveServerId(String? serverId) {
+    final id = serverId ?? _auth.activeServerId;
+    if (id == null) throw UnauthenticatedException();
+    return id;
+  }
+
+  Future<Result<List<MusicFolder>>> getMusicFolders([String? serverId]) async {
+    final server = _resolveServerId(serverId);
+    final result = await _subsonic.getMusicFolders(_auth.connectionFor(server));
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -73,51 +94,60 @@ class MusicFoldersRepository extends ChangeNotifier {
         )
         .toList();
 
-    _selected.removeWhere((id) => !folders.any((f) => f.id == id));
+    final selection = _selected[server];
+    selection?.removeWhere((id) => !folders.any((f) => f.id == id));
 
     return Result.ok(folders);
   }
 
   Future<void> load() async {
-    final list = await _keyValue.loadIntList(_selectedKey);
     _selected.clear();
-    _selected.addAll(list ?? []);
+    for (final server in _auth.servers) {
+      final list = await _keyValue.loadIntList(_selectedKey(server.id));
+      if (list != null && list.isNotEmpty) {
+        _selected[server.id] = list.toSet();
+      }
+    }
     notifyListeners();
   }
 
-  Future<void> setSelected(Set<int> musicFolderId) async {
-    _selected.clear();
-    _selected.addAll(musicFolderId);
+  Future<void> setSelected(Set<int> musicFolderId, {String? serverId}) async {
+    final server = _resolveServerId(serverId);
+    _selected[server] = Set.of(musicFolderId);
     notifyListeners();
-    await _store();
+    await _store(server);
   }
 
-  Future<void> select(int musicFolderId) async {
-    if (_selected.contains(musicFolderId)) return;
-    _selected.add(musicFolderId);
+  Future<void> select(int musicFolderId, {String? serverId}) async {
+    final server = _resolveServerId(serverId);
+    final selection = _selected.putIfAbsent(server, () => <int>{});
+    if (!selection.add(musicFolderId)) return;
     notifyListeners();
-    await _store();
+    await _store(server);
   }
 
-  Future<void> deselect(int musicFolderId) async {
-    if (!_selected.contains(musicFolderId)) return;
-    _selected.remove(musicFolderId);
+  Future<void> deselect(int musicFolderId, {String? serverId}) async {
+    final server = _resolveServerId(serverId);
+    final selection = _selected[server];
+    if (selection == null || !selection.remove(musicFolderId)) return;
     notifyListeners();
-    await _store();
+    await _store(server);
   }
 
-  Future<void> clear() async {
-    _selected.clear();
+  Future<void> clear({String? serverId}) async {
+    final server = _resolveServerId(serverId);
+    _selected[server] = <int>{};
     notifyListeners();
-    await _store();
+    await _store(server);
   }
 
-  Future<void> _store() async {
-    if (_selected.isEmpty) {
-      await _keyValue.remove(_selectedKey);
+  Future<void> _store(String serverId) async {
+    final selection = _selected[serverId];
+    if (selection == null || selection.isEmpty) {
+      await _keyValue.remove(_selectedKey(serverId));
       return;
     }
-    await _keyValue.store(_selectedKey, _selected.toList());
+    await _keyValue.store(_selectedKey(serverId), selection.toList());
   }
 
   @override

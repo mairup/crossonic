@@ -7,8 +7,11 @@
  */
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart';
+import 'package:crossonic/data/services/opensubsonic/models/starred2_model.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,59 +34,83 @@ class FavoritesRepository extends ChangeNotifier {
   }
 
   Future<void> _load() async {
-    if (!_auth.isAuthenticated) return;
     final favorites = await _db.managers.favoritesTable.get();
     _favoriteIDs.addAll(
       favorites.map((f) => (FavoriteType.values.byName(f.type), f.id)),
     );
     notifyListeners();
 
-    final result = await _subsonic.getStarred2(_auth.con);
-    if (result is Ok) {
-      final songs = result.tryValue!.song ?? [];
-      final albums = result.tryValue!.album ?? [];
-      final artists = result.tryValue!.artist ?? [];
-      updateAll(
-        songs
-            .map((s) => (id: s.id, type: FavoriteType.song, starred: s.starred))
-            .followedBy(
-              albums
-                  .map(
-                    (a) => (
-                      id: a.id,
-                      type: FavoriteType.album,
-                      starred: a.starred,
-                    ),
-                  )
-                  .followedBy(
-                    artists.map(
-                      (a) => (
-                        id: a.id,
-                        type: FavoriteType.artist,
-                        starred: a.starred,
-                      ),
-                    ),
-                  ),
-            )
-            .followedBy(_removedSinceLastSync((
-              song: songs.map((s) => s.id).toSet(),
-              album: albums.map((a) => a.id).toSet(),
-              artist: artists.map((a) => a.id).toSet(),
-            ))),
-      );
+    for (final server in _auth.servers) {
+      if (!_auth.isServerAuthenticated(server.id)) continue;
+      await _syncServer(server.id);
     }
   }
 
-  /// The favorites the last full sync still knows but the server no longer
-  /// reports: a song unstarred from another client has to leave the offline
-  /// library too, and only an explicit removal entry takes it out of the
-  /// database the downloader reads.
+  /// Pulls one server's starred entities and prunes the local rows that
+  /// server no longer reports, leaving every other server's rows untouched.
+  Future<void> _syncServer(String serverId) async {
+    final Result<Starred2Model> result;
+    try {
+      result = await _subsonic.getStarred2(_auth.connectionFor(serverId));
+    } on Exception catch (_) {
+      return;
+    }
+    if (result is! Ok) return;
+
+    final songs = result.tryValue!.song ?? [];
+    final albums = result.tryValue!.album ?? [];
+    final artists = result.tryValue!.artist ?? [];
+
+    String scoped(String raw) => scopeId(serverId, raw);
+
+    final starred = (
+      song: songs.map((s) => scoped(s.id)).toSet(),
+      album: albums.map((a) => scoped(a.id)).toSet(),
+      artist: artists.map((a) => scoped(a.id)).toSet(),
+    );
+
+    updateAll(
+      songs
+          .map(
+            (s) =>
+                (id: scoped(s.id), type: FavoriteType.song, starred: s.starred),
+          )
+          .followedBy(
+            albums
+                .map(
+                  (a) => (
+                    id: scoped(a.id),
+                    type: FavoriteType.album,
+                    starred: a.starred,
+                  ),
+                )
+                .followedBy(
+                  artists.map(
+                    (a) => (
+                      id: scoped(a.id),
+                      type: FavoriteType.artist,
+                      starred: a.starred,
+                    ),
+                  ),
+                ),
+          )
+          .followedBy(_removedSinceLastSync(starred, serverId)),
+    );
+  }
+
+  /// The favorites the last full sync of [serverId] still knows but the server
+  /// no longer reports: a song unstarred from another client has to leave the
+  /// offline library too, and only an explicit removal entry takes it out of
+  /// the database the downloader reads. Only rows owned by [serverId] are
+  /// considered, so a sync of one server never prunes another's favorites.
   Iterable<({FavoriteType type, String id, DateTime? starred})>
   _removedSinceLastSync(
     ({Set<String> song, Set<String> album, Set<String> artist}) starred,
+    String serverId,
   ) {
     return _favoriteIDs
         .where((f) {
+          if (scopeServerId(f.$2) != serverId) return false;
           final ids = switch (f.$1) {
             FavoriteType.song => starred.song,
             FavoriteType.album => starred.album,
@@ -116,20 +143,35 @@ class FavoritesRepository extends ChangeNotifier {
     }
     notifyListeners();
 
+    // the id is namespaced; the server only ever sees the raw part, and the
+    // owning server (not necessarily the active one) gets the call
+    final serverId = scopeServerId(id) ?? _auth.activeServerId;
+    if (serverId == null) {
+      if (favorite) {
+        _favoriteIDs.remove((type, id));
+      } else {
+        _favoriteIDs.add((type, id));
+      }
+      notifyListeners();
+      return Result.error(UnauthenticatedException());
+    }
+    final con = _auth.connectionFor(serverId);
+    final rawId = scopeRawId(id);
+
     final Result<void> result;
     if (favorite) {
       result = await _subsonic.star(
-        _auth.con,
-        ids: [if (type == FavoriteType.song) id],
-        albumIds: [if (type == FavoriteType.album) id],
-        artistIds: [if (type == FavoriteType.artist) id],
+        con,
+        ids: [if (type == FavoriteType.song) rawId],
+        albumIds: [if (type == FavoriteType.album) rawId],
+        artistIds: [if (type == FavoriteType.artist) rawId],
       );
     } else {
       result = await _subsonic.unstar(
-        _auth.con,
-        ids: [if (type == FavoriteType.song) id],
-        albumIds: [if (type == FavoriteType.album) id],
-        artistIds: [if (type == FavoriteType.artist) id],
+        con,
+        ids: [if (type == FavoriteType.song) rawId],
+        albumIds: [if (type == FavoriteType.album) rawId],
+        artistIds: [if (type == FavoriteType.artist) rawId],
       );
     }
 

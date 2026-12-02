@@ -77,7 +77,10 @@ class SongViewModel extends ChangeNotifier {
       case Ok():
     }
     final songs = albumResult.value.songs ?? [];
-    final index = songs.indexWhere((s) => s.id == songId);
+    // the shared id may be raw (a share link) while the album's songs carry
+    // namespaced ids: compare against the id the repository resolved for the
+    // fetched song
+    final index = songs.indexWhere((s) => s.id == songResult.value.id);
     if (index < 0) {
       // the song is not on this server's album — treat as missing, same as
       // any unresolvable share link

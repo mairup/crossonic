@@ -22,13 +22,16 @@ import 'package:crossonic/data/repositories/subsonic/models/listenbrainz_config.
 import 'package:crossonic/data/repositories/subsonic/models/lyrics.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/exceptions.dart';
 import 'package:crossonic/data/services/opensubsonic/models/albumid3_model.dart';
 import 'package:crossonic/data/services/opensubsonic/models/artistid3_model.dart';
+import 'package:crossonic/data/services/opensubsonic/models/child_model.dart';
 import 'package:crossonic/data/services/opensubsonic/models/random_songs_model.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 
 enum AlbumsSortMode {
@@ -62,11 +65,55 @@ class SubsonicRepository {
   final SongRepository _songs;
   final MusicFoldersRepository _musicFolders;
 
-  ServerSupport get supports =>
-      ServerSupport(features: _auth.serverFeatures.value);
+  /// The support of the active server; existing view code depends on it.
+  ServerSupport get supports => supportsFor(null);
 
-  List<int> get _mFolderIds =>
-      supports.musicFolders ? _musicFolders.selected.toList() : const [];
+  ServerSupport supportsFor(String? serverId) =>
+      ServerSupport(features: _auth.featuresFor(_resolveServerId(serverId)));
+
+  /// The server an unscoped ([serverId] == null) call talks to: the active
+  /// one, so single-server behavior is unchanged.
+  String _resolveServerId(String? serverId) => serverId ?? _activeServerId();
+
+  String _activeServerId() {
+    final id = _auth.activeServerId;
+    if (id == null) throw UnauthenticatedException();
+    return id;
+  }
+
+  /// The server owning an (already namespaced) entity id.
+  String _serverOf(String id) => scopeServerId(id) ?? _activeServerId();
+
+  Connection _con(String serverId) => _auth.connectionFor(serverId);
+
+  List<int> _mFolderIds(String serverId) {
+    if (!supportsFor(serverId).musicFolders) return const [];
+    return _musicFolders.selectedFor(serverId).toList();
+  }
+
+  Future<List<Song>> _songsFor(
+    Iterable<ChildModel>? children,
+    String serverId,
+  ) async {
+    final songs = await _songs.songsFromChildModels(
+      children ?? const [],
+      serverId: serverId,
+    );
+    return songs.toList();
+  }
+
+  Iterable<Album> _albumsFor(
+    Iterable<AlbumID3Model>? albums,
+    String serverId,
+  ) =>
+      (albums ?? []).map((a) => Album.fromAlbumID3Model(a, serverId: serverId));
+
+  Iterable<Artist> _artistsFor(
+    Iterable<ArtistID3Model>? artists,
+    String serverId,
+  ) => (artists ?? []).map(
+    (a) => Artist.fromArtistID3Model(a, serverId: serverId),
+  );
 
   SubsonicRepository({
     required AuthRepository authRepository,
@@ -80,10 +127,11 @@ class SubsonicRepository {
        _songs = songRepository,
        _musicFolders = musicFoldersRepository;
 
-  Future<Result<Lyrics?>> getLyricsLines(Song song) async {
-    if (!supports.songLyricsById) {
+  Future<Result<Lyrics?>> getLyricsLines(Song song, {String? serverId}) async {
+    final server = serverId ?? _serverOf(song.id);
+    if (!supportsFor(server).songLyricsById) {
       final result = await _service.getLyrics(
-        _auth.con,
+        _con(server),
         song.displayArtist,
         song.title,
       );
@@ -101,7 +149,10 @@ class SubsonicRepository {
       return Result.error(result.error);
     }
 
-    final result = await _service.getLyricsBySongId(_auth.con, song.id);
+    final result = await _service.getLyricsBySongId(
+      _con(server),
+      scopeRawId(song.id),
+    );
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -118,24 +169,24 @@ class SubsonicRepository {
     String genre,
     int count, [
     int offset = 0,
+    String? serverId,
   ]) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getAlbumList2(
-      _auth.con,
+      _con(server),
       AlbumListType.byGenre,
       genre: genre,
       size: count,
       offset: offset,
-      musicFolderIds: _mFolderIds,
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _updateAlbumFavorites(result.value.album);
-    return Result.ok(
-      (result.value.album ?? []).map((a) => Album.fromAlbumID3Model(a)),
-    );
+    _updateAlbumFavorites(result.value.album, server);
+    return Result.ok(_albumsFor(result.value.album, server));
   }
 
   Future<Result<List<Song>>> getSongs({
@@ -153,9 +204,11 @@ class SubsonicRepository {
     String? seed,
     int? count,
     int? offset,
+    String? serverId,
   }) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getSongs(
-      _auth.con,
+      _con(server),
       search: search,
       starred: onlyFavorites,
       minBpm: minBpm,
@@ -170,42 +223,45 @@ class SubsonicRepository {
       seed: seed,
       count: count,
       offset: offset,
-      musicFolderIds: _mFolderIds,
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    final songs = await _songs.songsFromChildModels(result.value.song ?? []);
-    return Result.ok(songs.toList());
+    return Result.ok(await _songsFor(result.value.song, server));
   }
 
   Future<Result<List<Song>>> getSongsByGenre(
     String genre, {
     int? count,
     int? offset,
+    String? serverId,
   }) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getSongsByGenre(
-      _auth.con,
+      _con(server),
       genre,
       count: count,
       offset: offset,
-      musicFolderIds: _mFolderIds,
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    final songs = await _songs.songsFromChildModels(result.value.song ?? []);
-    return Result.ok(songs.toList());
+    return Result.ok(await _songsFor(result.value.song, server));
   }
 
-  Future<Result<List<Genre>>> getGenres() async {
+  Future<Result<List<Genre>>> getGenres({String? serverId}) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getGenres(
-      _auth.con,
-      musicFolderIds: supports.getGenresMusicFolderIds ? _mFolderIds : const [],
+      _con(server),
+      musicFolderIds: supportsFor(server).getGenresMusicFolderIds
+          ? _mFolderIds(server)
+          : const [],
     );
     switch (result) {
       case Err():
@@ -217,8 +273,14 @@ class SubsonicRepository {
     );
   }
 
-  Future<Result<ListenBrainzConfig>> connectListenBrainz(String token) async {
-    final result = await _service.connectListenBrainz(_auth.con, token);
+  Future<Result<ListenBrainzConfig>> connectListenBrainz(
+    String token, {
+    String? serverId,
+  }) async {
+    final result = await _service.connectListenBrainz(
+      _con(_resolveServerId(serverId)),
+      token,
+    );
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -232,9 +294,10 @@ class SubsonicRepository {
   Future<Result<ListenBrainzConfig>> updateListenBrainzConfig({
     bool? scrobble,
     bool? syncFeedback,
+    String? serverId,
   }) async {
     final result = await _service.updateListenBrainzConfig(
-      _auth.con,
+      _con(_resolveServerId(serverId)),
       scrobble: scrobble,
       syncFeedback: syncFeedback,
     );
@@ -248,12 +311,18 @@ class SubsonicRepository {
     );
   }
 
-  Future<Result<ListenBrainzConfig>> disconnectListenBrainz() async {
-    return connectListenBrainz("");
+  Future<Result<ListenBrainzConfig>> disconnectListenBrainz({
+    String? serverId,
+  }) async {
+    return connectListenBrainz("", serverId: serverId);
   }
 
-  Future<Result<ListenBrainzConfig>> getListenBrainzConfig() async {
-    final result = await _service.getListenBrainzConfig(_auth.con);
+  Future<Result<ListenBrainzConfig>> getListenBrainzConfig({
+    String? serverId,
+  }) async {
+    final result = await _service.getListenBrainzConfig(
+      _con(_resolveServerId(serverId)),
+    );
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -264,8 +333,14 @@ class SubsonicRepository {
     );
   }
 
-  Future<Result<ScanStatus>> startScan({bool fullScan = false}) async {
-    final result = await _service.startScan(_auth.con, fullScan: fullScan);
+  Future<Result<ScanStatus>> startScan({
+    bool fullScan = false,
+    String? serverId,
+  }) async {
+    final result = await _service.startScan(
+      _con(_resolveServerId(serverId)),
+      fullScan: fullScan,
+    );
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -280,8 +355,10 @@ class SubsonicRepository {
     }
   }
 
-  Future<Result<ScanStatus>> getScanStatus() async {
-    final result = await _service.getScanStatus(_auth.con);
+  Future<Result<ScanStatus>> getScanStatus({String? serverId}) async {
+    final result = await _service.getScanStatus(
+      _con(_resolveServerId(serverId)),
+    );
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -296,10 +373,11 @@ class SubsonicRepository {
     }
   }
 
-  Future<Result<Iterable<Artist>>> getArtists() async {
+  Future<Result<Iterable<Artist>>> getArtists({String? serverId}) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getArtists(
-      _auth.con,
-      musicFolderIds: _mFolderIds,
+      _con(server),
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
@@ -309,38 +387,37 @@ class SubsonicRepository {
     final artistModels = (result.value.index ?? []).expand(
       (i) => (i.artist ?? <ArtistID3Model>[]),
     );
-    _updateArtistFavorites(artistModels);
-    return Result.ok(artistModels.map((a) => Artist.fromArtistID3Model(a)));
+    _updateArtistFavorites(artistModels, server);
+    return Result.ok(_artistsFor(artistModels, server));
   }
 
-  Future<Result<Iterable<Song>>> getStarredSongs() async {
+  Future<Result<Iterable<Song>>> getStarredSongs({String? serverId}) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getStarred2(
-      _auth.con,
-      musicFolderIds: _mFolderIds,
+      _con(server),
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    final songs = await _songs.songsFromChildModels(result.value.song ?? []);
-    return Result.ok(songs.toList());
+    return Result.ok(await _songsFor(result.value.song, server));
   }
 
-  Future<Result<Iterable<Artist>>> getStarredArtists() async {
+  Future<Result<Iterable<Artist>>> getStarredArtists({String? serverId}) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getStarred2(
-      _auth.con,
-      musicFolderIds: _mFolderIds,
+      _con(server),
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _updateArtistFavorites(result.value.artist);
-    return Result.ok(
-      (result.value.artist ?? []).map((a) => Artist.fromArtistID3Model(a)),
-    );
+    _updateArtistFavorites(result.value.artist, server);
+    return Result.ok(_artistsFor(result.value.artist, server));
   }
 
   Future<Result<SearchResult>> search(
@@ -351,9 +428,11 @@ class SubsonicRepository {
     int? albumOffset,
     int? songCount,
     int? songOffset,
+    String? serverId,
   }) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.search3(
-      _auth.con,
+      _con(server),
       query,
       artistCount: artistCount,
       artistOffset: artistOffset,
@@ -361,23 +440,24 @@ class SubsonicRepository {
       albumOffset: albumOffset,
       songCount: songCount,
       songOffset: songOffset,
-      onlyAlbumArtists: supports.searchOnlyAlbumArtistsParam ? false : null,
-      musicFolderIds: _mFolderIds,
+      onlyAlbumArtists: supportsFor(server).searchOnlyAlbumArtistsParam
+          ? false
+          : null,
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    final songs = await _songs.songsFromChildModels(result.value.song ?? []);
+    final songs = await _songsFor(result.value.song, server);
 
-    _updateArtistFavorites(result.value.artist);
-    _updateAlbumFavorites(result.value.album);
+    _updateArtistFavorites(result.value.artist, server);
+    _updateAlbumFavorites(result.value.album, server);
     return Result.ok((
       songs: songs,
-      albums: result.value.album?.map((a) => Album.fromAlbumID3Model(a)) ?? [],
-      artists:
-          result.value.artist?.map((a) => Artist.fromArtistID3Model(a)) ?? [],
+      albums: _albumsFor(result.value.album, server),
+      artists: _artistsFor(result.value.artist, server),
     ));
   }
 
@@ -386,9 +466,11 @@ class SubsonicRepository {
     int count, [
     int offset = 0,
     String? seed,
+    String? serverId,
   ]) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getAlbumList2(
-      _auth.con,
+      _con(server),
       switch (sort) {
         AlbumsSortMode.random => AlbumListType.random,
         AlbumsSortMode.recentlyAdded => AlbumListType.newest,
@@ -401,17 +483,15 @@ class SubsonicRepository {
       size: count,
       offset: offset,
       seed: seed,
-      musicFolderIds: _mFolderIds,
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _updateAlbumFavorites(result.value.album);
-    return Result.ok(
-      (result.value.album ?? []).map((a) => Album.fromAlbumID3Model(a)),
-    );
+    _updateAlbumFavorites(result.value.album, server);
+    return Result.ok(_albumsFor(result.value.album, server));
   }
 
   Future<Result<Iterable<Album>>> getAlbumsByYears(
@@ -419,29 +499,33 @@ class SubsonicRepository {
     int toYear,
     int count, [
     int offset = 0,
+    String? serverId,
   ]) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getAlbumList2(
-      _auth.con,
+      _con(server),
       AlbumListType.byYear,
       fromYear: fromYear,
       toYear: toYear,
       size: count,
       offset: offset,
-      musicFolderIds: _mFolderIds,
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _updateAlbumFavorites(result.value.album);
-    return Result.ok(
-      (result.value.album ?? []).map((a) => Album.fromAlbumID3Model(a)),
-    );
+    _updateAlbumFavorites(result.value.album, server);
+    return Result.ok(_albumsFor(result.value.album, server));
   }
 
-  Future<Result<ArtistInfo>> getArtistInfo(String id) async {
-    final result = await _service.getArtistInfo2(_auth.con, id);
+  Future<Result<ArtistInfo>> getArtistInfo(
+    String id, {
+    String? serverId,
+  }) async {
+    final server = _serverOf(id);
+    final result = await _service.getArtistInfo2(_con(server), scopeRawId(id));
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -450,84 +534,94 @@ class SubsonicRepository {
     return Result.ok(ArtistInfo.fromArtistInfo2Model(result.value));
   }
 
-  Future<Result<Artist>> getArtist(String id) async {
-    final result = await _service.getArtist(_auth.con, id);
+  Future<Result<Artist>> getArtist(String id, {String? serverId}) async {
+    final server = _serverOf(id);
+    final result = await _service.getArtist(_con(server), scopeRawId(id));
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _updateArtistFavorites([result.value]);
-    return Result.ok(Artist.fromArtistID3Model(result.value));
+    _updateArtistFavorites([result.value], server);
+    return Result.ok(Artist.fromArtistID3Model(result.value, serverId: server));
   }
 
   Future<Result<Iterable<Album>>> getAlternateAlbumVersions(
-    String albumId,
-  ) async {
-    if (!supports.getAlternateAlbumVersions) {
+    String albumId, {
+    String? serverId,
+  }) async {
+    final server = _serverOf(albumId);
+    if (!supportsFor(server).getAlternateAlbumVersions) {
       return const Result.ok([]);
     }
     final result = await _service.getAlternateAlbumVersions(
-      _auth.con,
-      albumId,
-      musicFolderIds: _mFolderIds,
+      _con(server),
+      scopeRawId(albumId),
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _updateAlbumFavorites(result.value.album);
-    return Result.ok(
-      (result.value.album ?? []).map((a) => Album.fromAlbumID3Model(a)),
-    );
+    _updateAlbumFavorites(result.value.album, server);
+    return Result.ok(_albumsFor(result.value.album, server));
   }
 
-  Future<Result<Iterable<Album>>> getAppearsOn(String artistId) async {
-    if (!supports.appearsOn) {
+  Future<Result<Iterable<Album>>> getAppearsOn(
+    String artistId, {
+    String? serverId,
+  }) async {
+    final server = _serverOf(artistId);
+    if (!supportsFor(server).appearsOn) {
       return const Result.ok([]);
     }
     final result = await _service.getAppearsOn(
-      _auth.con,
-      artistId,
-      musicFolderIds: _mFolderIds,
+      _con(server),
+      scopeRawId(artistId),
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _updateAlbumFavorites(result.value.album);
-    return Result.ok(
-      (result.value.album ?? []).map((a) => Album.fromAlbumID3Model(a)),
-    );
+    _updateAlbumFavorites(result.value.album, server);
+    return Result.ok(_albumsFor(result.value.album, server));
   }
 
-  Future<Result<Album>> getAlbum(String id) async {
-    final result = await _service.getAlbum(_auth.con, id);
+  Future<Result<Album>> getAlbum(String id, {String? serverId}) async {
+    final server = _serverOf(id);
+    final result = await _service.getAlbum(_con(server), scopeRawId(id));
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _updateAlbumFavorites([result.value]);
-    final songs = await _songs.songsFromChildModels(result.value.song ?? []);
-    return Result.ok(Album.fromAlbumID3Model(result.value, songs: songs));
+    _updateAlbumFavorites([result.value], server);
+    final songs = await _songsFor(result.value.song, server);
+    return Result.ok(
+      Album.fromAlbumID3Model(result.value, songs: songs, serverId: server),
+    );
   }
 
   /// Resolves a single song by id (song share link target).
-  Future<Result<Song>> getSong(String id) async {
-    final result = await _service.getSong(_auth.con, id);
+  Future<Result<Song>> getSong(String id, {String? serverId}) async {
+    final server = _serverOf(id);
+    final result = await _service.getSong(_con(server), scopeRawId(id));
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    return Result.ok(await _songs.songFromChildModel(result.value));
+    return Result.ok(
+      await _songs.songFromChildModel(result.value, serverId: server),
+    );
   }
 
-  Future<Result<AlbumInfo>> getAlbumInfo(String id) async {
-    final result = await _service.getAlbumInfo2(_auth.con, id);
+  Future<Result<AlbumInfo>> getAlbumInfo(String id, {String? serverId}) async {
+    final server = _serverOf(id);
+    final result = await _service.getAlbumInfo2(_con(server), scopeRawId(id));
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -540,27 +634,33 @@ class SubsonicRepository {
     int? count,
     int? offset,
     String? seed,
+    String? serverId,
   }) async {
+    final server = _resolveServerId(serverId);
     final result = await _service.getRandomSongs(
-      _auth.con,
+      _con(server),
       size: count,
       offset: offset,
       seed: seed,
-      musicFolderIds: _mFolderIds,
+      musicFolderIds: _mFolderIds(server),
     );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok<RandomSongsModel>():
     }
-    final songs = await _songs.songsFromChildModels(result.value.song ?? []);
-    return Result.ok(songs.toList());
+    return Result.ok(await _songsFor(result.value.song, server));
   }
 
-  Uri getCoverUri(String id, {int? size, bool constantSalt = false}) {
+  Uri getCoverUri(
+    String id, {
+    int? size,
+    bool constantSalt = false,
+    String? serverId,
+  }) {
     return _service.getCoverUri(
-      _auth.con,
-      id,
+      _con(_serverOf(id)),
+      scopeRawId(id),
       size: size,
       constantSalt: constantSalt,
     );
@@ -694,19 +794,33 @@ class SubsonicRepository {
     return Result.ok(result.value.albums ?? []);
   }
 
-  void _updateArtistFavorites(Iterable<ArtistID3Model>? artists) {
+  void _updateArtistFavorites(
+    Iterable<ArtistID3Model>? artists,
+    String serverId,
+  ) {
     _favorites.updateAll(
       (artists ?? []).map(
-        (a) => (type: FavoriteType.artist, id: a.id, starred: a.starred),
+        (a) => (
+          type: FavoriteType.artist,
+          id: scopeId(serverId, a.id),
+          starred: a.starred,
+        ),
       ),
     );
-    _updateAlbumFavorites((artists ?? []).expand((a) => a.album ?? []));
+    _updateAlbumFavorites(
+      (artists ?? []).expand((a) => a.album ?? []),
+      serverId,
+    );
   }
 
-  void _updateAlbumFavorites(Iterable<AlbumID3Model>? albums) {
+  void _updateAlbumFavorites(Iterable<AlbumID3Model>? albums, String serverId) {
     _favorites.updateAll(
       (albums ?? []).map(
-        (a) => (type: FavoriteType.album, id: a.id, starred: a.starred),
+        (a) => (
+          type: FavoriteType.album,
+          id: scopeId(serverId, a.id),
+          starred: a.starred,
+        ),
       ),
     );
   }

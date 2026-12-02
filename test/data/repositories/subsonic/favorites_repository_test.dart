@@ -7,7 +7,9 @@
  */
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/models/starred2_model.dart';
@@ -42,18 +44,26 @@ void main() {
   late MockSubsonicService subsonic;
   late FavoritesRepository favorites;
 
+  Connection connection(String host) => Connection(
+    baseUri: Uri.parse("http://$host:4533"),
+    auth: MockSubsonicAuth(),
+    supportsPost: false,
+  );
+
+  ServerConfig server(String id, String host) =>
+      ServerConfig(id: id, label: host, uri: Uri.parse("http://$host:4533"));
+
   setUp(() {
     database = db.Database(NativeDatabase.memory());
     auth = MockAuthRepository();
     subsonic = MockSubsonicService();
     when(() => auth.isAuthenticated).thenReturn(true);
-    when(() => auth.con).thenReturn(
-      Connection(
-        baseUri: Uri.parse("http://music.example:4533"),
-        auth: MockSubsonicAuth(),
-        supportsPost: false,
-      ),
-    );
+    when(() => auth.activeServerId).thenReturn("srv");
+    when(() => auth.servers).thenReturn([server("srv", "music.example")]);
+    when(() => auth.isServerAuthenticated(any())).thenReturn(true);
+    when(() => auth.connectionFor("srv"))
+        .thenReturn(connection("music.example"));
+    when(() => auth.con).thenReturn(connection("music.example"));
     favorites = FavoritesRepository(
       auth: auth,
       subsonic: subsonic,
@@ -77,7 +87,11 @@ void main() {
       ),
     ).thenAnswer((_) async => const Result.ok(null));
 
-    final result = await favorites.setFavorite(FavoriteType.song, "song1", true);
+    final result = await favorites.setFavorite(
+      FavoriteType.song,
+      "song1",
+      true,
+    );
     await settle();
 
     expect(result, isA<Ok>());
@@ -107,24 +121,124 @@ void main() {
   test("a full sync drops favorites the server no longer reports", () async {
     await database.managers.favoritesTable.create(
       (o) => o(
-        id: "gone",
+        id: "srv:gone",
         type: FavoriteType.song.name,
         starred: DateTime.now(),
       ),
     );
-    final load = verify(
-      () => auth.addListener(captureAny()),
-    ).captured.single as void Function();
-    when(
-      () => subsonic.getStarred2(any()),
-    ).thenAnswer((_) async => Result.ok(_starred()));
+    final load =
+        verify(() => auth.addListener(captureAny())).captured.single
+            as void Function();
+    when(() => subsonic.getStarred2(any()))
+        .thenAnswer((_) async => Result.ok(_starred()));
 
     load();
     await settle();
     await settle();
 
     expect(await database.managers.favoritesTable.get(), isEmpty);
-    expect(favorites.isFavorite(FavoriteType.song, "gone"), isFalse);
+    expect(favorites.isFavorite(FavoriteType.song, "srv:gone"), isFalse);
+  });
+
+  group("multiple servers", () {
+    late db.Database db2;
+    late MockAuthRepository multiAuth;
+    late MockSubsonicService multiSubsonic;
+    late FavoritesRepository multi;
+
+    setUp(() {
+      db2 = db.Database(NativeDatabase.memory());
+      multiAuth = MockAuthRepository();
+      multiSubsonic = MockSubsonicService();
+      when(() => multiAuth.isAuthenticated).thenReturn(true);
+      when(() => multiAuth.activeServerId).thenReturn("srvA");
+      when(
+        () => multiAuth.servers,
+      ).thenReturn([server("srvA", "a.example"), server("srvB", "b.example")]);
+      when(() => multiAuth.isServerAuthenticated(any())).thenReturn(true);
+      when(() => multiAuth.connectionFor("srvA"))
+          .thenReturn(connection("a.example"));
+      when(() => multiAuth.connectionFor("srvB"))
+          .thenReturn(connection("b.example"));
+      multi = FavoritesRepository(
+        auth: multiAuth,
+        subsonic: multiSubsonic,
+        database: db2,
+      );
+    });
+
+    tearDown(() async {
+      await db2.close();
+    });
+
+    test("the same raw song id stays distinct per server", () {
+      final a = scopeId("srvA", "1");
+      final b = scopeId("srvB", "1");
+      expect(a, isNot(b));
+      expect(scopeRawId(a), "1");
+      expect(scopeRawId(b), "1");
+    });
+
+    test(
+      "star routes each namespaced id to its own server with the raw id",
+      () async {
+        final calls = <({Connection con, List<String> ids})>[];
+        when(
+          () => multiSubsonic.star(
+            any(),
+            ids: any(named: "ids"),
+            albumIds: any(named: "albumIds"),
+            artistIds: any(named: "artistIds"),
+          ),
+        ).thenAnswer((invocation) async {
+          calls.add((
+            con: invocation.positionalArguments[0] as Connection,
+            ids: (invocation.namedArguments[#ids] as List<String>?) ?? [],
+          ));
+          return const Result.ok(null);
+        });
+
+        await multi.setFavorite(FavoriteType.song, scopeId("srvA", "1"), true);
+        await multi.setFavorite(FavoriteType.song, scopeId("srvB", "1"), true);
+
+        expect(calls, hasLength(2));
+        expect(calls[0].con.baseUri.host, "a.example");
+        expect(calls[0].ids, ["1"]);
+        expect(calls[1].con.baseUri.host, "b.example");
+        expect(calls[1].ids, ["1"]);
+      },
+    );
+
+    test(
+      "unstar routes each namespaced id to its own server with the raw id",
+      () async {
+        final calls = <({Connection con, List<String> ids})>[];
+        when(
+          () => multiSubsonic.unstar(
+            any(),
+            ids: any(named: "ids"),
+            albumIds: any(named: "albumIds"),
+            artistIds: any(named: "artistIds"),
+          ),
+        ).thenAnswer((invocation) async {
+          calls.add((
+            con: invocation.positionalArguments[0] as Connection,
+            ids: (invocation.namedArguments[#ids] as List<String>?) ?? [],
+          ));
+          return const Result.ok(null);
+        });
+
+        multi.update(FavoriteType.song, scopeId("srvA", "1"), DateTime.now());
+        multi.update(FavoriteType.song, scopeId("srvB", "1"), DateTime.now());
+        await settle();
+
+        await multi.setFavorite(FavoriteType.song, scopeId("srvB", "1"), false);
+
+        expect(calls, hasLength(1));
+        expect(calls.single.con.baseUri.host, "b.example");
+        expect(calls.single.ids, ["1"]);
+      },
+    );
   });
 }
 

@@ -9,6 +9,7 @@
 import 'package:crossonic/data/repositories/subsonic/models/date.dart';
 import 'package:crossonic/data/repositories/subsonic/models/helpers.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/opensubsonic/models/albumid3_model.dart';
 
 enum ReleaseType { live, remix, demo, compilation, single, ep, album }
@@ -47,7 +48,10 @@ class Album {
   factory Album.fromAlbumID3Model(
     AlbumID3Model album, {
     Iterable<Song>? songs,
+    String? serverId,
   }) {
+    String scoped(String id) => serverId == null ? id : scopeId(serverId, id);
+
     ReleaseType releaseType = ReleaseType.album;
     for (String type in album.releaseTypes ?? []) {
       type = type.toLowerCase().trim();
@@ -86,18 +90,18 @@ class Album {
     }
 
     return Album(
-      id: album.id,
+      id: scoped(album.id),
       name: album.name,
-      coverId: album.coverArt ?? album.id,
+      coverId: scoped(album.coverArt ?? album.id),
       displayArtist:
           emptyToNull(album.displayArtist) ??
           album.artists?.map((a) => a.name).join(", ") ??
           album.artist ??
           "Unknown artist",
       artists:
-          album.artists ??
+          album.artists?.map((a) => (id: scoped(a.id), name: a.name)) ??
           (album.artist != null && album.artistId != null
-              ? [(id: album.artistId!, name: album.artist!)]
+              ? [(id: scoped(album.artistId!), name: album.artist!)]
               : []),
       originalDate: originalDate,
       releaseDate: releaseDate,

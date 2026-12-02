@@ -10,6 +10,7 @@ import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/date.dart';
 import 'package:crossonic/data/repositories/subsonic/models/helpers.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/converters/artist_ref_list_converter.dart';
 import 'package:crossonic/data/services/database/converters/date_converter.dart'
     as dbdate;
@@ -64,23 +65,29 @@ class SongRepository {
     );
   }
 
-  Future<Song> songFromChildModel(ChildModel child) async {
-    final song = _songFromChildModel(child);
+  Future<Song> songFromChildModel(ChildModel child, {String? serverId}) async {
+    final song = _songFromChildModel(child, serverId);
     await _storeSongsInDB([song]);
-    _updateSongFavorites([child]);
+    _updateSongFavorites([(id: song.id, starred: child.starred)]);
     return song;
   }
 
   Future<Iterable<Song>> songsFromChildModels(
-    Iterable<ChildModel> children,
-  ) async {
+    Iterable<ChildModel> children, {
+    String? serverId,
+  }) async {
     if (children.isEmpty) return [];
 
-    final songs = children.map((c) => _songFromChildModel(c));
+    final songs = children.map((c) => _songFromChildModel(c, serverId));
     await _storeSongsInDB(songs);
-    _updateSongFavorites(children);
+    _updateSongFavorites(
+      children.map((c) => (id: _scoped(c.id, serverId), starred: c.starred)),
+    );
     return songs;
   }
+
+  String _scoped(String id, String? serverId) =>
+      serverId == null ? id : scopeId(serverId, id);
 
   /// The favorite songs the local library can render on its own: every
   /// `favorites` row of type song joined with its `song_table` metadata.
@@ -89,22 +96,21 @@ class SongRepository {
   /// list arrives in.
   Future<List<Song>> localFavoriteSongs() async {
     return (await (_db.select(_db.songTable).join([
-      innerJoin(
-        _db.favoritesTable,
-        _db.favoritesTable.id.equalsExp(_db.songTable.id) &
-            _db.favoritesTable.type.equals(FavoriteType.song.name),
-      ),
-    ])
-          ..orderBy([OrderingTerm.desc(_db.favoritesTable.starred)]))
-        .map((row) => songFromDBModel(row.readTable(_db.songTable)))
-        .get())
+              innerJoin(
+                _db.favoritesTable,
+                _db.favoritesTable.id.equalsExp(_db.songTable.id) &
+                    _db.favoritesTable.type.equals(FavoriteType.song.name),
+              ),
+            ])..orderBy([OrderingTerm.desc(_db.favoritesTable.starred)]))
+            .map((row) => songFromDBModel(row.readTable(_db.songTable)))
+            .get())
         .toList();
   }
 
-  void _updateSongFavorites(Iterable<ChildModel>? songs) {
+  void _updateSongFavorites(Iterable<({String id, DateTime? starred})>? songs) {
     _favorites.updateAll(
       (songs ?? []).map(
-        (c) => (type: FavoriteType.song, id: c.id, starred: c.starred),
+        (s) => (type: FavoriteType.song, id: s.id, starred: s.starred),
       ),
     );
   }
@@ -183,7 +189,9 @@ class SongRepository {
     );
   }
 
-  Song _songFromChildModel(ChildModel child) {
+  Song _songFromChildModel(ChildModel child, String? serverId) {
+    String scoped(String id) => serverId == null ? id : scopeId(serverId, id);
+
     Date? originalDate;
     if (child.originalReleaseDate != null &&
         child.originalReleaseDate!.year != null) {
@@ -210,8 +218,8 @@ class SongRepository {
     }
 
     return Song(
-      id: child.id,
-      coverId: child.coverArt ?? child.id,
+      id: scoped(child.id),
+      coverId: scoped(child.coverArt ?? child.id),
       title: child.title,
       displayArtist:
           emptyToNull(child.displayArtist) ??
@@ -221,16 +229,16 @@ class SongRepository {
           child.albumArtists?.map((a) => a.name).join(", ") ??
           "Unknown artist",
       artists:
-          child.artists ??
-          child.albumArtists ??
+          (child.artists ?? child.albumArtists)
+              ?.map((a) => (id: scoped(a.id), name: a.name))
+              .toList() ??
           (emptyToNull(child.artistId) != null &&
                   emptyToNull(child.artist) != null
-              ? [(id: child.artistId!, name: child.artist!)]
-              : null) ??
-          [],
+              ? [(id: scoped(child.artistId!), name: child.artist!)]
+              : []),
       album:
           emptyToNull(child.albumId) != null && emptyToNull(child.album) != null
-          ? (id: child.albumId!, name: child.album!)
+          ? (id: scoped(child.albumId!), name: child.album!)
           : null,
       genres: child.genres != null
           ? child.genres!.map((g) => g.name)

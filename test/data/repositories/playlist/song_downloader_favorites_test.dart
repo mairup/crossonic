@@ -7,6 +7,7 @@
  */
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
@@ -61,6 +62,24 @@ void main() {
     keyValue = KeyValueRepository(database: database);
     favorites = MockFavoritesRepository();
     when(() => auth.con).thenReturn(
+      Connection(
+        baseUri: Uri.parse("http://music.example:4533"),
+        auth: MockSubsonicAuth(),
+        supportsPost: false,
+      ),
+    );
+    // the registry API is what the favorites path routes through now: one
+    // signed-in server is the N=1 equivalent of the old single-server setup
+    when(() => auth.servers).thenReturn([
+      ServerConfig(
+        id: "s1",
+        label: "one",
+        uri: Uri.parse("http://music.example:4533"),
+      ),
+    ]);
+    when(() => auth.activeServerId).thenReturn("s1");
+    when(() => auth.isServerAuthenticated(any())).thenReturn(true);
+    when(() => auth.connectionFor(any())).thenReturn(
       Connection(
         baseUri: Uri.parse("http://music.example:4533"),
         auth: MockSubsonicAuth(),
@@ -233,7 +252,9 @@ void main() {
       final downloader = makeDownloader(
         favoritesRepository: favoritesRepository,
       );
-      await addSong("starred");
+      // ids flowing through the app are namespaced: the raw part goes to the
+      // server, the namespaced id is what the offline library tracks
+      await addSong("s1:starred");
       await downloader.setFavoritesDownload(true);
       when(
         () => subsonic.star(
@@ -244,10 +265,10 @@ void main() {
         ),
       ).thenAnswer((_) async => const Result.ok(null));
 
-      await favoritesRepository.setFavorite(FavoriteType.song, "starred", true);
+      await favoritesRepository.setFavorite(FavoriteType.song, "s1:starred", true);
       await settle();
 
-      expect(await downloader.offlineSongIds(), {"starred"});
+      expect(await downloader.offlineSongIds(), {"s1:starred"});
     });
 
     test("a song starred later is picked up by the next update", () async {
