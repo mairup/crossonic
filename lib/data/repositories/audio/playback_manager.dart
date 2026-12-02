@@ -10,10 +10,12 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/audio/casting/device.dart';
 import 'package:crossonic/data/repositories/audio/casting/device_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/players/android_player.dart';
+import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/audio/players/sonos_player.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
@@ -58,6 +60,8 @@ class PlaybackManager {
 
   final QueuePrefetcher _prefetcher;
 
+  final LocalSongSource? _localSource;
+
   PlaybackManager({
     required QueueManager queueManager,
     required PlayerManager playerManager,
@@ -69,12 +73,15 @@ class PlaybackManager {
     required this._integration,
     required this._methodChannel,
     required QueuePrefetcher queuePrefetcher,
+    LocalSongSource? localSource,
   }) : _queue = queueManager,
        _player = playerManager,
        _auth = authRepository,
        _settings = settingsRepository,
        _subsonic = subsonicRepository,
        _favorites = favoritesRepository,
+       // ignore: prefer_initializing_formals
+       _localSource = localSource,
        _transcoding = (
          settingsRepository.transcoding.codec,
          settingsRepository.transcoding.maxBitRate,
@@ -410,7 +417,7 @@ class PlaybackManager {
     Log.debug("ensuring player is stopped because user logged out");
     await player.stop();
 
-    await _configurePlayerServerURL();
+    await _configurePlayerServerURL(_queue.current.value?.id);
   }
 
   Future<void> _onTranscodingChanged() async {
@@ -614,8 +621,12 @@ class PlaybackManager {
         updateCurrentMediaItem: false,
       );
     } else {
+      // With no real server authenticated, a local-library song plays from its
+      // indexed file: configure the player with that file URI, not a server
+      // stream. Real-server songs keep the empty URI they already got.
+      final localFile = _localFileUri(songId);
       await _player.configureServerURL(
-        streamUri: Uri(),
+        streamUri: localFile ?? Uri(),
         coverUri: Uri(),
         supportsTimeOffset: false,
         supportsTimeOffsetMs: false,
@@ -623,6 +634,16 @@ class PlaybackManager {
         format: null,
       );
     }
+  }
+
+  /// The file URI of a local-library [songId], or null when the song is not
+  /// owned by the local source or has no indexed file.
+  Uri? _localFileUri([String? songId]) {
+    if (songId == null) return null;
+    if (_serverOf(songId) != AuthRepository.localServerId) return null;
+    final path = _localSource?.getPath(songId);
+    if (path == null) return null;
+    return path.startsWith("content://") ? Uri.parse(path) : path.toFileUri();
   }
 
   Future<void> _restartPlayback(Duration pos, {bool play = true}) async {

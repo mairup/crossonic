@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
@@ -18,7 +19,7 @@ import 'package:path/path.dart' as p;
 ///
 /// The folder is the existing sync-folder setting (a persistable SAF grant or a
 /// plain path), so there is no second "local library" setting.
-class LocalLibrarySource {
+class LocalLibrarySource implements LocalSongSource {
   final db.Database database;
   final LocalCoverStore? coverStore;
 
@@ -36,7 +37,8 @@ class LocalLibrarySource {
   String get libraryLabel {
     final folder = this.folder;
     if (folder == null || folder.isEmpty) return "Local library";
-    if (folder.startsWith("content://") || folder.startsWith("urlbookmark://")) {
+    if (folder.startsWith("content://") ||
+        folder.startsWith("urlbookmark://")) {
       return "Local library";
     }
     return p.basename(folder);
@@ -57,6 +59,7 @@ class LocalLibrarySource {
       ).scan();
     } finally {
       scanning = false;
+      await refresh();
     }
   }
 
@@ -64,9 +67,9 @@ class LocalLibrarySource {
   /// the absolute path when it is a plain folder. Null when the index has no
   /// such song.
   Future<String?> localPathFor(String scopedSongId) async {
-    final row = await (database.select(database.localSongsTable)
-          ..where((t) => t.uuid.equals(scopeRawId(scopedSongId))))
-        .getSingleOrNull();
+    final row = await (database.select(
+      database.localSongsTable,
+    )..where((t) => t.uuid.equals(scopeRawId(scopedSongId)))).getSingleOrNull();
     if (row == null) return null;
     final contentUri = row.contentUri;
     if (contentUri != null && contentUri.isNotEmpty) return contentUri;
@@ -74,4 +77,40 @@ class LocalLibrarySource {
     if (folder == null || folder.isEmpty) return null;
     return p.join(folder, row.path);
   }
+
+  /// Whether the index has a row for the scoped local [id]: a local-library
+  /// song is always playable from its indexed file.
+  @override
+  bool isDownloaded(String id) => _rows.containsKey(scopeRawId(id));
+
+  /// The on-disk path of the scoped local [id], null when the index has no row.
+  ///
+  /// [LocalSongSource.getPath] is synchronous, so the index is cached: [refresh]
+  /// loads it (on start and after every scan) and the row is re-read through
+  /// [localPathFor] semantics. A content URI row is returned as-is.
+  @override
+  String? getPath(String id) {
+    final row = _rows[scopeRawId(id)];
+    if (row == null) return null;
+    final contentUri = row.contentUri;
+    if (contentUri != null && contentUri.isNotEmpty) return contentUri;
+    final folder = this.folder;
+    if (folder == null || folder.isEmpty) return null;
+    return p.join(folder, row.path);
+  }
+
+  /// Loads the index rows the player consults into [_rows].
+  Future<void> refresh() async {
+    final rows = await database.select(database.localSongsTable).get();
+    _rows
+      ..clear()
+      ..addEntries(
+        rows.map(
+          (row) =>
+              MapEntry(row.uuid, (path: row.path, contentUri: row.contentUri)),
+        ),
+      );
+  }
+
+  final Map<String, ({String path, String? contentUri})> _rows = {};
 }

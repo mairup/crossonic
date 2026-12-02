@@ -43,6 +43,7 @@ import 'package:crossonic/data/services/media_integration/android.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
 import 'package:crossonic/data/services/opensubsonic/composite_subsonic_service.dart';
+import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/data/services/upnp/upnp_service.dart';
 import 'package:crossonic/system_integration.dart';
 import 'package:crossonic/utils/exit.dart';
@@ -79,7 +80,9 @@ Future<List<SingleChildWidget>> createProviders({
     library: localLibrary,
     keyValue: keyValueRepository,
   );
-  final subsonicService = CompositeSubsonicService(
+  // Typed as the base class so Provider.value registers Provider<SubsonicService>,
+  // which is what every reader (Scrobbler, repositories) asks provider lookups for.
+  final SubsonicService subsonicService = CompositeSubsonicService(
     localServerId: AuthRepository.localServerId,
     local: localSubsonic,
   );
@@ -141,6 +144,7 @@ Future<List<SingleChildWidget>> createProviders({
   if (!kIsWeb) {
     await songDownloader.init();
     localLibrary.folder = songDownloader.syncFolder;
+    if (localLibrary.folder != null) await localLibrary.refresh();
     Log.debug("resuming download tasks from background");
     await bd.FileDownloader().resumeFromBackground();
     Timer(const Duration(seconds: 5), () {
@@ -169,14 +173,22 @@ Future<List<SingleChildWidget>> createProviders({
   }
 
   final CompositeLocalSource compositeLocalSource = CompositeLocalSource([
+    localLibrary,
     songDownloader,
     queuePrefetcher,
   ]);
 
-  final coverRepository = CoverRepository(
+  late final CoverRepository coverRepository;
+  coverRepository = CoverRepository(
     authRepository: authRepository,
     subsonicRepository: subsonicRepository,
     database: database,
+    // covers of local songs come from the library's own cover store, the same
+    // one the scanner writes into
+    localProvider: (coverId, size) => coverRepository.readCoverBytes(
+      coverId,
+      size,
+    ),
   );
   localSubsonic.covers = coverRepository;
 
@@ -264,6 +276,7 @@ Future<List<SingleChildWidget>> createProviders({
     integration: mediaIntegration,
     methodChannel: methodChannelService,
     queuePrefetcher: queuePrefetcher,
+    localSource: compositeLocalSource,
   );
 
   return [

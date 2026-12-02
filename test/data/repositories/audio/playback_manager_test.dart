@@ -9,6 +9,7 @@
 import 'package:crossonic/data/repositories/audio/casting/device_manager.dart';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
+import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/prefetch/queue_prefetcher.dart';
@@ -50,6 +51,17 @@ class MockReplayGainSettings extends Mock implements ReplayGainSettings {}
 class MockTranscodingSettings extends Mock implements TranscodingSettings {}
 
 class MockPrefetchSettings extends Mock implements PrefetchSettings {}
+
+/// A local song source handing back fixed paths, like the local library index.
+class FakeLocalSource implements LocalSongSource {
+  final Map<String, String> paths = {};
+
+  @override
+  bool isDownloaded(String id) => paths.containsKey(id);
+
+  @override
+  String? getPath(String id) => paths[id];
+}
 
 /// A favorites repository with the notification behavior of the real one: the
 /// in-memory state changes and every listener is notified.
@@ -239,18 +251,20 @@ void main() {
     });
   });
 
-  PlaybackManager createManager() => PlaybackManager(
-    queueManager: queue,
-    playerManager: player,
-    deviceManager: device,
-    authRepository: auth,
-    settingsRepository: settings,
-    subsonicRepository: subsonic,
-    favoritesRepository: favorites,
-    integration: integration,
-    methodChannel: methodChannel,
-    queuePrefetcher: prefetcher,
-  );
+  PlaybackManager createManager({LocalSongSource? localSource}) =>
+      PlaybackManager(
+        queueManager: queue,
+        playerManager: player,
+        deviceManager: device,
+        authRepository: auth,
+        settingsRepository: settings,
+        subsonicRepository: subsonic,
+        favoritesRepository: favorites,
+        integration: integration,
+        methodChannel: methodChannel,
+        queuePrefetcher: prefetcher,
+        localSource: localSource,
+      );
 
   test('tells the media integration the favorite state of the current song', () async {
     favorites.favoriteIDs.add((FavoriteType.song, 'b'));
@@ -311,4 +325,58 @@ void main() {
 
     expect(favorites.setFavoriteCalls, isEmpty);
   });
+
+  test(
+    'with no server authenticated, a local-library song plays from its file',
+    () async {
+      final local = FakeLocalSource();
+      local.paths['local:uuid1'] = '/music/artist/album/01 - Song.mp3';
+      when(() => auth.activeServerId).thenReturn('local');
+
+      Uri? configured;
+      when(() => player.configureServerURL(
+        streamUri: any(named: 'streamUri'),
+        coverUri: any(named: 'coverUri'),
+        supportsTimeOffset: any(named: 'supportsTimeOffset'),
+        supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
+        maxBitRate: any(named: 'maxBitRate'),
+        format: any(named: 'format'),
+      )).thenAnswer((invocation) async {
+        configured = invocation.namedArguments[#streamUri] as Uri;
+      });
+
+      // the current song is in the queue when the manager starts: its
+      // construction configures the player for it
+      currentSubject.add(makeSong('local:uuid1'));
+      createManager(localSource: local);
+      await pumpEventQueue();
+
+      expect(configured, Uri.file('/music/artist/album/01 - Song.mp3'));
+    },
+  );
+
+  test(
+    'with no server authenticated, an unindexed song gets no stream',
+    () async {
+      when(() => auth.activeServerId).thenReturn('local');
+
+      Uri? configured;
+      when(() => player.configureServerURL(
+        streamUri: any(named: 'streamUri'),
+        coverUri: any(named: 'coverUri'),
+        supportsTimeOffset: any(named: 'supportsTimeOffset'),
+        supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
+        maxBitRate: any(named: 'maxBitRate'),
+        format: any(named: 'format'),
+      )).thenAnswer((invocation) async {
+        configured = invocation.namedArguments[#streamUri] as Uri;
+      });
+
+      createManager(localSource: FakeLocalSource());
+      currentSubject.add(makeSong('local:missing'));
+      await pumpEventQueue();
+
+      expect(configured, Uri());
+    },
+  );
 }

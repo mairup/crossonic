@@ -32,10 +32,18 @@ abstract class LocalCoverReader {
   Future<Uint8List?> readCoverBytes(String coverId, int size);
 }
 
+/// Supplies cover bytes for cover ids owned by the local library, so browsing
+/// works without any server to fetch them from.
+typedef LocalCoverProvider =
+    Future<Uint8List?> Function(String coverId, int size);
+
 class CoverRepository extends BaseCacheManager
     implements LocalCoverStore, LocalCoverReader {
   final AuthRepository _auth;
   final Database _db;
+
+  /// The local library's cover bytes, keyed by scoped cover id.
+  final LocalCoverProvider? localProvider;
 
   late final WebHelper _webHelper;
 
@@ -49,17 +57,26 @@ class CoverRepository extends BaseCacheManager
     required AuthRepository authRepository,
     required SubsonicRepository subsonicRepository,
     required Database database,
+    this.localProvider,
   }) : _auth = authRepository,
        _db = database {
     _webHelper = WebHelper(
       subsonic: subsonicRepository,
       db: database,
       coverRepo: this,
+      localProvider: localProvider,
     );
     if (kIsWeb) return;
     _auth.addListener(_onAuthChanged);
-    _onAuthChanged();
-    _cleanup();
+    // Both are startup side tasks: a disposed database (app shutdown, test
+    // teardown) must end them quietly instead of throwing out of an
+    // unawaited future.
+    _onAuthChanged().catchError(
+      (Object e) => Log.debug('skipped startup cover auth sync: $e'),
+    );
+    _cleanup().catchError(
+      (Object e) => Log.debug('skipped startup cover cache sweep: $e'),
+    );
   }
 
   Future<void> downloadCovers(Iterable<String?> coverIds) async {
@@ -390,6 +407,12 @@ class CoverRepository extends BaseCacheManager
 
   Future<void> _onAuthChanged() async {
     if (!_auth.isAuthenticated) {
+      if (!_auth.hasServer) {
+        // The local-first state: the user never logged in, the local library is
+        // the only source and its covers live in this cache. Wiping it here
+        // would empty the library's artwork on every start.
+        return;
+      }
       Log.trace("user not authenticated, calling emptyCache()");
       await emptyCache();
     }
@@ -469,41 +492,50 @@ class CoverRepository extends BaseCacheManager
       return;
     }
 
+    // emptyCache() deletes the cache directory, and it can run concurrently
+    // with this sweep (a logout at app start). A vanished directory ends the
+    // sweep instead of throwing out of an unawaited startup future.
+    Future<List<io.FileSystemEntity>> listCache() async {
+      try {
+        return await (await _cacheDir())
+            .list(recursive: false, followLinks: false)
+            .toList();
+      } catch (_) {
+        return const [];
+      }
+    }
+
     int deleted = 0;
     final dbCoverCount = await _db.managers.coverCacheTable.count();
-    final coverFileCount = await (await _cacheDir())
-        .list(recursive: false, followLinks: false)
-        .length;
+    final coverFileCount = (await listCache()).length;
     if (dbCoverCount < coverFileCount) {
-      await (await _cacheDir())
-          .list(recursive: false, followLinks: false)
-          .forEach((file) async {
-            if (file is! io.File) return;
-            final parts = path.basename(file.path).split("-");
-            if (parts.length < 2) {
-              await file.delete();
-              deleted++;
-              return;
-            }
-            try {
-              final size = int.parse(parts.last);
-              final id = base64UrlCodec.decode(
-                parts.take(parts.length - 1).join("-"),
-              );
-              final exists = await _db.managers.coverCacheTable
-                  .filter((f) => f.coverId(id) & f.size(size))
-                  .exists();
-              if (!exists) {
-                await file.delete();
-                deleted++;
-                return;
-              }
-            } catch (_) {
-              await file.delete();
-              deleted++;
-              return;
-            }
-          });
+      for (final file in await listCache()) {
+        if (file is! io.File) continue;
+        final parts = path.basename(file.path).split("-");
+        if (parts.length < 2) {
+          await file.delete();
+          deleted++;
+          continue;
+        }
+        try {
+          final size = int.parse(parts.last);
+          final id = base64UrlCodec.decode(
+            parts.take(parts.length - 1).join("-"),
+          );
+          final exists = await _db.managers.coverCacheTable
+              .filter((f) => f.coverId(id) & f.size(size))
+              .exists();
+          if (!exists) {
+            await file.delete();
+            deleted++;
+            continue;
+          }
+        } catch (_) {
+          await file.delete();
+          deleted++;
+          continue;
+        }
+      }
       Log.debug("Deleted $deleted cover cache files not found in DB.");
     }
 

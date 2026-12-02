@@ -11,9 +11,11 @@ import 'dart:collection';
 import 'dart:io' as io;
 import 'dart:isolate';
 
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/cover/not_found_response.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:drift/drift.dart';
@@ -34,10 +36,15 @@ class WebHelper {
   final Queue<(String, int)> _queue = Queue();
   final http.Client _http = http.Client();
 
+  /// Cover bytes for ids owned by the local library, used before any network
+  /// request. Null when no local library is wired in.
+  final LocalCoverProvider? localProvider;
+
   WebHelper({
     required this._coverRepo,
     required this._db,
     required this._subsonic,
+    this.localProvider,
   }) : _memCache = {};
 
   ///Download the file from the url
@@ -97,6 +104,24 @@ class WebHelper {
           .filter((f) => f.coverId(coverId) & f.size(size))
           .getSingleOrNull();
       lastDownload = cacheObj?.downloadTime;
+    }
+
+    // A cover owned by the local library is served from the library's own
+    // bytes: there is no server to request it from. A missing exact size falls
+    // through to the resize path below, which downscales the stored larger copy.
+    if (scopeServerId(coverId) == AuthRepository.localServerId &&
+        localProvider != null) {
+      final bytes = await localProvider!(coverId, size);
+      if (bytes != null) {
+        await _coverRepo.putCover(coverId, bytes, size: size);
+        yield FileInfo(
+          await _coverRepo.cacheFile(coverId, size),
+          FileSource.Cache,
+          DateTime.now().add(const Duration(days: 3650)),
+          CoverRepository.getKey(coverId, size),
+        );
+        return;
+      }
     }
 
     final uri = _subsonic.getCoverUri(coverId, size: size);
