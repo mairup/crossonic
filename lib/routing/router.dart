@@ -308,6 +308,12 @@ class AppRouter extends RootStackRouter {
       restorationId: (match) => match.fullPath,
     ),
     AutoRoute(
+      path: "/settings/servers",
+      page: ServersRoute.page,
+      title: (context, data) => "Servers",
+      restorationId: (match) => match.fullPath,
+    ),
+    AutoRoute(
       path: "/settings/musicFolders",
       page: MusicFoldersRoute.page,
       title: (context, data) => "Music Folders",
@@ -522,10 +528,7 @@ class AppRouter extends RootStackRouter {
       // Anything not in the whitelist is not a tab-child address and keeps
       // resolving through the existing branches.
       final uri = Uri.parse(path);
-      final segments = uri.path
-          .split('/')
-          .where((s) => s.isNotEmpty)
-          .toList();
+      final segments = uri.path.split('/').where((s) => s.isNotEmpty).toList();
       final leafName = switch (segments) {
         ['releases'] => AlbumsRoute.name,
         ['artists'] => ArtistsRoute.name,
