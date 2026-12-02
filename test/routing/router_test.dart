@@ -192,6 +192,10 @@ List<SingleChildWidget> _appProviders(
   final downloader = MockSongDownloader();
   when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
   when(() => downloader.localSyncSupported).thenReturn(true);
+  // MainPage builds the sync viewmodel for the home page's folder rule, so the
+  // harness has to answer the settings reads it does
+  when(() => downloader.syncProgress()).thenAnswer((_) async => const SyncProgress());
+  when(() => downloader.syncFolderIsDefault).thenReturn(true);
   // the album and artist page headers read the collection request, so the
   // harness has to answer it as the other mocks do
   when(() => downloader.isCollectionSynced(any(), any())).thenReturn(false);

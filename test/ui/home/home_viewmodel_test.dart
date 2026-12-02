@@ -5,6 +5,7 @@ import 'package:crossonic/data/repositories/subsonic/music_folders_repository.da
 import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
+import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -12,15 +13,19 @@ class MockHomeLayoutSettings extends Mock implements HomeLayoutSettings {}
 
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
-class MockMusicFoldersRepository extends Mock implements MusicFoldersRepository {}
+class MockMusicFoldersRepository extends Mock
+    implements MusicFoldersRepository {}
 
 class MockServerSupport extends Mock implements ServerSupport {}
+
+class MockSyncViewModel extends Mock implements SyncViewModel {}
 
 void main() {
   late MockHomeLayoutSettings settings;
   late MockSubsonicRepository subsonic;
   late MockMusicFoldersRepository musicFolders;
   late MockServerSupport supports;
+  late MockSyncViewModel sync;
   late StreamController<void> debouncedController;
 
   setUp(() {
@@ -28,12 +33,17 @@ void main() {
     subsonic = MockSubsonicRepository();
     musicFolders = MockMusicFoldersRepository();
     supports = MockServerSupport();
+    sync = MockSyncViewModel();
     debouncedController = StreamController<void>.broadcast();
 
     when(() => subsonic.supports).thenReturn(supports);
+    when(() => supports.randomSeed).thenReturn(false);
     when(() => settings.selectedOptions)
         .thenReturn([HomeContentOption.randomSongs]);
-    when(() => musicFolders.debounced).thenAnswer((_) => debouncedController.stream);
+    when(() => musicFolders.debounced)
+        .thenAnswer((_) => debouncedController.stream);
+    when(() => sync.localSyncSupported).thenReturn(true);
+    when(() => sync.syncFolderIsDefault).thenReturn(true);
   });
 
   tearDown(() async {
@@ -41,10 +51,11 @@ void main() {
   });
 
   HomeViewModel buildViewModel() => HomeViewModel(
-        settings: settings,
-        subsonicRepository: subsonic,
-        musicFolders: musicFolders,
-      );
+    settings: settings,
+    subsonicRepository: subsonic,
+    musicFolders: musicFolders,
+    sync: sync,
+  );
 
   group('constructor', () {
     test('sets seed when randomSeed is supported', () {
@@ -63,10 +74,15 @@ void main() {
 
     test('content is populated from settings on construction', () {
       when(() => supports.randomSeed).thenReturn(false);
-      when(() => settings.selectedOptions)
-          .thenReturn([HomeContentOption.randomSongs, HomeContentOption.favoriteArtists]);
+      when(() => settings.selectedOptions).thenReturn([
+        HomeContentOption.randomSongs,
+        HomeContentOption.favoriteArtists,
+      ]);
       final vm = buildViewModel();
-      expect(vm.content, [HomeContentOption.randomSongs, HomeContentOption.favoriteArtists]);
+      expect(vm.content, [
+        HomeContentOption.randomSongs,
+        HomeContentOption.favoriteArtists,
+      ]);
       vm.dispose();
     });
   });
@@ -94,21 +110,24 @@ void main() {
   });
 
   group('refresh', () {
-    test('refresh(true) regenerates seed when randomSeed supported and notifies', () async {
-      when(() => supports.randomSeed).thenReturn(true);
-      final vm = buildViewModel();
-      final seedBefore = vm.seed;
+    test(
+      'refresh(true) regenerates seed when randomSeed supported and notifies',
+      () async {
+        when(() => supports.randomSeed).thenReturn(true);
+        final vm = buildViewModel();
+        final seedBefore = vm.seed;
 
-      final notifications = <String?>[];
-      vm.addListener(() => notifications.add(vm.seed));
+        final notifications = <String?>[];
+        vm.addListener(() => notifications.add(vm.seed));
 
-      vm.refresh(true);
+        vm.refresh(true);
 
-      expect(vm.seed, isNotNull);
-      expect(vm.seed, isNot(seedBefore));
-      expect(notifications, [vm.seed]);
-      vm.dispose();
-    });
+        expect(vm.seed, isNotNull);
+        expect(vm.seed, isNot(seedBefore));
+        expect(notifications, [vm.seed]);
+        vm.dispose();
+      },
+    );
 
     test('refresh(true) does not touch seed or notify when randomSeed unsupported but still emits true', () async {
       when(() => supports.randomSeed).thenReturn(false);
@@ -172,6 +191,50 @@ void main() {
     });
   });
 
+  group('folderConfigured', () {
+    test('a fresh install (no custom folder) is not configured', () {
+      when(() => sync.localSyncSupported).thenReturn(true);
+      when(() => sync.syncFolderIsDefault).thenReturn(true);
+      final vm = buildViewModel();
+      expect(vm.folderConfigured, isFalse);
+      vm.dispose();
+    });
+
+    test('a picked custom folder is configured', () {
+      when(() => sync.localSyncSupported).thenReturn(true);
+      when(() => sync.syncFolderIsDefault).thenReturn(false);
+      final vm = buildViewModel();
+      expect(vm.folderConfigured, isTrue);
+      vm.dispose();
+    });
+
+    test('a platform without local folders is not configured', () {
+      when(() => sync.localSyncSupported).thenReturn(false);
+      when(() => sync.syncFolderIsDefault).thenReturn(false);
+      final vm = buildViewModel();
+      expect(vm.folderConfigured, isFalse);
+      vm.dispose();
+    });
+
+    test('a sync viewmodel change notifies home subscribers', () {
+      when(() => sync.localSyncSupported).thenReturn(true);
+      when(() => sync.syncFolderIsDefault).thenReturn(true);
+      final vm = buildViewModel();
+
+      final notifications = <bool>[];
+      vm.addListener(() => notifications.add(vm.folderConfigured));
+
+      when(() => sync.syncFolderIsDefault).thenReturn(false);
+      final listener =
+          verify(() => sync.addListener(captureAny())).captured.single
+              as void Function();
+      listener();
+
+      expect(notifications, [true]);
+      vm.dispose();
+    });
+  });
+
   group('music folder debounce', () {
     test('debounced music folder event triggers refresh(false)', () async {
       when(() => supports.randomSeed).thenReturn(false);
@@ -195,7 +258,10 @@ void main() {
       final vm = buildViewModel();
 
       bool streamClosed = false;
-      final sub = vm.refreshStream.listen(null, onDone: () => streamClosed = true);
+      final sub = vm.refreshStream.listen(
+        null,
+        onDone: () => streamClosed = true,
+      );
 
       vm.dispose();
       await Future.delayed(Duration.zero);
