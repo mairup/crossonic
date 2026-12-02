@@ -420,6 +420,19 @@ void main() {
     );
   });
 
+  test('a vanished file takes its link with it', () async {
+    await index();
+    await songs.songsFromChildModels(fixtureServerResponse(), serverId: 'srvA');
+    expect(await allLinks(), hasLength(2));
+
+    File(p.join(music.path, betaPath)).deleteSync();
+    await index();
+
+    final rows = await allLinks();
+    expect(rows, hasLength(1));
+    expect(rows.single.serverSongId, 'srv-1');
+  });
+
   test('the local surface never links', () async {
     await index();
 
