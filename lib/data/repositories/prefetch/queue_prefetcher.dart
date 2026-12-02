@@ -19,6 +19,7 @@ import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/prefetch.dart';
 import 'package:crossonic/data/repositories/settings/transcoding.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -609,9 +610,10 @@ class QueuePrefetcher extends ChangeNotifier implements LocalSongSource {
   }
 
   Uri _streamUriFor(String id) {
-    final con = _auth.con;
+    final serverId = scopeServerId(id) ?? _auth.activeServerId;
+    final con = serverId != null ? _auth.connectionFor(serverId) : _auth.con;
     final query = _subsonic.generateQuery({
-      "id": [id],
+      "id": [scopeRawId(id)],
       if (_format != null) "format": [_format!],
       if (_maxBitRate != null) "maxBitRate": [_maxBitRate!.toString()],
     }, con.auth);

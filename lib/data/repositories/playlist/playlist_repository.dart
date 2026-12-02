@@ -18,9 +18,12 @@ import 'package:crossonic/data/repositories/playlist/sequential_request_queue.da
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart';
+import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/models/playlist_model.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -37,7 +40,24 @@ class PlaylistRepository extends ChangeNotifier {
   final SongRepository _songRepo;
   late final SequentialRequestQueue _requestQueue;
 
-  bool get changeCoverSupported => _auth.serverFeatures.value.isCrossonic;
+  bool get changeCoverSupported =>
+      _auth.featuresFor(_serverOf(null)).isCrossonic;
+
+  /// The server a playlist call talks to: the one named, the one owning the
+  /// namespaced playlist id, or the active server.
+  String _serverOf(String? serverId, [String? id]) {
+    final fromId = id != null ? scopeServerId(id) : null;
+    final resolved = serverId ?? fromId ?? _auth.activeServerId;
+    if (resolved == null) throw UnauthenticatedException();
+    return resolved;
+  }
+
+  /// The connection a playlist call uses, resolved per owning server.
+  Connection _con(String? serverId, [String? id]) =>
+      _auth.connectionFor(_serverOf(serverId, id));
+
+  /// A playlist id as it flows through the app: namespaced with its server.
+  String _scoped(String serverId, String rawId) => scopeId(serverId, rawId);
 
   PlaylistRepository({
     required this._subsonic,
@@ -134,19 +154,31 @@ class PlaylistRepository extends ChangeNotifier {
     }
   }
 
-  Future<Result<void>> setCover(String id, String ext, Uint8List cover) async {
-    final result = await _subsonic.setPlaylistCover(_auth.con, id, ext, cover);
+  Future<Result<void>> setCover(
+    String id,
+    String ext,
+    Uint8List cover, {
+    String? serverId,
+  }) async {
+    final result = await _subsonic.setPlaylistCover(
+      _con(serverId, id),
+      scopeRawId(id),
+      ext,
+      cover,
+    );
     switch (result) {
       case Err():
         return Result.error(result.error);
       case Ok():
     }
-    _evictCoverFromCache((await getPlaylist(id)).tryValue?.playlist.coverId);
+    _evictCoverFromCache(
+      (await getPlaylist(id)).tryValue?.playlist.coverId,
+    );
     await refresh(refreshIds: {id});
     return const Result.ok(null);
   }
 
-  Future<Result<void>> delete(String id) async {
+  Future<Result<void>> delete(String id, {String? serverId}) async {
     try {
       final playlist = await _db.managers.playlistTable
           .filter((f) => f.id(id))
@@ -155,7 +187,7 @@ class PlaylistRepository extends ChangeNotifier {
       notifyListeners();
 
       return await _requestQueue.run(
-        () => _subsonic.deletePlaylist(_auth.con, id),
+        () => _subsonic.deletePlaylist(_con(serverId, id), scopeRawId(id)),
         restorePrevState: (e, [st]) async {
           Log.error("Failed to delete remove playlist", e: e, st: st);
           if (playlist == null) return;
@@ -180,9 +212,10 @@ class PlaylistRepository extends ChangeNotifier {
     }
   }
 
-  Future<Result<String>> create(String name) async {
+  Future<Result<String>> create(String name, {String? serverId}) async {
+    final server = _serverOf(serverId);
     final result = await _requestQueue.run(
-      () => _subsonic.createPlaylist(_auth.con, playlistName: name),
+      () => _subsonic.createPlaylist(_con(serverId), playlistName: name),
     );
     switch (result) {
       case Err():
@@ -193,14 +226,16 @@ class PlaylistRepository extends ChangeNotifier {
       if (result.value == null) {
         await refresh(forceRefresh: true);
         final p = await _db.managers.playlistTable
+            .filter((f) => f.id.contains("$server:"))
             .orderBy((o) => o.created.desc())
             .limit(1)
             .getSingle();
         return Result.ok(p.id);
       }
+      final id = _scoped(server, result.value!.id);
       await _db.managers.playlistTable.create(
         (o) => o(
-          id: result.value!.id,
+          id: id,
           changed: result.value!.changed,
           created: result.value!.created,
           durationMs: result.value!.duration * 1000,
@@ -211,12 +246,13 @@ class PlaylistRepository extends ChangeNotifier {
         ),
       );
       notifyListeners();
-      return Result.ok(result.value!.id);
+      return Result.ok(id);
     } on Exception catch (e, st) {
       Log.error("Failed to create playlist in DB", e: e, st: st);
       if (result.value != null) {
-        refresh(refreshIds: {result.value!.id});
-        return Result.ok(result.value!.id);
+        final id = _scoped(server, result.value!.id);
+        refresh(refreshIds: {id});
+        return Result.ok(id);
       }
       return Result.error(e);
     }
@@ -308,10 +344,10 @@ class PlaylistRepository extends ChangeNotifier {
       _playlistIdsNeedUpdate.add(playlist.id);
       return await _requestQueue.run(
         () => _subsonic.createPlaylist(
-          _auth.con,
-          playlistId: playlist.id,
+          _con(null, playlist.id),
+          playlistId: scopeRawId(playlist.id),
           playlistName: playlist.name,
-          songIds: dbSongs.map((s) => s.songId),
+          songIds: dbSongs.map((s) => scopeRawId(s.songId)),
         ),
         restorePrevState: (e, [st]) async {
           Log.error("Failed to create remote playlist", e: e, st: st);
@@ -324,14 +360,18 @@ class PlaylistRepository extends ChangeNotifier {
     }
   }
 
-  Future<Result<void>> addTracks(String id, Iterable<Song> songs) async {
+  Future<Result<void>> addTracks(
+    String id,
+    Iterable<Song> songs, {
+    String? serverId,
+  }) async {
     // TODO add song to database playlist
     _playlistIdsNeedUpdate.add(id);
     final result = await _requestQueue.run(
       () => _subsonic.updatePlaylist(
-        _auth.con,
-        id,
-        songIdToAdd: songs.map((s) => s.id),
+        _con(serverId, id),
+        scopeRawId(id),
+        songIdToAdd: songs.map((s) => scopeRawId(s.id)),
       ),
     );
     final downloaded = await _db.managers.playlistTable
@@ -343,7 +383,11 @@ class PlaylistRepository extends ChangeNotifier {
     return result;
   }
 
-  Future<Result<void>> removeTrack(String id, int index) async {
+  Future<Result<void>> removeTrack(
+    String id,
+    int index, {
+    String? serverId,
+  }) async {
     try {
       PlaylistSongTableData? song;
       await _db.transaction(() async {
@@ -828,11 +872,20 @@ class PlaylistRepository extends ChangeNotifier {
 
   Future<void> _evictCoverFromCache(String? coverId) async {
     if (coverId == null) return;
+    // cover ids are namespaced: evict through the server owning the cover
+    final owner = scopeServerId(coverId) ?? _auth.activeServerId;
     Future<void> evict(String id, int resolution) async {
       if (kIsWeb) {
         await NetworkImage(
           _subsonic
-              .getCoverUri(_auth.con, id, size: resolution, constantSalt: true)
+              .getCoverUri(
+                owner != null
+                    ? _auth.connectionFor(owner)
+                    : _auth.con,
+                scopeRawId(id),
+                size: resolution,
+                constantSalt: true,
+              )
               .toString(),
         ).evict();
         return;

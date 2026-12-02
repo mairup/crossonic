@@ -13,7 +13,9 @@ import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart';
+import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
@@ -58,6 +60,17 @@ class Scrobbler {
     playbackManager.player.playbackStatus.listen(_onPlaybackStatusChanged);
   }
 
+  /// The server a song id belongs to: the one namespacing it, or null for an
+  /// unscoped id, which is served by the active server.
+  String? _serverOf(String songId) => scopeServerId(songId) ?? _auth.activeServerId;
+
+  /// The connection a scrobble is sent to: the owning server's, the active
+  /// server's for an unscoped id.
+  Connection _conOf(String songId) {
+    final serverId = _serverOf(songId);
+    return serverId != null ? _auth.connectionFor(serverId) : _auth.con;
+  }
+
   Future<void> _onCurrentChanged(Song? song) async {
     Log.trace("song change detected: ${song?.title} (${song?.id})");
     await _updateCurrent();
@@ -75,10 +88,10 @@ class Scrobbler {
     );
     Log.debug("uploading playing now: ${song.title} (${song.id}");
     final result = await _subsonic.scrobble(
-      _auth.con,
+      _conOf(_current!.songId),
       [
         (
-          songId: _current!.songId,
+          songId: scopeRawId(_current!.songId),
           time: _current!.time,
           listenDuration: _current!.listenDuration,
         ),
@@ -119,36 +132,56 @@ class Scrobbler {
     if (_submitting) return;
     _submitting = true;
     try {
-      final scrobbles = await _db.managers.scrobbleTable.filter((f) {
-        if (_auth.serverFeatures.value.isCrossonic) {
-          return (f.songId(_current?.songId) & f.startTime(_current?.time))
-                  .not() &
-              f.listenDurationMs.isBiggerOrEqualTo(1000);
-        }
-        return (f.songId(_current?.songId) & f.startTime(_current?.time))
-                .not() &
-            ((f.songDurationMs.isNull().not() &
-                    f.listenDurationMs.isBiggerOrEqualTo(10000)) |
-                (f.listenDurationMs.isBiggerOrEqualTo(
-                      const Duration(minutes: 4).inMilliseconds,
-                    ) |
-                    f.listenDurationMs.column.isBiggerOrEqual(
-                      f.songDurationMs.column / const Variable(2),
-                    )));
-      }).get();
-      if (scrobbles.isNotEmpty) {
-        Log.debug("submitting unsubmitted scrobbles: ${scrobbles.length}");
+      final all = await _db.managers.scrobbleTable
+          .filter(
+            (f) => (f.songId(_current?.songId) & f.startTime(_current?.time))
+                .not(),
+          )
+          .get();
+
+      final byServer = <String?, List<ScrobbleTableData>>{};
+      for (final s in all) {
+        byServer.putIfAbsent(_serverOf(s.songId), () => []).add(s);
+      }
+
+      if (byServer.isEmpty) {
+        Log.trace("no unsubmitted scrobbles");
+      }
+
+      for (final entry in byServer.entries) {
+        final serverId = entry.key;
+        final crossonic = serverId != null
+            ? _auth.featuresFor(serverId).isCrossonic
+            : _auth.serverFeatures.value.isCrossonic;
+        final scrobbles = entry.value.where((s) {
+          if (crossonic) {
+            return s.listenDurationMs >= 1000;
+          }
+          final songDurationMs = s.songDurationMs;
+          return (songDurationMs != null && s.listenDurationMs >= 10000) ||
+              s.listenDurationMs >= const Duration(minutes: 4).inMilliseconds ||
+              (songDurationMs != null &&
+                  s.listenDurationMs >= songDurationMs / 2);
+        }).toList();
+        if (scrobbles.isEmpty) continue;
+
+        Log.debug(
+          "submitting ${scrobbles.length} unsubmitted scrobbles for server $serverId",
+        );
+        final con = serverId != null
+            ? _auth.connectionFor(serverId)
+            : _auth.con;
         final result = await _subsonic.scrobble(
-          _auth.con,
+          con,
           scrobbles.map(
             (s) => (
-              songId: s.songId,
+              songId: scopeRawId(s.songId),
               time: s.startTime,
               listenDuration: Duration(milliseconds: s.listenDurationMs),
             ),
           ),
           true,
-          _auth.serverFeatures.value.isCrossonic,
+          crossonic,
         );
         if (result is Err) {
           if (result.error is ConnectionException) {
@@ -157,16 +190,16 @@ class Scrobbler {
           bool success = false;
           for (var s in scrobbles) {
             final r = await _subsonic.scrobble(
-              _auth.con,
+              con,
               [
                 (
-                  songId: s.songId,
+                  songId: scopeRawId(s.songId),
                   time: s.startTime,
                   listenDuration: Duration(milliseconds: s.listenDurationMs),
                 ),
               ],
               true,
-              _auth.serverFeatures.value.isCrossonic,
+              crossonic,
             );
             if (r is Ok) {
               success = true;
@@ -179,9 +212,8 @@ class Scrobbler {
             return;
           }
         }
-      } else {
-        Log.trace("no unsubmitted scrobbles");
       }
+
       Log.trace("deleting scrobbles in db (except current)");
       await _db.managers.scrobbleTable
           .filter(

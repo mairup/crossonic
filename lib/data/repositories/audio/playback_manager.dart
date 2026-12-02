@@ -24,8 +24,10 @@ import 'package:crossonic/data/repositories/settings/settings_repository.dart';
 import 'package:crossonic/data/repositories/settings/transcoding.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
+import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/throttle.dart';
@@ -218,7 +220,7 @@ class PlaybackManager {
       }
 
       await _player.changePlayer(player);
-      await _configurePlayerServerURL();
+      await _configurePlayerServerURL(_queue.current.value?.id);
 
       final next = _queue.currentAndNext.value.next;
       if (_queue.current.value != null) {
@@ -330,6 +332,7 @@ class PlaybackManager {
       await _player.setCurrent(event.current!, next: event.next);
     } else {
       Log.trace("next song changed: ${event.next?.id}");
+      await _configurePlayerServerURL(event.next?.id);
       await _player.setNext(event.next);
     }
   }
@@ -395,7 +398,7 @@ class PlaybackManager {
       // replays the persisted current song into the player, which would
       // otherwise construct a stream URL from an unconfigured base and,
       // on the web, throw MEDIA_ELEMENT_ERROR: Empty src attribute
-      await _configurePlayerServerURL();
+      await _configurePlayerServerURL(_queue.current.value?.id);
       if (_wasAuthenticated == false) {
         await _queue.init();
       }
@@ -416,7 +419,7 @@ class PlaybackManager {
     Log.debug(
       "current active transcoding profile: ${_transcoding.$1.name}${_transcoding.$1 != TranscodingCodec.raw ? "${_transcoding.$2} kbps" : ""}",
     );
-    await _configurePlayerServerURL();
+    await _configurePlayerServerURL(_queue.current.value?.id);
   }
 
   Future<void> _applyReplayGain() async {
@@ -561,6 +564,7 @@ class PlaybackManager {
     }
 
     Log.debug("prefetched next song ${next.id} ready, re-setting next");
+    _configurePlayerServerURL(next.id);
     _player.setNext(next);
   }
 
@@ -572,16 +576,35 @@ class PlaybackManager {
     Log.debug(
       "prefetched next song $id removed from cache, re-setting next to network url",
     );
+    _configurePlayerServerURL(next!.id);
     _player.setNext(next);
   }
 
-  Future<void> _configurePlayerServerURL() async {
+  /// The server a song id belongs to: the one namespacing it, or null for an
+  /// unscoped id, which is served by the active server.
+  String? _serverOf(String? songId) {
+    final serverId = songId != null ? scopeServerId(songId) : null;
+    return serverId ?? _auth.activeServerId;
+  }
+
+  /// The connection a playback URL is signed with: the owning server's, the
+  /// active server's for an unscoped id.
+  Connection _conFor(String? songId) {
+    final serverId = _serverOf(songId);
+    return serverId != null ? _auth.connectionFor(serverId) : _auth.con;
+  }
+
+  Future<void> _configurePlayerServerURL([String? songId]) async {
     if (_auth.isAuthenticated) {
+      final serverId = _serverOf(songId);
+      final support = serverId != null
+          ? _subsonic.supportsFor(serverId)
+          : _subsonic.supports;
       await _player.configureServerURL(
-        streamUri: _createStreamUri(),
-        coverUri: _createCoverUri(),
-        supportsTimeOffset: _subsonic.supports.transcodeOffset,
-        supportsTimeOffsetMs: _subsonic.supports.timeOffsetMs,
+        streamUri: _createStreamUri(songId),
+        coverUri: _createCoverUri(songId),
+        supportsTimeOffset: support.transcodeOffset,
+        supportsTimeOffsetMs: support.timeOffsetMs,
         format: _transcoding.$1 != TranscodingCodec.serverDefault
             ? _transcoding.$1.name
             : null,
@@ -634,17 +657,19 @@ class PlaybackManager {
     }
   }
 
-  Uri _createStreamUri() {
+  Uri _createStreamUri([String? songId]) {
     if (!_auth.isAuthenticated) return Uri();
+    final con = _conFor(songId);
     return Uri.parse(
-      '${_auth.con.baseUri}/rest/stream${Uri(queryParameters: _subsonic.generateQuery(const {}, _auth.con.auth))}',
+      '${con.baseUri}/rest/stream${Uri(queryParameters: _subsonic.generateQuery(const {}, con.auth))}',
     );
   }
 
-  Uri _createCoverUri() {
+  Uri _createCoverUri([String? songId]) {
     if (!_auth.isAuthenticated) return Uri();
+    final con = _conFor(songId);
     return Uri.parse(
-      '${_auth.con.baseUri}/rest/getCoverArt${Uri(queryParameters: _subsonic.generateQuery(const {}, _auth.con.auth))}',
+      '${con.baseUri}/rest/getCoverArt${Uri(queryParameters: _subsonic.generateQuery(const {}, con.auth))}',
     );
   }
 }

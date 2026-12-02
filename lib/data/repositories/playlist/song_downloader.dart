@@ -22,6 +22,7 @@ import 'package:crossonic/data/repositories/playlist/sync_folder.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
@@ -141,7 +142,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// be tested without a database. The default reads the metadata the sync
   /// already cached in the `song` table.
   final Future<({DownloadMode mode, Map<String, String> params})?> Function(
-    String songId
+    String songId,
   )
   _localFormat;
 
@@ -205,7 +206,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     SaveBytesToDisk? saveBytes,
     Future<bool> Function(DownloadTask)? enqueue,
     Future<({DownloadMode mode, Map<String, String> params})?> Function(
-      String songId
+      String songId,
     )?
     localFormat,
     Future<String> Function()? defaultDir,
@@ -230,14 +231,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         };
     // scoped storage: an Android app writes to its own external files dir and
     // nowhere else without a storage permission
-    _androidBase = androidBase ??
+    _androidBase =
+        androidBase ??
         () async {
           if (!Platform.isAndroid) return null;
           final dir = await getExternalStorageDirectory();
           return dir?.path;
         };
-    _cancelGroup = cancelGroup ??
-        (() => FileDownloader().cancelAll(group: _taskGroup));
+    _cancelGroup =
+        cancelGroup ?? (() => FileDownloader().cancelAll(group: _taskGroup));
     _syncPass = syncPass ?? (() => update(true));
     _taskLocation =
         taskLocation ??
@@ -345,18 +347,19 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
             .toList(),
       );
     }
-    for (final t in await _db.managers.downloadTask
-        .filter(
-          (f) =>
-              f.group(_taskGroup) &
-              f.type(DownloaderStorage.typeRecord) &
-              f.status.isIn([
-                TaskStatus.enqueued.name,
-                TaskStatus.running.name,
-                TaskStatus.paused.name,
-              ]),
-        )
-        .get()) {
+    for (final t
+        in await _db.managers.downloadTask
+            .filter(
+              (f) =>
+                  f.group(_taskGroup) &
+                  f.type(DownloaderStorage.typeRecord) &
+                  f.status.isIn([
+                    TaskStatus.enqueued.name,
+                    TaskStatus.running.name,
+                    TaskStatus.paused.name,
+                  ]),
+            )
+            .get()) {
       if (t.status == TaskStatus.running.name) {
         _downloadStatus[t.taskId] = DownloadStatus.downloading;
       } else {
@@ -492,9 +495,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       // the format each stored task asked the server for, keyed by song id; a
       // file is only kept if its format is the one the current setting wants
       final formatById = {
-        for (final r in records) r.taskId: downloadFormatKeyOfUri(
-          Uri.parse(r.task.url),
-        ),
+        for (final r in records)
+          r.taskId: downloadFormatKeyOfUri(Uri.parse(r.task.url)),
       };
 
       if (_isSafFolder) {
@@ -906,10 +908,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     final String? chosen;
     try {
       chosen = await _pickDirectory(
-        initialSafUri:
-            _customFolder != null && isSafTreeUri(_customFolder!)
-                ? _customFolder
-                : null,
+        initialSafUri: _customFolder != null && isSafTreeUri(_customFolder!)
+            ? _customFolder
+            : null,
       );
     } on Exception catch (e) {
       return Result.error(e);
@@ -952,10 +953,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       if (pruneIds.isNotEmpty) {
         if (_isSafFolder) {
           try {
-            final children =
-                pruneIds.any((id) => !_safFileUris.containsKey(id))
-                    ? await _saf.listChildren(_dir!)
-                    : const <String, String>{};
+            final children = pruneIds.any((id) => !_safFileUris.containsKey(id))
+                ? await _saf.listChildren(_dir!)
+                : const <String, String>{};
             for (final id in pruneIds) {
               final uri = _safFileUris.remove(id) ?? children[id];
               if (uri != null) {
@@ -1113,9 +1113,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
     // songs requested individually from the song context menu
     songIds.addAll(
-      (await _db.managers.songDownloadTable.get())
-          .map((r) => r.songId)
-          .toSet(),
+      (await _db.managers.songDownloadTable.get()).map((r) => r.songId).toSet(),
     );
 
     // collections asked to be kept offline, taken from the same set
@@ -1246,7 +1244,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         _paused.remove(status.task.taskId);
         _failures.clear(status.task.taskId);
         _downloadStatus[status.task.taskId] = DownloadStatus.downloaded;
-        if (status.task case final UriTask uriTask when uriTask.fileUri != null) {
+        if (status.task case final UriTask uriTask
+            when uriTask.fileUri != null) {
           _safFileUris[status.task.taskId] = uriTask.fileUri.toString();
         } else if (_isSafFolder &&
             !_safFileUris.containsKey(status.task.taskId)) {
@@ -1276,10 +1275,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     }
     // a pause keeps the song queued, so the status value alone does not show
     // the change; the paused set is part of the state the display reads
-    if (
-      previousStatus != _downloadStatus[status.task.taskId] ||
-      wasPaused != _paused.contains(status.task.taskId)
-    ) {
+    if (previousStatus != _downloadStatus[status.task.taskId] ||
+        wasPaused != _paused.contains(status.task.taskId)) {
       notifyListeners();
     }
   }
@@ -1336,7 +1333,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       await FileDownloader().cancelTaskWithId(song.id);
       await FileDownloader().database.deleteRecordWithId(song.id);
       if (_isSafFolder) {
-        final uri = _safFileUris.remove(song.id) ??
+        final uri =
+            _safFileUris.remove(song.id) ??
             (await _saf.listChildren(_dir!))[song.id];
         if (uri != null) {
           await _saf.deleteDocument(uri);
@@ -1502,14 +1500,17 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   }
 
   /// Builds the transfer URL for [id] in [mode] with [params], signed for the
-  /// current connection.
+  /// connection of the server owning [id] (the active server for an unscoped
+  /// id).
   Uri _downloadUri(String id, DownloadMode mode, Map<String, String> params) {
+    final serverId = scopeServerId(id) ?? _auth.activeServerId;
+    final con = serverId != null ? _auth.connectionFor(serverId) : _auth.con;
     final query = _subsonic.generateQuery({
-      "id": [id],
+      "id": [scopeRawId(id)],
       ...params.map((k, v) => MapEntry(k, [v])),
-    }, _auth.con.auth);
+    }, con.auth);
     return Uri.parse(
-      '${_auth.con.baseUri}/rest/${mode == DownloadMode.stream ? "stream" : "download"}${Uri(queryParameters: query)}',
+      '${con.baseUri}/rest/${mode == DownloadMode.stream ? "stream" : "download"}${Uri(queryParameters: query)}',
     );
   }
 
