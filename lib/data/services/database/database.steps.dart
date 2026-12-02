@@ -4256,6 +4256,468 @@ i1.GeneratedColumn<String> _column_127(String aliasedName) =>
       type: i1.DriftSqlType.string,
       $customConstraints: 'NULL',
     );
+
+final class Schema17 extends i0.VersionedSchema {
+  Schema17({required super.database}) : super(version: 17);
+  @override
+  late final List<i1.DatabaseSchemaEntity> entities = [
+    localAlbums,
+    localSongs,
+    localArtists,
+    keyValue,
+    scrobble,
+    playlist,
+    song,
+    playlistSong,
+    downloadTask,
+    favorites,
+    logMessage,
+    coverCache,
+    queue,
+    queueSong,
+    priorityQueue,
+    songDownload,
+    collectionDownload,
+    songLinks,
+    playlistSongIndex,
+    logMessageSessionIndex,
+    queueSongIndex,
+    prioQueueSongIndex,
+    localSongsPath,
+    localSongsAlbum,
+    localSongsArtist,
+    localSongsServerSong,
+    localSongsMatchKey,
+    songLinksServerSong,
+    songLinksLocal,
+  ];
+  late final Shape23 localAlbums = Shape23(
+    source: i0.VersionedView(
+      entityName: 'local_albums',
+      createViewStmt: 'CREATE VIEW local_albums AS SELECT s.album AS album, COALESCE(s.album_artist, s.artist, \'\') AS album_artist, COALESCE(CAST(MIN(s.year) AS INTEGER), 0) AS year, COUNT(*) AS song_count, (SELECT s2.uuid FROM local_songs AS s2 WHERE s2.album = s.album AND COALESCE(s2.album_artist, s2.artist, \'\') = COALESCE(s.album_artist, s.artist, \'\') AND s2.has_cover = 1 LIMIT 1) AS cover_source FROM local_songs AS s WHERE s.state = \'indexed\' AND s.album IS NOT NULL GROUP BY s.album, COALESCE(s.album_artist, s.artist, \'\');',
+      columns: [_column_102, _column_103, _column_104, _column_9, _column_105],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape27 localSongs = Shape27(
+    source: i0.VersionedTable(
+      entityName: 'local_songs',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(uuid)'],
+      columns: [
+        _column_106,
+        _column_107,
+        _column_127,
+        _column_128,
+        _column_108,
+        _column_109,
+        _column_110,
+        _column_58,
+        _column_111,
+        _column_112,
+        _column_113,
+        _column_114,
+        _column_115,
+        _column_116,
+        _column_62,
+        _column_117,
+        _column_118,
+        _column_98,
+        _column_119,
+        _column_120,
+        _column_121,
+        _column_122,
+        _column_123,
+        _column_124,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape25 localArtists = Shape25(
+    source: i0.VersionedView(
+      entityName: 'local_artists',
+      createViewStmt: 'CREATE VIEW local_artists AS SELECT artist, COUNT(DISTINCT uuid) AS song_count, COUNT(DISTINCT album) AS album_count FROM (SELECT uuid, album, value AS artist FROM local_songs,json_each(local_songs.artists)WHERE state = \'indexed\' UNION ALL SELECT uuid, album, artist FROM local_songs WHERE state = \'indexed\' AND artist IS NOT NULL) GROUP BY artist;',
+      columns: [_column_125, _column_9, _column_126],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape0 keyValue = Shape0(
+    source: i0.VersionedTable(
+      entityName: 'key_value',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY("key")'],
+      columns: [_column_40, _column_41],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape9 scrobble = Shape9(
+    source: i0.VersionedTable(
+      entityName: 'scrobble',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(song_id, start_time)'],
+      columns: [_column_42, _column_43, _column_44, _column_45],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape10 playlist = Shape10(
+    source: i0.VersionedTable(
+      entityName: 'playlist',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_46,
+        _column_47,
+        _column_48,
+        _column_49,
+        _column_50,
+        _column_51,
+        _column_52,
+        _column_53,
+        _column_54,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape20 song = Shape20(
+    source: i0.VersionedTable(
+      entityName: 'song',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [
+        _column_46,
+        _column_55,
+        _column_56,
+        _column_57,
+        _column_58,
+        _column_59,
+        _column_60,
+        _column_61,
+        _column_62,
+        _column_63,
+        _column_64,
+        _column_65,
+        _column_66,
+        _column_67,
+        _column_68,
+        _column_69,
+        _column_70,
+        _column_97,
+        _column_98,
+        _column_99,
+        _column_100,
+        _column_71,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape12 playlistSong = Shape12(
+    source: i0.VersionedTable(
+      entityName: 'playlist_song',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [_column_72, _column_73, _column_74, _column_75],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape13 downloadTask = Shape13(
+    source: i0.VersionedTable(
+      entityName: 'download_task',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(task_id, type)'],
+      columns: [
+        _column_76,
+        _column_77,
+        _column_78,
+        _column_79,
+        _column_80,
+        _column_71,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape14 favorites = Shape14(
+    source: i0.VersionedTable(
+      entityName: 'favorites',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id, type)'],
+      columns: [_column_46, _column_81, _column_77],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape15 logMessage = Shape15(
+    source: i0.VersionedTable(
+      entityName: 'log_message',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_72,
+        _column_82,
+        _column_83,
+        _column_84,
+        _column_85,
+        _column_86,
+        _column_87,
+        _column_88,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape16 coverCache = Shape16(
+    source: i0.VersionedTable(
+      entityName: 'cover_cache',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(cover_id, size)'],
+      columns: [
+        _column_55,
+        _column_89,
+        _column_90,
+        _column_91,
+        _column_92,
+        _column_93,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape17 queue = Shape17(
+    source: i0.VersionedTable(
+      entityName: 'queue',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [_column_46, _column_47, _column_94, _column_95],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape18 queueSong = Shape18(
+    source: i0.VersionedTable(
+      entityName: 'queue_song',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [_column_72, _column_96, _column_74, _column_75],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape19 priorityQueue = Shape19(
+    source: i0.VersionedTable(
+      entityName: 'priority_queue',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [_column_72, _column_74, _column_75],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape21 songDownload = Shape21(
+    source: i0.VersionedTable(
+      entityName: 'song_download',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(song_id)'],
+      columns: [_column_42, _column_101],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape22 collectionDownload = Shape22(
+    source: i0.VersionedTable(
+      entityName: 'collection_download',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id, type)'],
+      columns: [_column_46, _column_101, _column_77],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape28 songLinks = Shape28(
+    source: i0.VersionedTable(
+      entityName: 'song_links',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(local_uuid, server_config_id)'],
+      columns: [_column_129, _column_130, _column_131, _column_132],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  final i1.Index playlistSongIndex = i1.Index(
+    'playlist_song_index',
+    'CREATE INDEX playlist_song_index ON playlist_song ("index" ASC)',
+  );
+  final i1.Index logMessageSessionIndex = i1.Index(
+    'log_message_session_index',
+    'CREATE INDEX log_message_session_index ON log_message (session_start_time ASC, time ASC)',
+  );
+  final i1.Index queueSongIndex = i1.Index(
+    'queue_song_index',
+    'CREATE INDEX queue_song_index ON queue_song ("index" ASC)',
+  );
+  final i1.Index prioQueueSongIndex = i1.Index(
+    'prio_queue_song_index',
+    'CREATE INDEX prio_queue_song_index ON priority_queue ("index" ASC)',
+  );
+  final i1.Index localSongsPath = i1.Index(
+    'local_songs_path',
+    'CREATE UNIQUE INDEX local_songs_path ON local_songs (path)',
+  );
+  final i1.Index localSongsAlbum = i1.Index(
+    'local_songs_album',
+    'CREATE INDEX local_songs_album ON local_songs (album, album_artist)',
+  );
+  final i1.Index localSongsArtist = i1.Index(
+    'local_songs_artist',
+    'CREATE INDEX local_songs_artist ON local_songs (artist)',
+  );
+  final i1.Index localSongsServerSong = i1.Index(
+    'local_songs_server_song',
+    'CREATE UNIQUE INDEX local_songs_server_song ON local_songs (server_song_id)',
+  );
+  final i1.Index localSongsMatchKey = i1.Index(
+    'local_songs_match_key',
+    'CREATE INDEX local_songs_match_key ON local_songs (match_key)',
+  );
+  final i1.Index songLinksServerSong = i1.Index(
+    'song_links_server_song',
+    'CREATE UNIQUE INDEX song_links_server_song ON song_links (server_config_id, server_song_id)',
+  );
+  final i1.Index songLinksLocal = i1.Index(
+    'song_links_local',
+    'CREATE INDEX song_links_local ON song_links (local_uuid)',
+  );
+}
+
+class Shape27 extends i0.VersionedTable {
+  Shape27({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<String> get uuid =>
+      columnsByName['uuid']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get contentUri =>
+      columnsByName['content_uri']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get serverSongId =>
+      columnsByName['server_song_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get matchKey =>
+      columnsByName['match_key']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get path =>
+      columnsByName['path']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get title =>
+      columnsByName['title']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get artist =>
+      columnsByName['artist']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get artists =>
+      columnsByName['artists']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get album =>
+      columnsByName['album']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get albumArtist =>
+      columnsByName['album_artist']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get discNumber =>
+      columnsByName['disc_number']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get trackNumber =>
+      columnsByName['track_number']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get year =>
+      columnsByName['year']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get genre =>
+      columnsByName['genre']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get durationMs =>
+      columnsByName['duration_ms']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get codec =>
+      columnsByName['codec']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get bitrate =>
+      columnsByName['bitrate']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get sampleRate =>
+      columnsByName['sample_rate']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get hasCover =>
+      columnsByName['has_cover']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get coverId =>
+      columnsByName['cover_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get state =>
+      columnsByName['state']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get lastModified =>
+      columnsByName['last_modified']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get fileSize =>
+      columnsByName['file_size']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get scannedAt =>
+      columnsByName['scanned_at']! as i1.GeneratedColumn<String>;
+}
+
+i1.GeneratedColumn<String> _column_128(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'match_key',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
+
+class Shape28 extends i0.VersionedTable {
+  Shape28({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<String> get localUuid =>
+      columnsByName['local_uuid']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get serverConfigId =>
+      columnsByName['server_config_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get serverSongId =>
+      columnsByName['server_song_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get linkedAt =>
+      columnsByName['linked_at']! as i1.GeneratedColumn<String>;
+}
+
+i1.GeneratedColumn<String> _column_129(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'local_uuid',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints:
+          'NOT NULL REFERENCES local_songs(uuid)ON DELETE CASCADE',
+    );
+i1.GeneratedColumn<String> _column_130(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'server_config_id',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NOT NULL',
+    );
+i1.GeneratedColumn<String> _column_131(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'server_song_id',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NOT NULL',
+    );
+i1.GeneratedColumn<String> _column_132(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'linked_at',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NOT NULL',
+    );
 i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,
   required Future<void> Function(i1.Migrator m, Schema3 schema) from2To3,
@@ -4272,6 +4734,7 @@ i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema14 schema) from13To14,
   required Future<void> Function(i1.Migrator m, Schema15 schema) from14To15,
   required Future<void> Function(i1.Migrator m, Schema16 schema) from15To16,
+  required Future<void> Function(i1.Migrator m, Schema17 schema) from16To17,
 }) {
   return (currentVersion, database) async {
     switch (currentVersion) {
@@ -4350,6 +4813,11 @@ i0.MigrationStepWithVersion migrationSteps({
         final migrator = i1.Migrator(database, schema);
         await from15To16(migrator, schema);
         return 16;
+      case 16:
+        final schema = Schema17(database: database);
+        final migrator = i1.Migrator(database, schema);
+        await from16To17(migrator, schema);
+        return 17;
       default:
         throw ArgumentError.value('Unknown migration from $currentVersion');
     }
@@ -4372,6 +4840,7 @@ i1.OnUpgrade stepByStep({
   required Future<void> Function(i1.Migrator m, Schema14 schema) from13To14,
   required Future<void> Function(i1.Migrator m, Schema15 schema) from14To15,
   required Future<void> Function(i1.Migrator m, Schema16 schema) from15To16,
+  required Future<void> Function(i1.Migrator m, Schema17 schema) from16To17,
 }) => i0.VersionedSchema.stepByStepHelper(
   step: migrationSteps(
     from1To2: from1To2,
@@ -4389,5 +4858,6 @@ i1.OnUpgrade stepByStep({
     from13To14: from13To14,
     from14To15: from14To15,
     from15To16: from15To16,
+    from16To17: from16To17,
   ),
 );

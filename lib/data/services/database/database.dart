@@ -27,6 +27,7 @@ import 'package:crossonic/data/services/database/tables/queue.dart';
 import 'package:crossonic/data/services/database/tables/queue_song.dart';
 import 'package:crossonic/data/services/database/tables/scrobble.dart';
 import 'package:crossonic/data/services/database/tables/song_download.dart';
+import 'package:crossonic/data/services/database/tables/song_links.dart';
 import 'package:crossonic/data/services/database/tables/song_table.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/extensions/json1.dart';
@@ -55,6 +56,7 @@ part 'database.g.dart';
     SongDownloadTable,
     CollectionDownloadTable,
     LocalSongsTable,
+    SongLinksTable,
   ],
   include: {'views.drift'},
 )
@@ -62,7 +64,7 @@ class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 16;
+  int get schemaVersion => 17;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -174,6 +176,13 @@ class Database extends _$Database {
             from15To16: (m, schema) async {
               await m.addColumn(schema.localSongs, schema.localSongs.serverSongId);
               await m.createIndex(schema.localSongsServerSong);
+            },
+            from16To17: (m, schema) async {
+              await m.addColumn(schema.localSongs, schema.localSongs.matchKey);
+              await m.createIndex(schema.localSongsMatchKey);
+              await m.createTable(schema.songLinks);
+              await m.createIndex(schema.songLinksServerSong);
+              await m.createIndex(schema.songLinksLocal);
             },
           ),
         ),

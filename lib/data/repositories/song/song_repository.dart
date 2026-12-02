@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/date.dart';
 import 'package:crossonic/data/repositories/subsonic/models/helpers.dart';
@@ -21,8 +23,15 @@ import 'package:drift/drift.dart';
 class SongRepository {
   final Database _db;
   final FavoritesRepository _favorites;
+  final SongLinkRepository? _linksOverride;
+  late final SongLinkRepository _links =
+      _linksOverride ?? SongLinkRepository(database: _db);
 
-  SongRepository({required this._db, required this._favorites});
+  SongRepository({
+    required this._db,
+    required this._favorites,
+    SongLinkRepository? links,
+  }) : _linksOverride = links;
 
   Song songFromDBModel(SongTableData model) {
     return Song(
@@ -69,6 +78,7 @@ class SongRepository {
     final song = _songFromChildModel(child, serverId);
     await _storeSongsInDB([song]);
     _updateSongFavorites([(id: song.id, starred: child.starred)]);
+    await _linkAdded([child], serverId);
     return song;
   }
 
@@ -83,7 +93,19 @@ class SongRepository {
     _updateSongFavorites(
       children.map((c) => (id: _scoped(c.id, serverId), starred: c.starred)),
     );
+    await _linkAdded(children, serverId);
     return songs;
+  }
+
+  /// Links newly stored server songs to local files. The local surface
+  /// (serverId null, ids `local:`) never links, and neither does the local
+  /// server, so a file is never linked to itself.
+  Future<void> _linkAdded(
+    Iterable<ChildModel> children,
+    String? serverId,
+  ) async {
+    if (serverId == null || serverId == AuthRepository.localServerId) return;
+    await _links.onServerSongsAdded(children.toList(), serverId);
   }
 
   String _scoped(String id, String? serverId) =>

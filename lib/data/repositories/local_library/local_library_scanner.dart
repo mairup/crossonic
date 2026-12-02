@@ -8,7 +8,11 @@
 
 import 'dart:io';
 
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
+import 'package:crossonic/data/repositories/linking/match_key.dart';
+import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
 import 'package:crossonic/data/repositories/local_library/tag_reader.dart';
 import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
@@ -50,6 +54,28 @@ class LocalLibraryScanner {
     this._tagReader = const AudioMetadataTagReader(),
   });
 
+  /// Fills the linking columns of a row indexed before they existed, without
+  /// reading the file again: a missing match key is computed from the row's own
+  /// tags, and a row the sync downloaded gets its exact link row. One-time per
+  /// row, so an upgraded index links on the next scan like a fresh one.
+  Future<void> _backfill(db.LocalSongsTableData row) async {
+    if (row.matchKey == null && row.state == 'indexed') {
+      await SongLinkRepository(database: _database).setMatchKeyOfRow(row);
+    }
+    final serverSongId = row.serverSongId;
+    if (serverSongId == null) return;
+    final serverConfigId = scopeServerId(serverSongId);
+    if (serverConfigId == null ||
+        serverConfigId == AuthRepository.localServerId) {
+      return;
+    }
+    await SongLinkRepository(database: _database).linkExact(
+      localUuid: row.uuid,
+      serverConfigId: serverConfigId,
+      serverSongId: scopeRawId(serverSongId),
+    );
+  }
+
   Future<ScanReport> scan() async {
     final entries = await _source.list();
     Log.debug("local library scan: ${entries.length} audio files found");
@@ -73,6 +99,7 @@ class LocalLibraryScanner {
         if (existing != null &&
             existing.lastModified.millisecondsSinceEpoch ==
                 entry.lastModified.millisecondsSinceEpoch) {
+          await _backfill(existing);
           skipped++;
           continue;
         }
@@ -83,6 +110,15 @@ class LocalLibraryScanner {
           file = await _source.materialize(entry);
           final tags = _tagReader.read(file);
           final hasCover = tags.cover != null;
+          // rekeying happens for the affected row only; a metadata change
+          // rewrites this row's key. The artist fallback mirrors the row's
+          // albumArtist column so both sides of the key stay symmetric.
+          final matchKey = computeMatchKey(
+            artist: tags.artist ?? tags.albumArtist,
+            album: tags.album,
+            title: tags.title,
+            durationMs: tags.durationMs,
+          );
           await _database
               .into(_database.localSongsTable)
               .insertOnConflictUpdate(
@@ -93,6 +129,7 @@ class LocalLibraryScanner {
                   // a rescan must not forget which server song the file was
                   // downloaded from: the sync mapping outlives the tag refresh
                   serverSongId: Value(existing?.serverSongId),
+                  matchKey: Value(matchKey),
                   title: Value(tags.title),
                   artist: Value(tags.artist),
                   artists: Value(tags.artists),
@@ -137,6 +174,7 @@ class LocalLibraryScanner {
                   path: entry.relativePath,
                   contentUri: Value(entry.documentUri),
                   serverSongId: Value(existing?.serverSongId),
+                  matchKey: const Value(null),
                   codec: Value(_codecOf(entry.relativePath)),
                   state: const Value('unreadable'),
                   hasCover: const Value(false),

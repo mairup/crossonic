@@ -13,6 +13,7 @@ import 'package:drift/drift.dart';
 @TableIndex(name: 'local_songs_album', columns: {#album, #albumArtist})
 @TableIndex(name: 'local_songs_artist', columns: {#artist})
 @TableIndex(name: 'local_songs_server_song', columns: {#serverSongId}, unique: true)
+@TableIndex(name: 'local_songs_match_key', columns: {#matchKey})
 class LocalSongsTable extends Table {
   late final uuid = text()();
   late final contentUri = text().nullable()();
@@ -22,6 +23,11 @@ class LocalSongsTable extends Table {
   /// server song -> local file is authoritative and survives a rescan: the
   /// scanner keeps the value when it re-indexes the file at the same path.
   late final serverSongId = text().nullable()();
+
+  /// Normalized match key of (artist, album, title, duration rounded to
+  /// seconds). Maintained by the scanner and used for exactly one indexed
+  /// lookup per server add event.
+  late final matchKey = text().nullable()();
   late final path = text()();
   late final title = text().nullable()();
   late final artist = text().nullable()();

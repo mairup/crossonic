@@ -12,9 +12,13 @@ import 'package:crossonic/data/repositories/local_library/local_tree_source.dart
 import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
 import 'package:crossonic/data/repositories/local_library/tag_writer.dart';
 import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
+import 'package:crossonic/data/repositories/linking/match_key.dart';
+import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/playlist/sync_layout.dart';
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
@@ -134,6 +138,14 @@ class SyncLibraryWriter {
               _folder.storesContentUri ? written.location : null,
             ),
             serverSongId: Value(song.id),
+            matchKey: Value(
+              computeMatchKey(
+                artist: song.displayArtist,
+                album: song.album?.name,
+                title: song.title,
+                durationMs: song.duration?.inMilliseconds,
+              ),
+            ),
             title: Value(song.title),
             artist: Value(song.displayArtist),
             artists: Value(song.artists.map((artist) => artist.name).toList()),
@@ -155,6 +167,17 @@ class SyncLibraryWriter {
             scannedAt: DateTime.now(),
           ),
         );
+    // the download mapping is an exact link; it is written alongside the
+    // serverSongId column so the link table stays the single linking surface
+    final serverConfigId = scopeServerId(song.id);
+    if (serverConfigId != null &&
+        serverConfigId != AuthRepository.localServerId) {
+      await SongLinkRepository(database: _database).linkExact(
+        localUuid: uuid,
+        serverConfigId: serverConfigId,
+        serverSongId: scopeRawId(song.id),
+      );
+    }
   }
 
   /// The container format of the written file: its extension without the dot.
