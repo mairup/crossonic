@@ -20,10 +20,12 @@ class Connection {
   final Uri baseUri;
   final SubsonicAuth auth;
   final bool supportsPost;
+  final String? serverId;
 
   const Connection({
     required this.baseUri,
     required this.auth,
     required this.supportsPost,
+    this.serverId,
   });
 }

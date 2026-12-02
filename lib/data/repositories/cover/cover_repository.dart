@@ -28,7 +28,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
-class CoverRepository extends BaseCacheManager implements LocalCoverStore {
+abstract class LocalCoverReader {
+  Future<Uint8List?> readCoverBytes(String coverId, int size);
+}
+
+class CoverRepository extends BaseCacheManager
+    implements LocalCoverStore, LocalCoverReader {
   final AuthRepository _auth;
   final Database _db;
 
@@ -274,6 +279,16 @@ class CoverRepository extends BaseCacheManager implements LocalCoverStore {
       unawaited(_refreshCover(coverId, key));
     }
     return cached.file;
+  }
+
+  @override
+  Future<Uint8List?> readCoverBytes(String coverId, int size) async {
+    final entry = await _db.managers.coverCacheTable
+        .filter((f) => f.coverId(coverId) & f.size(size))
+        .getSingleOrNull();
+    if (!await cacheFileIsReady(entry)) return null;
+    final file = await cacheFile(coverId, size);
+    return file.readAsBytes();
   }
 
   Future<void> _refreshCover(String coverId, String key) async {

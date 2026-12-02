@@ -73,6 +73,15 @@ class AuthRepository extends ChangeNotifier {
 
   static String _featuresKey(String id) => "server_features_$id";
 
+  static const String localServerId = "local";
+  static final Uri localServerUri = Uri.parse("local://local");
+
+  static ServerFeatures localServerFeatures() => ServerFeatures(
+    isOpenSubsonic: true,
+    isCrossonic: true,
+    loadedExtensions: true,
+  );
+
   ServerConfig? get _activeServer {
     for (final server in _servers) {
       if (server.id == _activeServerId) return server;
@@ -100,11 +109,7 @@ class AuthRepository extends ChangeNotifier {
       ServerConfig.fromJson,
     );
     if (configs == null) {
-      if (!await _migrateLegacyState()) {
-        Log.debug("no auth state found, logging out...");
-        await logout(false);
-        return;
-      }
+      await _migrateLegacyState();
     } else {
       _servers
         ..clear()
@@ -116,11 +121,14 @@ class AuthRepository extends ChangeNotifier {
         if (state != null) _authStates[server.id] = state;
         await _loadFeatures(server.id);
       }
-      if (_servers.isNotEmpty && _activeServerId == null) {
-        _activeServerId = _servers.first.id;
-      } else if (_activeServerId != null && _activeServer == null) {
-        _activeServerId = _servers.isEmpty ? null : _servers.first.id;
-      }
+    }
+
+    await _ensureLocalSource();
+
+    if (_servers.isNotEmpty && _activeServerId == null) {
+      _activeServerId = _firstRealServer().id;
+    } else if (_activeServerId != null && _activeServer == null) {
+      _activeServerId = _servers.isEmpty ? null : _firstRealServer().id;
     }
 
     final active = _activeServer;
@@ -129,13 +137,39 @@ class AuthRepository extends ChangeNotifier {
       await logout(false);
       return;
     }
-    serverFeatures.value = _serverFeatures[active.id] ?? ServerFeatures();
+    serverFeatures.value = active.isLocal
+        ? localServerFeatures()
+        : _serverFeatures[active.id] ?? ServerFeatures();
 
-    await requestLocalNetworkPermissionIfLocal(active.uri);
+    if (!active.isLocal) {
+      await requestLocalNetworkPermissionIfLocal(active.uri);
+    }
 
     notifyListeners();
 
     _refreshServerFeatures();
+  }
+
+  ServerConfig _firstRealServer() {
+    for (final server in _servers) {
+      if (!server.isLocal) return server;
+    }
+    return _servers.first;
+  }
+
+  Future<void> _ensureLocalSource() async {
+    if (_servers.any((server) => server.isLocal)) return;
+    _servers.insert(
+      0,
+      ServerConfig(
+        id: localServerId,
+        label: "Local library",
+        uri: localServerUri,
+        isLocal: true,
+      ),
+    );
+    _serverFeatures[localServerId] = localServerFeatures();
+    await _persistRegistry();
   }
 
   Future<bool> _migrateLegacyState() async {
@@ -293,6 +327,7 @@ class AuthRepository extends ChangeNotifier {
 
   Future<void> removeServer(String id) async {
     Log.debug("removing server $id");
+    if (_servers.any((server) => server.id == id && server.isLocal)) return;
     final index = _servers.indexWhere((s) => s.id == id);
     if (index == -1) return;
 
@@ -337,26 +372,39 @@ class AuthRepository extends ChangeNotifier {
 
   Connection connectionFor(String serverId) {
     final server = _requireServer(serverId);
+    if (server.isLocal) {
+      return Connection(
+        baseUri: server.uri,
+        auth: EmptyAuth(),
+        supportsPost: false,
+        serverId: server.id,
+      );
+    }
     final state = _authStates[serverId];
     if (state == null) throw UnauthenticatedException();
     return Connection(
       baseUri: server.uri,
       auth: state,
       supportsPost: featuresFor(serverId).formPost.contains(1),
+      serverId: serverId,
     );
   }
 
   ServerFeatures featuresFor(String serverId) {
-    _requireServer(serverId);
+    final server = _requireServer(serverId);
+    if (server.isLocal) return localServerFeatures();
     if (serverId == _activeServerId) return serverFeatures.value;
     return _serverFeatures[serverId] ?? ServerFeatures();
   }
 
-  bool isServerAuthenticated(String id) => _authStates.containsKey(id);
+  bool isServerAuthenticated(String id) {
+    if (_servers.any((server) => server.id == id && server.isLocal)) return true;
+    return _authStates.containsKey(id);
+  }
 
   Future<Result<void>> _refreshServerFeatures() async {
     final server = _activeServer;
-    if (server == null) return const Result.ok(null);
+    if (server == null || server.isLocal) return const Result.ok(null);
     final result = await _openSubsonicService.fetchServerInfo(server.uri);
     switch (result) {
       case Err<ServerInfo>():
@@ -498,7 +546,7 @@ class AuthRepository extends ChangeNotifier {
   Future<void> _loadOpenSubsonicExtensions() async {
     final id = _activeServerId;
     final server = _activeServer;
-    if (id == null || server == null) return;
+    if (id == null || server == null || server.isLocal) return;
     Log.debug("loading OpenSubsonic extensions...");
     final Result<Iterable<OpenSubsonicExtensionModel>> result;
     final state = _authStates[id];
@@ -581,7 +629,9 @@ class AuthRepository extends ChangeNotifier {
         "${hex.substring(20)}";
   }
 
-  bool get hasServer => _servers.isNotEmpty;
+  /// A server the user can log into. The local source (#1) is always registered
+  /// and needs no login, so it never counts here.
+  bool get hasServer => _servers.any((server) => !server.isLocal);
 
   bool get isAuthenticated {
     final id = _activeServerId;

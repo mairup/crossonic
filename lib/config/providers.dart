@@ -25,6 +25,8 @@ import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
+import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/local_library/local_subsonic_service.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -40,7 +42,7 @@ import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/data/services/media_integration/android.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
-import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
+import 'package:crossonic/data/services/opensubsonic/composite_subsonic_service.dart';
 import 'package:crossonic/data/services/upnp/upnp_service.dart';
 import 'package:crossonic/system_integration.dart';
 import 'package:crossonic/utils/exit.dart';
@@ -69,9 +71,18 @@ Future<List<SingleChildWidget>> createProviders({
     );
   }
 
-  final subsonicService = SubsonicService();
-
   final keyValueRepository = KeyValueRepository(database: database);
+
+  final localLibrary = LocalLibrarySource(database: database);
+  final localSubsonic = LocalSubsonicService(
+    database: database,
+    library: localLibrary,
+    keyValue: keyValueRepository,
+  );
+  final subsonicService = CompositeSubsonicService(
+    localServerId: AuthRepository.localServerId,
+    local: localSubsonic,
+  );
 
   AuthRepository authRepository;
   try {
@@ -129,6 +140,7 @@ Future<List<SingleChildWidget>> createProviders({
   );
   if (!kIsWeb) {
     await songDownloader.init();
+    localLibrary.folder = songDownloader.syncFolder;
     Log.debug("resuming download tasks from background");
     await bd.FileDownloader().resumeFromBackground();
     Timer(const Duration(seconds: 5), () {
@@ -166,6 +178,7 @@ Future<List<SingleChildWidget>> createProviders({
     subsonicRepository: subsonicRepository,
     database: database,
   );
+  localSubsonic.covers = coverRepository;
 
   final playlistRepository = PlaylistRepository(
     subsonic: subsonicService,
@@ -278,6 +291,7 @@ Future<List<SingleChildWidget>> createProviders({
       ),
     ),
     Provider.value(value: subsonicService),
+    Provider.value(value: localLibrary),
     ChangeNotifierProvider.value(value: authRepository),
     ChangeNotifierProvider.value(value: musicFoldersRepo),
     ChangeNotifierProvider.value(value: favoritesRepository),
