@@ -5,9 +5,9 @@
 #
 # Layout (18 readable + 2 unreadable):
 #   Test Artist/First Album (2019)   01 mp3+cover, 02 ogg, 03 flac, 04 mp3 disc2, 05 corrupt
-#   Test Artist/Second Album (2021)  01 mp3+cover, 02 ogg, 03 flac, 04 opus, 05 m4a+cover
+#   Test Artist/Second Album (2021)  01 mp3+cover+synced .lrc, 02 ogg, 03 flac, 04 opus, 05 m4a+cover
 #   Other Artist/Split Album (2020)  artist=Other Artist albumArtist=Test Artist, all Vorbis
-#   Other Artist/Solo EP (2022)      01 mp3, 02 m4a, 03 opus, 04 broken flac, 05 m4a
+#   Other Artist/Solo EP (2022)      01 mp3+plain .lrc, 02 m4a, 03 opus, 04 broken flac, 05 m4a
 set -euo pipefail
 
 FFMPEG="${FFMPEG:-$HOME/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffmpeg}"
@@ -72,6 +72,18 @@ mk m4a  "$B/Solo EP (2022)/02 - Live.m4a"                "Live"            "$B" 
 mk opus "$B/Solo EP (2022)/03 - Studio.opus"             "Studio"          "$B" "Solo EP"      "$B" 3 1 2022 Pop
 mk m4a  "$B/Solo EP (2022)/05 - Encore.m4a"              "Encore"          "$B" "Solo EP"      "$B" 5 1 2022 Pop
 mk ogg  "$B/Solo EP (2022)/06 - Acoustic.ogg"           "Acoustic"        "$B" "Solo EP"      "$B" 6 1 2022 Pop
+
+# lyric sidecars: one synced (timed), one plain text (untimed)
+mkdir -p "$OUT/$A/Second Album (2021)"
+cat > "$OUT/$A/Second Album (2021)/01 - Alpha.lrc" <<'LRC'
+[00:00.00]Alpha line one
+[00:01.50]Alpha line two
+LRC
+mkdir -p "$OUT/$B/Solo EP (2022)"
+cat > "$OUT/$B/Solo EP (2022)/01 - Solo.lrc" <<'LRC'
+Solo line one
+Solo line two
+LRC
 
 # two files the tag reader must record as unreadable, not crash on
 head -c 200 /dev/urandom > "$OUT/$A/First Album (2019)/05 - Corrupt.mp3"

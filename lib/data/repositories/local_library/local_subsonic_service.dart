@@ -12,7 +12,6 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
-import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
@@ -483,31 +482,28 @@ class LocalSubsonicService extends SubsonicService {
     Map<String, DateTime> starredAlbums,
     DateTime? starred,
   ) {
-    final artistAlbums =
+    final owned =
         albums.entries
             .where((entry) => _albumArtistOf(entry.value.first) == name)
-            .map(
-              (entry) => _albumModel(
-                entry.value,
-                _coverSource(entry.value),
-                starredAlbums[entry.key],
-                withSongs: false,
-              ),
-            )
             .toList()
           ..sort(
-            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+            (a, b) => (a.value.first.album ?? "")
+                .toLowerCase()
+                .compareTo((b.value.first.album ?? "").toLowerCase()),
           );
-    String? cover;
-    for (final row in rows) {
-      if (row.hasCover &&
-          (row.artist == name ||
-              row.artists.contains(name) ||
-              row.albumArtist == name)) {
-        cover = row.uuid;
-        break;
-      }
-    }
+    final artistAlbums = owned
+        .map(
+          (entry) => _albumModel(
+            entry.value,
+            _coverSource(entry.value),
+            starredAlbums[entry.key],
+            withSongs: false,
+          ),
+        )
+        .toList();
+    // the artist cover is the cover of the artist's first album by name: it
+    // matches the album list the artist page shows and is stable across rescans
+    final cover = owned.isEmpty ? null : _coverSource(owned.first.value);
     return ArtistID3Model(
       id: localArtistId(name),
       name: name,
@@ -639,7 +635,10 @@ class LocalSubsonicService extends SubsonicService {
       );
     }
     final coverId = _localScopedId(id);
-    if (covers case final LocalCoverStore store) {
+    // the cover sink is the library's: the scanner writes embedded covers
+    // through the same store, so playlist covers land in one place
+    final store = library.coverStore;
+    if (store != null) {
       await store.putCover(coverId, cover);
     }
     await database.managers.playlistTable
@@ -1142,8 +1141,14 @@ class LocalSubsonicService extends SubsonicService {
   }
 
   @override
-  Future<Result<ScanStatusModel>> getScanStatus(Connection con) async =>
-      Result.ok(await _scanStatus());
+  Future<Result<ScanStatusModel>> getScanStatus(Connection con) async {
+    if (library.scanStart == null) {
+      // the local source indexes itself on the first status read, so a fresh
+      // install with a folder set reports the real library, not an empty one
+      await library.scan();
+    }
+    return Result.ok(await _scanStatus());
+  }
 
   @override
   Future<Result<ArtistsModel>> getArtists(
@@ -1671,6 +1676,36 @@ class LocalSubsonicService extends SubsonicService {
       RandomSongsModel(song: _page(songs, size ?? 10, offset ?? 0).toList()),
     );
   }
+
+  /// Reads a cached cover as raw bytes. Local-only: the base class has no such
+  /// method because real servers hand out a URL instead.
+  Future<Result<Uint8List>> getCoverArt(String coverId, {int? size}) async {
+    final reader = covers;
+    if (reader == null) {
+      return Result.error(
+        SubsonicException(
+          SubsonicErrorCode.notFound,
+          "Unknown cover: $coverId",
+        ),
+      );
+    }
+    final bytes = await reader.readCoverBytes(coverId, size ?? 1024);
+    if (bytes == null) {
+      return Result.error(
+        SubsonicException(
+          SubsonicErrorCode.notFound,
+          "Unknown cover: $coverId",
+        ),
+      );
+    }
+    return Result.ok(bytes);
+  }
+
+  /// The local file of a song: the content URI for a SAF-backed row, the
+  /// absolute path otherwise, null when the index has no such song. Thin alias
+  /// over [LocalLibrarySource.localPathFor], which the player also uses.
+  Future<String?> localPathFor(String scopedSongId) =>
+      library.localPathFor(scopedSongId);
 
   @override
   Future<Result<MusicFoldersModel>> getMusicFolders(Connection con) async {
