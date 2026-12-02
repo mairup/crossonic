@@ -8,6 +8,8 @@
 
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:crossonic/data/repositories/cover/cover_connectivity.dart';
 import 'package:crossonic/data/repositories/cover/cover_image_provider.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:flutter/painting.dart';
@@ -16,6 +18,17 @@ import 'package:mocktail/mocktail.dart';
 
 class MockCoverRepository extends Mock implements CoverRepository {}
 
+/// No connectivity events: the retry bus of these tests never fires.
+class _NoConnectivity implements ConnectivitySource {
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged =>
+      const Stream.empty();
+
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async =>
+      const [ConnectivityResult.none];
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -23,6 +36,9 @@ void main() {
 
   setUp(() {
     repository = MockCoverRepository();
+    when(() => repository.retryBus)
+        .thenReturn(CoverRetryBus(_NoConnectivity()));
+    when(() => repository.persistBytesInRow).thenReturn(false);
     PaintingBinding.instance.imageCache.clear();
   });
 

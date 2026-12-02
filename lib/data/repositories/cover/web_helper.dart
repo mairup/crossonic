@@ -205,6 +205,9 @@ class WebHelper {
         fileFullyWritten: true,
         validTill: validTill,
         fileSizeKB: ((newImage.length) / 1000).floor(),
+        bytes: _coverRepo.persistBytesInRow
+            ? Value(newImage)
+            : const Value.absent(),
       ),
       onConflict: DoUpdate(
         (old) => CoverCacheTableCompanion(
@@ -212,6 +215,9 @@ class WebHelper {
           fileFullyWritten: const Value(true),
           validTill: Value(validTill),
           fileSizeKB: Value(((newImage.length) / 1000).floor()),
+          bytes: _coverRepo.persistBytesInRow
+              ? Value(newImage)
+              : const Value.absent(),
         ),
       ),
     );
@@ -342,11 +348,14 @@ class WebHelper {
 
     bool success = false;
     var receivedBytes = 0;
+    // only web keeps the bytes in the row; do not hold the image twice on native
+    final collected = _coverRepo.persistBytesInRow ? <int>[] : null;
     try {
       final sink = file.openWrite();
       await response.content
           .map((s) {
             receivedBytes += s.length;
+            collected?.addAll(s);
             receivedBytesResultController.add(receivedBytes);
             return s;
           })
@@ -366,6 +375,10 @@ class WebHelper {
             (o) => o(
               fileFullyWritten: const Value(true),
               fileSizeKB: Value((receivedBytes / 1000).floor()),
+              // web has no cache directory across reloads: the row is the cache
+              bytes: collected != null
+                  ? Value(Uint8List.fromList(collected))
+                  : const Value.absent(),
             ),
           );
     }

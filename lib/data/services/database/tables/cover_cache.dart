@@ -16,6 +16,11 @@ class CoverCacheTable extends Table {
   late final validTill = dateTime()();
   late final fileSizeKB = integer()();
 
+  /// The cover bytes, stored in the table only on web, where the table lives in
+  /// IndexedDB and there is no cache directory to write to. Native keeps its
+  /// bytes in cache files and leaves this null.
+  late final bytes = blob().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {coverId, size};
 

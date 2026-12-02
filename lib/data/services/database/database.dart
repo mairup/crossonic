@@ -64,7 +64,7 @@ class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 17;
+  int get schemaVersion => 18;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -183,6 +183,12 @@ class Database extends _$Database {
               await m.createTable(schema.songLinks);
               await m.createIndex(schema.songLinksServerSong);
               await m.createIndex(schema.songLinksLocal);
+            },
+            from17To18: (m, schema) async {
+              // Cover bytes move into the table on web, where the table is the
+              // persistent store. Native keeps bytes in cache files and the
+              // column stays null.
+              await m.addColumn(schema.coverCache, schema.coverCache.bytes);
             },
           ),
         ),

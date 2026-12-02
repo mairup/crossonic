@@ -63,8 +63,14 @@ void main() {
 
   final fs = MemoryFileSystem();
   final key = CoverRepository.getKey("cover", 256);
-  final cachedFile = fs.file("cached");
-  final downloadedFile = fs.file("downloaded");
+  // the repository treats an empty or missing cache file as a dead entry and
+  // fetches again, so a cached file must be a real readable file
+  final cachedFile = fs.file("cached")
+    ..createSync(recursive: true)
+    ..writeAsBytesSync([1, 2, 3]);
+  final downloadedFile = fs.file("downloaded")
+    ..createSync(recursive: true)
+    ..writeAsBytesSync([4, 5, 6]);
 
   late Database db;
   late TestCoverRepository repository;

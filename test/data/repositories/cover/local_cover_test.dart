@@ -82,16 +82,10 @@ void main() {
     return repo;
   }
 
-  /// Writes a cover file and its cache row, as the scanner does.
+  /// Writes a cover row and its file, as the scanner does. The row goes first:
+  /// the repository's startup sweep deletes cache files without a row, and it
+  /// runs concurrently with the test, so a file written first can be swept.
   Future<void> seedCover(String coverId, int size, List<int> bytes) async {
-    final file = File(
-      path.join(
-        cacheDir.path,
-        "${CoverRepository.base64UrlCodec.encode(coverId)}-$size",
-      ),
-    );
-    await file.create(recursive: true);
-    await file.writeAsBytes(bytes);
     final now = DateTime.now();
     await db
         .into(db.coverCacheTable)
@@ -105,6 +99,14 @@ void main() {
             fileSizeKB: bytes.length ~/ 1000,
           ),
         );
+    final file = File(
+      path.join(
+        cacheDir.path,
+        "${CoverRepository.base64UrlCodec.encode(coverId)}-$size",
+      ),
+    );
+    await file.create(recursive: true);
+    await file.writeAsBytes(bytes);
   }
 
   test(

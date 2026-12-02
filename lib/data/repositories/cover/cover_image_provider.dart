@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:ui' as ui;
 
+import 'package:crossonic/data/repositories/cover/cover_connectivity.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
@@ -70,33 +71,23 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
   ) {
     _pruneLoadedKeys();
     (_loadedKeys[coverId] ??= {}).add(key);
-    return MultiFrameImageStreamCompleter(
-      codec: _load(key, decode),
-      scale: 1.0,
-      debugLabel: "cover $coverId@$resolution",
-      informationCollector: () => [
-        DiagnosticsProperty<ImageProvider>("Image provider", this),
-      ],
+    return _CoverImageStreamCompleter(
+      provider: this,
+      decode: decode,
+      bus: _repository.retryBus,
     );
   }
 
-  Future<ui.Codec> _load(
-    CoverImageProvider key,
-    ImageDecoderCallback decode,
-  ) async {
-    try {
-      final file = await _repository.loadCoverFile(coverId, resolution);
-      final buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
-      return await decode(
-        buffer,
-        getTargetSize: targetSize != null ? _decodeSize : null,
-      );
-    } catch (_) {
-      scheduleMicrotask(() {
-        PaintingBinding.instance.imageCache.evict(key);
-      });
-      rethrow;
+  Future<ui.ImmutableBuffer> _loadBuffer() async {
+    if (_repository.persistBytesInRow) {
+      // web has no file to read: the bytes live in the cache row. fromFilePath
+      // is also unavailable outside the VM.
+      final bytes = await _repository.loadCoverBytes(coverId, resolution);
+      if (bytes == null) throw StateError("no cover bytes for $coverId");
+      return ui.ImmutableBuffer.fromUint8List(bytes);
     }
+    final file = await _repository.loadCoverFile(coverId, resolution);
+    return ui.ImmutableBuffer.fromFilePath(file.path);
   }
 
   ui.TargetImageSize _decodeSize(int intrinsicWidth, int intrinsicHeight) {
@@ -125,4 +116,78 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
   @override
   String toString() =>
       "CoverImageProvider($coverId, resolution: $resolution, targetSize: $targetSize)";
+}
+
+// Covers are single-frame and should retry when the network returns, which
+// neither of flutter's stock completers does: OneFrame drops the error
+// listener, MultiFrame has no retry hook.
+class _CoverImageStreamCompleter extends ImageStreamCompleter {
+  final CoverImageProvider _provider;
+  final ImageDecoderCallback _decode;
+  final CoverRetryBus _bus;
+
+  // the image cache key doubles as the bus key, so a registration left behind
+  // by a completer that never got disposed is replaced on the next load
+  late final String _busKey;
+  bool _loading = false;
+
+  _CoverImageStreamCompleter({
+    required CoverImageProvider provider,
+    required ImageDecoderCallback decode,
+    required CoverRetryBus bus,
+  }) : _provider = provider,
+       // ignore: prefer_initializing_formals
+       _decode = decode,
+       // ignore: prefer_initializing_formals
+       _bus = bus {
+    debugLabel = "cover ${provider.coverId}@${provider.resolution}";
+    _busKey = "cover:${provider.hashCode}";
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
+    try {
+      final buffer = await _provider._loadBuffer();
+      final codec = await _decode(
+        buffer,
+        getTargetSize: _provider.targetSize != null
+            ? _provider._decodeSize
+            : null,
+      );
+      try {
+        final frame = await codec.getNextFrame();
+        setImage(
+          ImageInfo(image: frame.image, scale: 1.0, debugLabel: debugLabel),
+        );
+      } finally {
+        codec.dispose();
+      }
+      // only a load that actually succeeded proves the bus entry is stale
+      _bus.unregister(_busKey);
+    } on Object catch (e, st) {
+      // the widget has no listener yet, so report here and let it show its
+      // placeholder; the completer stays so a reconnect can try again
+      reportError(exception: e, stack: st, silent: true);
+      _bus.register(_busKey, _retry);
+      scheduleMicrotask(() {
+        PaintingBinding.instance.imageCache.evict(_provider);
+      });
+    } finally {
+      _loading = false;
+    }
+  }
+
+  void _retry() {
+    // the Image's frame handler clears its last error on a new frame, so no
+    // rebuild is needed to swap the placeholder for the cover
+    _load();
+  }
+
+  @override
+  void onDisposed() {
+    _bus.unregister(_busKey);
+    super.onDisposed();
+  }
 }

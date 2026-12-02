@@ -11,7 +11,6 @@ import 'dart:math';
 
 import 'package:crossonic/data/repositories/cover/cover_image_provider.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
-import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/common/loading_box.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -68,24 +67,16 @@ class CoverArt extends StatelessWidget {
     } else {
       final pixelSize = size * MediaQuery.devicePixelRatioOf(context);
       final resolution = _resolution(pixelSize);
-      final ImageProvider image;
-      if (kIsWeb) {
-        image = NetworkImage(
-          context
-              .read<SubsonicRepository>()
-              .getCoverUri(coverId!, constantSalt: true, size: resolution)
-              .toString(),
-        );
-      } else {
-        image = CoverImageProvider(
-          context.read<CoverRepository>(),
-          coverId: coverId!,
-          resolution: resolution,
-          targetSize: Platform.isAndroid || Platform.isIOS
-              ? pixelSize.ceil()
-              : null,
-        );
-      }
+      // Platform is unsupported on web, and web never needs the decode cap.
+      final targetSize = !kIsWeb && (Platform.isAndroid || Platform.isIOS)
+          ? pixelSize.ceil()
+          : null;
+      final image = CoverImageProvider(
+        context.read<CoverRepository>(),
+        coverId: coverId!,
+        resolution: resolution,
+        targetSize: targetSize,
+      );
       content = _CoverImage(image: image, errorPlaceholder: placeholder);
     }
     return SizedBox.square(

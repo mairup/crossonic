@@ -12,6 +12,7 @@ import 'dart:io' as io;
 import 'dart:math';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/cover/cover_connectivity.dart';
 import 'package:crossonic/data/repositories/cover/cover_image_provider.dart';
 import 'package:crossonic/data/repositories/cover/web_helper.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
@@ -20,10 +21,12 @@ import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:drift/drift.dart';
+import 'package:file/file.dart';
 import 'package:file/local.dart';
+import 'package:file/memory.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_cache_manager/file.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart'
+    hide FileSystem;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -34,8 +37,10 @@ abstract class LocalCoverReader {
 
 /// Supplies cover bytes for cover ids owned by the local library, so browsing
 /// works without any server to fetch them from.
-typedef LocalCoverProvider =
-    Future<Uint8List?> Function(String coverId, int size);
+typedef LocalCoverProvider = Future<Uint8List?> Function(
+  String coverId,
+  int size,
+);
 
 class CoverRepository extends BaseCacheManager
     implements LocalCoverStore, LocalCoverReader {
@@ -45,7 +50,18 @@ class CoverRepository extends BaseCacheManager
   /// The local library's cover bytes, keyed by scoped cover id.
   final LocalCoverProvider? localProvider;
 
+  /// On web there is no cache directory to survive a reload, so the bytes live
+  /// in the row instead. Injectable so a VM test can exercise the web mode.
+  final bool persistBytesInRow;
+
+  /// Every cache file access goes through this, so tests can swap in a memory
+  /// filesystem while production keeps the real one.
+  final FileSystem fs;
+
   late final WebHelper _webHelper;
+
+  /// Re-runs failed cover loads once connectivity returns.
+  late final CoverRetryBus retryBus;
 
   final Map<String, FileInfo> _memCache = {};
 
@@ -58,14 +74,20 @@ class CoverRepository extends BaseCacheManager
     required SubsonicRepository subsonicRepository,
     required Database database,
     this.localProvider,
+    bool? persistBytesInRow,
+    FileSystem? fs,
+    ConnectivitySource? connectivity,
   }) : _auth = authRepository,
-       _db = database {
+       _db = database,
+       persistBytesInRow = persistBytesInRow ?? kIsWeb,
+       fs = fs ?? (kIsWeb ? MemoryFileSystem() : const LocalFileSystem()) {
     _webHelper = WebHelper(
       subsonic: subsonicRepository,
       db: database,
       coverRepo: this,
       localProvider: localProvider,
     );
+    retryBus = CoverRetryBus(connectivity ?? SystemConnectivitySource());
     if (kIsWeb) return;
     _auth.addListener(_onAuthChanged);
     // Both are startup side tasks: a disposed database (app shutdown, test
@@ -119,15 +141,17 @@ class CoverRepository extends BaseCacheManager
 
   @override
   Future<void> emptyCache() async {
-    if (kIsWeb) return;
     Log.debug("clearing cover cache...");
     _cleanupTimer?.cancel();
     _cleanupTimer = null;
     _memCache.clear();
+    // on web the rows are the cache, so they must go as well.
     await _db.managers.coverCacheTable.delete();
-    final cacheDir = await _cacheDir();
-    if (await cacheDir.exists()) {
-      await cacheDir.delete(recursive: true);
+    if (!persistBytesInRow) {
+      final cacheDir = await _cacheDir();
+      if (await cacheDir.exists()) {
+        await cacheDir.delete(recursive: true);
+      }
     }
     imageCache.clear();
     imageCache.clearLiveImages();
@@ -156,13 +180,20 @@ class CoverRepository extends BaseCacheManager
     key = _urlToKey(key);
     Log.trace("loading cover from cache: $key");
 
-    final cachedObj = _memCache[key];
-    if (cachedObj != null && cachedObj.validTill.isAfter(DateTime.now())) {
-      return cachedObj;
-    }
-
     final id = _idFromKey(key);
     final size = _sizeFromKey(key);
+
+    final cachedObj = _memCache[key];
+    if (cachedObj != null && cachedObj.validTill.isAfter(DateTime.now())) {
+      // the OS can delete cache files under memory pressure: a memCache entry
+      // alone is not proof the bytes are still there.
+      if (await _fileReadable(cachedObj.file)) return cachedObj;
+      _memCache.remove(key);
+      await _db.managers.coverCacheTable
+          .filter((f) => f.coverId(id) & f.size(size))
+          .delete();
+      return null;
+    }
 
     final obj = await _db.managers.coverCacheTable
         .filter((f) => f.coverId(id) & f.size(size))
@@ -172,12 +203,13 @@ class CoverRepository extends BaseCacheManager
       Log.trace("cache file not ready, returning null...");
       return null;
     }
-    final info = FileInfo(
-      await cacheFile(id, size),
-      FileSource.Cache,
-      obj!.validTill,
-      key,
-    );
+    final file = await cacheFile(id, size);
+    if (persistBytesInRow && !await file.exists()) {
+      final bytes = obj!.bytes;
+      if (bytes == null) return null;
+      await _writeCacheFile(file, bytes);
+    }
+    final info = FileInfo(file, FileSource.Cache, obj!.validTill, key);
     _memCache[key] = info;
     return info;
   }
@@ -254,7 +286,7 @@ class CoverRepository extends BaseCacheManager
         .filter((f) => f.coverId(id) & f.size(size))
         .delete();
     final file = await cacheFile(id, size);
-    if (file.existsSync()) {
+    if (await file.exists()) {
       await file.delete();
     }
   }
@@ -266,8 +298,7 @@ class CoverRepository extends BaseCacheManager
     int size = 1024,
   }) async {
     final file = await cacheFile(coverId, size);
-    await file.parent.create(recursive: true);
-    await file.writeAsBytes(bytes);
+    await _writeCacheFile(file, bytes);
     final now = DateTime.now();
     await _db
         .into(_db.coverCacheTable)
@@ -279,6 +310,9 @@ class CoverRepository extends BaseCacheManager
             downloadTime: now,
             validTill: now.add(const Duration(days: 3650)),
             fileSizeKB: max(1, bytes.length ~/ 1000),
+            bytes: persistBytesInRow
+                ? Value(Uint8List.fromList(bytes))
+                : const Value.absent(),
           ),
         );
   }
@@ -291,7 +325,10 @@ class CoverRepository extends BaseCacheManager
   Future<File> loadCoverFile(String coverId, int size) async {
     final key = getKey(coverId, size);
     final cached = await getFileFromCache(key);
-    if (cached == null) return (await downloadFile(key)).file;
+    // the row can survive while its file is gone; never hand back a dead handle
+    if (cached == null || !await _fileReadable(cached.file)) {
+      return (await downloadFile(key)).file;
+    }
     if (!cached.validTill.isAfter(DateTime.now())) {
       unawaited(_refreshCover(coverId, key));
     }
@@ -305,7 +342,53 @@ class CoverRepository extends BaseCacheManager
         .getSingleOrNull();
     if (!await cacheFileIsReady(entry)) return null;
     final file = await cacheFile(coverId, size);
-    return file.readAsBytes();
+    try {
+      return await file.readAsBytes();
+    } on Object {
+      return null;
+    }
+  }
+
+  /// The single source of cover bytes used by the image provider: cache first,
+  /// then download. On web the in-memory file handle is empty after a reload,
+  /// so it is hydrated from the row.
+  Future<Uint8List?> loadCoverBytes(String coverId, int size) async {
+    final key = getKey(coverId, size);
+    final cached = await getFileFromCache(key);
+    if (cached != null) {
+      try {
+        return await cached.file.readAsBytes();
+      } on Object {
+        // fall through to the download below
+      }
+      _memCache.remove(key);
+    }
+    try {
+      final info = await downloadFile(key);
+      return await info.file.readAsBytes();
+    } on Object catch (e, st) {
+      Log.debug(
+        "failed to load cover bytes $key",
+        e: SubsonicService.sanitizeText(e.toString()),
+        st: st,
+      );
+      return null;
+    }
+  }
+
+  Future<bool> _fileReadable(File file) async {
+    if (!await file.exists()) return false;
+    try {
+      await file.readAsBytes();
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> _writeCacheFile(File file, List<int> bytes) async {
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes);
   }
 
   Future<void> _refreshCover(String coverId, String key) async {
@@ -362,8 +445,16 @@ class CoverRepository extends BaseCacheManager
     } on Object catch (e) {
       Log.warn("failed to load cached file for $key with error:\n$e");
     }
+    if (cacheFile != null) {
+      // a stale or vanished file must download, but its bytes should still be
+      // sent if the server answers not modified
+      if (!await _fileReadable(cacheFile.file)) {
+        cacheFile = null;
+        _memCache.remove(key);
+      }
+    }
     if (cacheFile == null || cacheFile.validTill.isBefore(DateTime.now())) {
-      _memCache.remove(key);
+      if (cacheFile == null) _memCache.remove(key);
       try {
         Log.trace(
           "cover file for $key does not exist or is no longer valid, downloading latest version...",
@@ -452,7 +543,8 @@ class CoverRepository extends BaseCacheManager
   Future<void> _cleanup() async {
     _cleanupTimer?.cancel();
     _cleanupTimer = null;
-    if (kIsWeb) return;
+    // web has no cache directory to sweep; its rows are the cache.
+    if (persistBytesInRow) return;
     Log.trace("Cleaning cover cache...");
     final startTime = DateTime.now();
     // delete old unfinished files
@@ -613,7 +705,7 @@ class CoverRepository extends BaseCacheManager
   }
 
   void ensureCleanupScheduled() {
-    if (_cleanupTimer != null || kIsWeb) return;
+    if (_cleanupTimer != null || persistBytesInRow) return;
     Log.debug("Scheduling cover cache cleanup in 15 min.");
     _cleanupTimer = Timer(const Duration(minutes: 15), () => _cleanup());
   }
@@ -629,16 +721,17 @@ class CoverRepository extends BaseCacheManager
   @override
   Future<void> dispose() async {
     _auth.removeListener(_onAuthChanged);
+    retryBus.dispose();
   }
 
   String? _cacheDirPath;
 
-  Future<io.Directory> _cacheDir() async {
+  Future<Directory> _cacheDir() async {
     _cacheDirPath ??= path.join(
       (await getApplicationCacheDirectory()).path,
       "covers",
     );
-    return io.Directory(_cacheDirPath!);
+    return fs.directory(_cacheDirPath!);
   }
 
   static final base64UrlCodec = utf8.fuse(base64Url);
@@ -646,17 +739,29 @@ class CoverRepository extends BaseCacheManager
   Future<File> cacheFile(String id, int size) async {
     final dir = await _cacheDir();
     final encodedId = base64UrlCodec.encode(id);
-    return const LocalFileSystem().file(
-      path.join(dir.path, "$encodedId-$size"),
-    );
+    return fs.file(path.join(dir.path, "$encodedId-$size"));
   }
 
   Future<bool> cacheFileIsReady(CoverCacheTableData? obj) async {
     if (obj == null || !obj.fileFullyWritten) return false;
+    if (persistBytesInRow) return obj.bytes != null;
     return cacheFileExists(obj.coverId, obj.size);
   }
 
   Future<bool> cacheFileExists(String coverId, int size) async {
+    if (persistBytesInRow) {
+      final entry = await _db.managers.coverCacheTable
+          .filter((f) => f.coverId(coverId) & f.size(size))
+          .getSingleOrNull();
+      final exists = entry != null && entry.bytes != null;
+      if (!exists) {
+        _memCache.remove(getKey(coverId, size));
+        await _db.managers.coverCacheTable
+            .filter((f) => f.coverId(coverId) & f.size(size))
+            .delete();
+      }
+      return exists;
+    }
     File f = await cacheFile(coverId, size);
     final exists = await f.exists();
     if (!exists) {
