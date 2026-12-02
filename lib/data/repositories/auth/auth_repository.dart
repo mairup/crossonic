@@ -344,8 +344,13 @@ class AuthRepository extends ChangeNotifier {
         _activeServerId = null;
         serverFeatures.value = ServerFeatures();
       } else {
-        _activeServerId = _servers.first.id;
-        serverFeatures.value = await _loadFeatures(_activeServerId!);
+        // the remaining active server is the first one a user can log into;
+        // when none is left the app keeps working on the local library
+        final next = _firstRealServer();
+        _activeServerId = next.id;
+        serverFeatures.value = next.isLocal
+            ? localServerFeatures()
+            : await _loadFeatures(next.id);
       }
     }
 

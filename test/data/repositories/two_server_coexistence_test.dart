@@ -201,6 +201,19 @@ void main() {
     when(
       () => subsonic.getOpenSubsonicExtensions(any()),
     ).thenAnswer((_) async => const Result.ok(<Never>[]));
+    // the local library is registered on every start; this fixture has no
+    // local favorites, so its starred list is empty
+    when(
+      () => subsonic.getStarred2(
+        any(
+          that: predicate<Connection>(
+            (c) => c.serverId == AuthRepository.localServerId,
+          ),
+        ),
+      ),
+    ).thenAnswer(
+      (_) async => Result.ok(Starred2Model(song: [], album: [], artist: [])),
+    );
 
     auth = AuthRepository(
       openSubsonicService: subsonic,

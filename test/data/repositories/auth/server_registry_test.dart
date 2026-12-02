@@ -38,6 +38,9 @@ class InMemoryEncryptedStorage implements EncryptedStorage {
 /// The registry keeps every server's auth state and features under
 /// per-server keys, so adding a server must not touch another server's
 /// login, and removing one must erase only its own persisted state.
+/// The local library is always entry #1, so real-server assertions here work
+/// on the servers a user can log into (see local_source_registry_test.dart
+/// for the local entry's own contract).
 void main() {
   late db.Database database;
   late KeyValueRepository keyValue;
@@ -88,6 +91,10 @@ void main() {
 
   AuthStateToken token() => AuthStateToken(username: "user", password: "pass");
 
+  /// The servers a user registered: the local library entry is excluded.
+  List<String> realIds(AuthRepository repo) =>
+      repo.servers.where((s) => !s.isLocal).map((s) => s.id).toList();
+
   group("legacy migration", () {
     test(
       "moves a single server and its auth/features into the registry",
@@ -107,8 +114,9 @@ void main() {
         final repo = buildRepository();
         await repo.loadState();
 
-        expect(repo.servers, hasLength(1));
-        final server = repo.servers.single;
+        expect(realIds(repo), hasLength(1));
+        expect(repo.servers.first.isLocal, isTrue);
+        final server = repo.servers.firstWhere((s) => !s.isLocal);
         expect(server.uri, Uri.parse(legacyUri));
         expect(server.label, "legacy.example.com");
         expect(repo.activeServerId, server.id);
@@ -126,7 +134,7 @@ void main() {
 
         final reloaded = buildRepository();
         await reloaded.loadState();
-        expect(reloaded.servers, hasLength(1));
+        expect(realIds(reloaded), hasLength(1));
         expect(
           reloaded.isServerAuthenticated(reloaded.activeServerId!),
           isTrue,
@@ -152,7 +160,8 @@ void main() {
         await repo.connect(Uri.parse("https://two.example.com"));
         final secondId = repo.activeServerId!;
 
-        expect(repo.servers, hasLength(2));
+        expect(realIds(repo), hasLength(2));
+        expect(repo.servers.first.isLocal, isTrue);
         expect(secondId, isNot(firstId));
         expect(repo.isServerAuthenticated(firstId), isTrue);
         expect(repo.isServerAuthenticated(secondId), isFalse);
@@ -198,7 +207,7 @@ void main() {
         await repo.connect(Uri.parse("https://two.example.com"));
         await repo.connect(Uri.parse("https://one.example.com"));
 
-        expect(repo.servers, hasLength(2));
+        expect(realIds(repo), hasLength(2));
         expect(repo.activeServerId, firstId);
         expect(repo.isAuthenticated, isTrue);
       },
@@ -223,13 +232,13 @@ void main() {
       await repo.removeServer(secondId);
 
       expect(repo.activeServerId, firstId);
-      expect(repo.servers.map((s) => s.id), [firstId]);
+      expect(realIds(repo), [firstId]);
       expect(repo.isAuthenticated, isTrue);
       expect(await storage.read("auth_state_$secondId"), isNull);
 
       final reloaded = buildRepository();
       await reloaded.loadState();
-      expect(reloaded.servers.map((s) => s.id), [firstId]);
+      expect(realIds(reloaded), [firstId]);
       expect(reloaded.isServerAuthenticated(firstId), isTrue);
       expect(await storage.read("auth_state_$secondId"), isNull);
     });
