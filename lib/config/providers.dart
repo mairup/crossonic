@@ -39,6 +39,7 @@ import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/repositories/themeManager/theme_manager.dart';
+import 'package:crossonic/data/repositories/web_config/web_server_config.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/data/services/media_integration/android.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
@@ -59,6 +60,8 @@ Future<List<SingleChildWidget>> createProviders({
   required MethodChannelService methodChannelService,
   required LogRepository logRepository,
 }) async {
+  final webServerConfig = await loadWebServerConfig();
+
   final database = Database();
 
   await logRepository.enablePersistence(database);
@@ -192,10 +195,8 @@ Future<List<SingleChildWidget>> createProviders({
     database: database,
     // covers of local songs come from the library's own cover store, the same
     // one the scanner writes into
-    localProvider: (coverId, size) => coverRepository.readCoverBytes(
-      coverId,
-      size,
-    ),
+    localProvider: (coverId, size) =>
+        coverRepository.readCoverBytes(coverId, size),
   );
   localSubsonic.covers = coverRepository;
 
@@ -289,6 +290,7 @@ Future<List<SingleChildWidget>> createProviders({
   return [
     Provider.value(value: methodChannelService),
     Provider.value(value: logRepository),
+    Provider<WebServerConfig?>.value(value: webServerConfig),
     Provider.value(value: playbackManager),
     ChangeNotifierProvider(
       create: (context) => ThemeManager(

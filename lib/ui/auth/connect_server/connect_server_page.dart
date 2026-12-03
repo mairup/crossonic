@@ -10,6 +10,7 @@ import 'dart:math';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/web_config/web_server_config.dart';
 import 'package:crossonic/integrate_appimage.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/auth/connect_server/connect_server_viewmodel.dart';
@@ -41,6 +42,7 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
     super.initState();
     viewModel = ConnectServerViewModel(
       authRepository: context.read<AuthRepository>(),
+      webConfig: context.read<WebServerConfig?>(),
     );
     viewModel.connect.addListener(_onResult);
   }
@@ -75,6 +77,13 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
                 builder: (context, constraints) {
                   final cardMode =
                       constraints.maxWidth > 800 && constraints.maxHeight > 570;
+                  PredefinedServer? initialServer;
+                  if (viewModel.serverOptions.isNotEmpty) {
+                    initialServer = viewModel.serverOptions.firstWhere(
+                      (server) => server.uri == viewModel.selectedServer,
+                      orElse: () => viewModel.serverOptions.first,
+                    );
+                  }
                   final currentServerUri =
                       _formKey.currentState?.value["serverUri"];
                   if (_formKey.currentState != null &&
@@ -216,53 +225,86 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
-                                              FormBuilderTextField(
-                                                name: "serverUri",
-                                                //restorationId:
-                                                //    "connect_server_page_serverUri",
-                                                autocorrect: false,
-                                                keyboardType: TextInputType.url,
-                                                decoration: const InputDecoration(
-                                                  labelText: "Server URL",
-                                                  prefixIcon: Icon(Icons.link),
-                                                  suffixIcon: HelpButton(
-                                                    dialogTitle:
-                                                        "What is a server URL?",
-                                                    dialogContentText:
-                                                        "This URL tells Crossonic which server it should connect to. It must point to a Subsonic compatible server.\n\nExample: https://music.example.com",
-                                                  ),
-                                                  border: OutlineInputBorder(),
+                                              if (viewModel.useServerPicker &&
+                                                  viewModel.locked) ...[
+                                                Text(
+                                                  "Server",
+                                                  style: theme
+                                                      .textTheme
+                                                      .labelMedium,
                                                 ),
-                                                validator:
-                                                    FormBuilderValidators.compose([
-                                                      FormBuilderValidators.required(),
-                                                      FormBuilderValidators.url(
-                                                        protocols: [
-                                                          "http",
-                                                          "https",
-                                                        ],
-                                                        requireProtocol: true,
-                                                        requireTld: true,
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  viewModel.serverUrl ?? "",
+                                                  style:
+                                                      theme.textTheme.bodyLarge,
+                                                ),
+                                              ] else if (viewModel
+                                                  .useServerPicker) ...[
+                                                DropdownMenu<PredefinedServer>(
+                                                  initialSelection:
+                                                      initialServer,
+                                                  requestFocusOnTap: false,
+                                                  label: const Text("Server"),
+                                                  enableSearch: false,
+                                                  expandedInsets:
+                                                      EdgeInsets.zero,
+                                                  dropdownMenuEntries: [
+                                                    for (final server
+                                                        in viewModel
+                                                            .serverOptions)
+                                                      DropdownMenuEntry(
+                                                        value: server,
+                                                        label: server.label,
                                                       ),
-                                                    ]),
-                                                onSubmitted: (_) => _submit(),
-                                              ),
-                                              const SizedBox(height: 24),
-                                              ListenableBuilder(
-                                                listenable: viewModel.connect,
-                                                builder: (context, _) =>
-                                                    SubmitButton(
-                                                      onPressed:
-                                                          !viewModel
-                                                              .connect
-                                                              .running
-                                                          ? _submit
-                                                          : null,
-                                                      child: const Text(
-                                                        "Connect",
+                                                  ],
+                                                  onSelected: (server) {
+                                                    if (server == null) return;
+                                                    viewModel.selectServer(
+                                                      server,
+                                                    );
+                                                  },
+                                                ),
+                                                const SizedBox(height: 24),
+                                                _connectButton(),
+                                              ] else ...[
+                                                FormBuilderTextField(
+                                                  name: "serverUri",
+                                                  //restorationId:
+                                                  //    "connect_server_page_serverUri",
+                                                  autocorrect: false,
+                                                  keyboardType:
+                                                      TextInputType.url,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText: "Server URL",
+                                                        prefixIcon: Icon(
+                                                          Icons.link,
+                                                        ),
+                                                        suffixIcon: HelpButton(
+                                                          dialogTitle: "What is a server URL?",
+                                                          dialogContentText: "This URL tells Crossonic which server it should connect to. It must point to a Subsonic compatible server.\n\nExample: https://music.example.com",
+                                                        ),
+                                                        border:
+                                                            OutlineInputBorder(),
                                                       ),
-                                                    ),
-                                              ),
+                                                  validator:
+                                                      FormBuilderValidators.compose([
+                                                        FormBuilderValidators.required(),
+                                                        FormBuilderValidators.url(
+                                                          protocols: [
+                                                            "http",
+                                                            "https",
+                                                          ],
+                                                          requireProtocol: true,
+                                                          requireTld: true,
+                                                        ),
+                                                      ]),
+                                                  onSubmitted: (_) => _submit(),
+                                                ),
+                                                const SizedBox(height: 24),
+                                                _connectButton(),
+                                              ],
                                             ],
                                           ),
                                         ),
@@ -286,8 +328,27 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
     );
   }
 
+  Widget _connectButton() {
+    return ListenableBuilder(
+      listenable: viewModel.connect,
+      builder: (context, _) => SubmitButton(
+        onPressed: !viewModel.connect.running ? _submit : null,
+        child: const Text("Connect"),
+      ),
+    );
+  }
+
   Future<void> _submit() async {
-    if (_formKey.currentState == null || viewModel.connect.running) {
+    if (viewModel.connect.running) {
+      return;
+    }
+    if (viewModel.useServerPicker) {
+      final uri = viewModel.selectedServer;
+      if (uri == null) return;
+      await viewModel.connect.execute(uri);
+      return;
+    }
+    if (_formKey.currentState == null) {
       return;
     }
     if (!_formKey.currentState!.saveAndValidate()) {

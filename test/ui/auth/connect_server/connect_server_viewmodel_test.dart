@@ -1,4 +1,5 @@
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/web_config/web_server_config.dart';
 import 'package:crossonic/ui/auth/connect_server/connect_server_viewmodel.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +20,9 @@ void main() {
 
   ConnectServerViewModel buildViewModel() =>
       ConnectServerViewModel(authRepository: auth);
+
+  ConnectServerViewModel buildConfigured(WebServerConfig config) =>
+      ConnectServerViewModel(authRepository: auth, webConfig: config);
 
   group('connect', () {
     test('completes successfully when the repository connects', () async {
@@ -82,21 +86,106 @@ void main() {
       expect(captured.path, isEmpty);
     });
 
-    test('preserves scheme, host and port while normalizing the path',
-        () async {
+    test(
+      'preserves scheme, host and port while normalizing the path',
+      () async {
+        when(() => auth.connect(any()))
+            .thenAnswer((_) async => const Result.ok(null));
+        final vm = buildViewModel();
+
+        await vm.connect.execute(
+          Uri.parse('https://music.example.com:8080/sub/'),
+        );
+
+        final captured =
+            verify(() => auth.connect(captureAny())).captured.single as Uri;
+        expect(captured.scheme, 'https');
+        expect(captured.host, 'music.example.com');
+        expect(captured.port, 8080);
+        expect(captured.path, '/sub');
+      },
+    );
+  });
+
+  group('with a web config', () {
+    WebServerConfig twoServers() => WebServerConfig(
+      servers: [
+        PredefinedServer(url: 'https://one.example.com', label: 'One'),
+        PredefinedServer(
+          url: 'https://two.example.com',
+          label: 'Two',
+          isDefault: true,
+        ),
+      ],
+    );
+
+    test('useServerPicker is true', () {
+      final vm = buildConfigured(twoServers());
+
+      expect(vm.useServerPicker, isTrue);
+      expect(vm.locked, isFalse);
+      expect(vm.serverOptions.length, 2);
+    });
+
+    test('selectedServer preselects the default', () {
+      final vm = buildConfigured(twoServers());
+
+      expect(vm.selectedServer, Uri.parse('https://two.example.com'));
+      expect(vm.serverUrl, 'https://two.example.com');
+    });
+
+    test('does not use the base-URL prefill', () {
+      final vm = buildConfigured(twoServers());
+
+      expect(vm.serverUrl, isNot(serverUrlFromBase(Uri.base)));
+    });
+
+    test('selectServer updates the selection', () {
+      final vm = buildConfigured(twoServers());
+
+      vm.selectServer(vm.serverOptions.first);
+
+      expect(vm.selectedServer, Uri.parse('https://one.example.com'));
+      expect(vm.serverUrl, 'https://one.example.com');
+    });
+
+    test('lock auto-connects the default server', () async {
+      when(() => auth.connect(any()))
+          .thenAnswer((_) async => const Result.ok(null));
+      final config = WebServerConfig(
+        servers: [
+          PredefinedServer(url: 'https://one.example.com', label: 'One'),
+          PredefinedServer(
+            url: 'https://two.example.com',
+            label: 'Two',
+            isDefault: true,
+          ),
+        ],
+        lock: true,
+      );
+
+      final vm = buildConfigured(config);
+      expect(vm.locked, isTrue);
+      // the execute is fired in the constructor; let its future settle
+      await Future<void>.delayed(Duration.zero);
+
+      final captured =
+          verify(() => auth.connect(captureAny())).captured.single as Uri;
+      expect(captured, Uri.parse('https://two.example.com'));
+      expect(vm.connect.completed, isTrue);
+    });
+
+    test('with no config useServerPicker is false and connect works', () async {
       when(() => auth.connect(any()))
           .thenAnswer((_) async => const Result.ok(null));
       final vm = buildViewModel();
 
-      await vm.connect
-          .execute(Uri.parse('https://music.example.com:8080/sub/'));
+      expect(vm.useServerPicker, isFalse);
+      expect(vm.locked, isFalse);
+      expect(vm.serverOptions, isEmpty);
 
-      final captured =
-          verify(() => auth.connect(captureAny())).captured.single as Uri;
-      expect(captured.scheme, 'https');
-      expect(captured.host, 'music.example.com');
-      expect(captured.port, 8080);
-      expect(captured.path, '/sub');
+      await vm.connect.execute(Uri.parse('https://music.example.com'));
+      expect(vm.connect.completed, isTrue);
     });
   });
 
@@ -108,23 +197,27 @@ void main() {
       );
     });
 
-    test('strips a share-link tail so a deep link does not fold into the URL',
-        () {
-      expect(
-        serverUrlFromBase(Uri.parse('https://music.example.com/release/abc')),
-        'https://music.example.com',
-      );
-      expect(
-        serverUrlFromBase(Uri.parse('https://music.example.com/song/12%2F34')),
-        'https://music.example.com',
-      );
-      expect(
-        serverUrlFromBase(
-          Uri.parse('https://music.example.com/playlist/create'),
-        ),
-        'https://music.example.com',
-      );
-    });
+    test(
+      'strips a share-link tail so a deep link does not fold into the URL',
+      () {
+        expect(
+          serverUrlFromBase(Uri.parse('https://music.example.com/release/abc')),
+          'https://music.example.com',
+        );
+        expect(
+          serverUrlFromBase(
+            Uri.parse('https://music.example.com/song/12%2F34'),
+          ),
+          'https://music.example.com',
+        );
+        expect(
+          serverUrlFromBase(
+            Uri.parse('https://music.example.com/playlist/create'),
+          ),
+          'https://music.example.com',
+        );
+      },
+    );
 
     test('keeps a deployment prefix under a subpath', () {
       expect(

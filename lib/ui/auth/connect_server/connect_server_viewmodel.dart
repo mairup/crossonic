@@ -8,6 +8,7 @@
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/web_config/web_server_config.dart';
 import 'package:crossonic/utils/command.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
@@ -20,15 +21,38 @@ class InvalidServerException extends AppException {
 
 class ConnectServerViewModel extends ChangeNotifier {
   final AuthRepository _authRepository;
+  final WebServerConfig? _webConfig;
 
   late final Command1<void, Uri> connect;
 
   String? _serverUrl;
   String? get serverUrl => _serverUrl;
 
-  ConnectServerViewModel({required this._authRepository}) {
+  bool get useServerPicker => _webConfig != null;
+  bool get locked => _webConfig?.lock ?? false;
+  List<PredefinedServer> get serverOptions => _webConfig?.servers ?? [];
+  Uri? get selectedServer => _serverUrl == null ? null : Uri.parse(_serverUrl!);
+
+  ConnectServerViewModel({
+    required this._authRepository,
+    WebServerConfig? webConfig,
+    // ignore: prefer_initializing_formals
+  }) : _webConfig = webConfig {
     connect = Command1(_connect);
-    tryCurrentUrlOnWeb();
+    final config = _webConfig;
+    if (config != null && config.servers.isNotEmpty) {
+      _serverUrl = config.defaultServer.url;
+      if (config.lock) {
+        connect.execute(config.defaultServer.uri);
+      }
+    } else {
+      tryCurrentUrlOnWeb();
+    }
+  }
+
+  void selectServer(PredefinedServer server) {
+    _serverUrl = server.url;
+    notifyListeners();
   }
 
   Future<void> tryCurrentUrlOnWeb() async {
@@ -81,7 +105,8 @@ class ConnectServerViewModel extends ChangeNotifier {
 String serverUrlFromBase(Uri base) {
   const shareRoots = {'release', 'artist', 'playlist', 'song'};
   final segments = base.pathSegments.where((s) => s.isNotEmpty).toList();
-  final cut = segments.length >= 2 && shareRoots.contains(segments[segments.length - 2])
+  final cut =
+      segments.length >= 2 && shareRoots.contains(segments[segments.length - 2])
       ? segments.length - 2
       : segments.length;
   final path = '/${segments.take(cut).join('/')}';
