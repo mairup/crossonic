@@ -32,10 +32,11 @@ const localFolderImageNames = [
   'folder.png',
 ];
 
-/// Whether [name] is a standalone album cover image.
+/// Whether [name] (a file name or a folder-relative path) is a standalone
+/// album cover image.
 bool isLocalFolderImage(String name) {
-  final lower = name.toLowerCase();
-  return localFolderImageNames.contains(lower);
+  final base = p.posix.basename(name.replaceAll('\\', '/')).toLowerCase();
+  return localFolderImageNames.contains(base);
 }
 
 /// A single audio file discovered by a [LocalTreeSource].
