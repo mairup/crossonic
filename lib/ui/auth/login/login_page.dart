@@ -11,12 +11,15 @@ import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/integrate_appimage.dart';
 import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/routing/router.gr.dart';
+import 'package:crossonic/ui/auth/login/dom_login_form_host.dart';
+import 'package:crossonic/ui/auth/login/dom_login_form_spec.dart';
 import 'package:crossonic/ui/auth/login/login_viewmodel.dart';
 import 'package:crossonic/ui/common/buttons.dart';
 import 'package:crossonic/ui/common/form_page_body.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_form_builder/flutter_form_builder.dart';
 import 'package:form_builder_validators/form_builder_validators.dart';
@@ -53,6 +56,15 @@ class _LoginPageState extends State<LoginPage> with RestorationMixin {
     super.dispose();
   }
 
+  bool get _domForm =>
+      shouldUseDomLoginForm(isWeb: kIsWeb, authType: _authType.value);
+
+  void _domSubmit(String username, String password) {
+    viewModel.login.execute(
+      domLoginData(username: username, password: password),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return IntegrateAppImage(
@@ -76,9 +88,8 @@ class _LoginPageState extends State<LoginPage> with RestorationMixin {
                 children: [
                   Text(
                     "Server:",
-                    style: Theme.of(context).textTheme.labelLarge!.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: Theme.of(context).textTheme.labelLarge!
+                        .copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(width: 8),
                   Text(viewModel.serverURL),
@@ -114,59 +125,63 @@ class _LoginPageState extends State<LoginPage> with RestorationMixin {
                     _authType.value = value ?? viewModel.supportedAuthTypes[0];
                   }),
                 ),
-              if (_authType.value != AuthType.apiKey)
-                FormBuilderTextField(
-                  key: const ValueKey("username"),
-                  name: "username",
-                  //restorationId: "login_page_username",
-                  decoration: const InputDecoration(
-                    labelText: "Username",
-                    prefixIcon: Icon(Icons.person),
-                    border: OutlineInputBorder(),
+              if (_domForm)
+                DomLoginFormHost(onSubmit: _domSubmit)
+              else ...[
+                if (_authType.value != AuthType.apiKey)
+                  FormBuilderTextField(
+                    key: const ValueKey("username"),
+                    name: "username",
+                    //restorationId: "login_page_username",
+                    decoration: const InputDecoration(
+                      labelText: "Username",
+                      prefixIcon: Icon(Icons.person),
+                      border: OutlineInputBorder(),
+                    ),
+                    autofillHints: const [AutofillHints.username],
+                    validator: FormBuilderValidators.required(),
                   ),
-                  autofillHints: const [AutofillHints.username],
-                  validator: FormBuilderValidators.required(),
-                ),
-              if (_authType.value != AuthType.apiKey)
-                FormBuilderTextField(
-                  key: const ValueKey("password"),
-                  name: "password",
-                  //restorationId: "login_page_password",
-                  decoration: const InputDecoration(
-                    labelText: "Password",
-                    prefixIcon: Icon(Icons.link),
-                    border: OutlineInputBorder(),
+                if (_authType.value != AuthType.apiKey)
+                  FormBuilderTextField(
+                    key: const ValueKey("password"),
+                    name: "password",
+                    //restorationId: "login_page_password",
+                    decoration: const InputDecoration(
+                      labelText: "Password",
+                      prefixIcon: Icon(Icons.link),
+                      border: OutlineInputBorder(),
+                    ),
+                    obscureText: true,
+                    autofillHints: const [AutofillHints.password],
+                    validator: FormBuilderValidators.required(),
+                    onSubmitted: (_) => _submit(),
                   ),
-                  obscureText: true,
-                  autofillHints: const [AutofillHints.password],
-                  validator: FormBuilderValidators.required(),
-                  onSubmitted: (_) => _submit(),
-                ),
-              if (_authType.value == AuthType.apiKey)
-                FormBuilderTextField(
-                  key: const ValueKey("apiKey"),
-                  name: "apiKey",
-                  //restorationId: "login_page_apiKey",
-                  decoration: const InputDecoration(
-                    labelText: "API Key",
-                    prefixIcon: Icon(Icons.key),
-                    border: OutlineInputBorder(),
+                if (_authType.value == AuthType.apiKey)
+                  FormBuilderTextField(
+                    key: const ValueKey("apiKey"),
+                    name: "apiKey",
+                    //restorationId: "login_page_apiKey",
+                    decoration: const InputDecoration(
+                      labelText: "API Key",
+                      prefixIcon: Icon(Icons.key),
+                      border: OutlineInputBorder(),
+                    ),
+                    autofillHints: const [AutofillHints.password],
+                    validator: FormBuilderValidators.required(),
+                    obscureText: true,
+                    onSubmitted: (_) => _submit(),
                   ),
-                  autofillHints: const [AutofillHints.password],
-                  validator: FormBuilderValidators.required(),
-                  obscureText: true,
-                  onSubmitted: (_) => _submit(),
-                ),
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: ListenableBuilder(
-                  listenable: viewModel.login,
-                  builder: (context, _) => SubmitButton(
-                    onPressed: !viewModel.login.running ? _submit : null,
-                    child: const Text("Sign in"),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: ListenableBuilder(
+                    listenable: viewModel.login,
+                    builder: (context, _) => SubmitButton(
+                      onPressed: !viewModel.login.running ? _submit : null,
+                      child: const Text("Sign in"),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
