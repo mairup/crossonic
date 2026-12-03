@@ -62,15 +62,21 @@ class LogRepository {
 
   Future<void> _flushMessage(LogMessage msg) async {
     try {
-      await _db!.managers.logMessageTable.create(
-        (o) => o(
-          time: msg.time,
-          sessionStartTime: msg.sessionStartTime,
-          message: msg.message,
-          level: msg.level,
-          tag: msg.tag,
-          exception: Value(msg.exception),
-          stackTrace: msg.stackTrace ?? "",
+      // drift resolves the connection from the current zone: a log written
+      // inside one of the app's database transactions would otherwise run on
+      // that transaction's executor, and the write would fail once it closes.
+      // Persisted logs are their own write, never part of a caller's work.
+      await Zone.root.run(
+        () => _db!.managers.logMessageTable.create(
+          (o) => o(
+            time: msg.time,
+            sessionStartTime: msg.sessionStartTime,
+            message: msg.message,
+            level: msg.level,
+            tag: msg.tag,
+            exception: Value(msg.exception),
+            stackTrace: msg.stackTrace ?? "",
+          ),
         ),
       );
     } catch (e, st) {
@@ -110,16 +116,20 @@ class LogRepository {
     final buffer = _buffer;
     _buffer = DoubleLinkedQueue();
     try {
-      await _db!.managers.logMessageTable.bulkCreate(
-        (o) => buffer.map(
-          (e) => o(
-            tag: e.tag,
-            level: e.level,
-            message: e.message,
-            sessionStartTime: e.sessionStartTime,
-            time: e.time,
-            stackTrace: e.stackTrace ?? "",
-            exception: Value(e.exception),
+      // The debounce timer can be created inside a transaction, so the flush
+      // must not inherit that zone (see _flushMessage).
+      await Zone.root.run(
+        () => _db!.managers.logMessageTable.bulkCreate(
+          (o) => buffer.map(
+            (e) => o(
+              tag: e.tag,
+              level: e.level,
+              message: e.message,
+              sessionStartTime: e.sessionStartTime,
+              time: e.time,
+              stackTrace: e.stackTrace ?? "",
+              exception: Value(e.exception),
+            ),
           ),
         ),
       );
