@@ -9,6 +9,7 @@
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -222,4 +223,19 @@ class SafSyncFolder implements SyncFolderTarget {
     await saf.copyDocumentToFile(sourceDocUri: location, destPath: file.path);
     return MaterializedSyncFile(file: file, temporary: true);
   }
+}
+
+/// Resolves the [SyncFolderTarget] for a stored folder setting, or null when
+/// the folder cannot be written on this platform (web, or an iOS bookmark
+/// the app cannot open as a folder).
+SyncFolderTarget? syncFolderTargetFor(
+  String? folder, {
+  SyncFolderSafClient? saf,
+}) {
+  if (folder == null || folder.isEmpty || kIsWeb) return null;
+  if (folder.startsWith('content://')) {
+    return SafSyncFolder(saf ?? MethodChannelSyncFolderSaf(), folder);
+  }
+  if (folder.startsWith('urlbookmark://')) return null;
+  return FileSystemSyncFolder(folder);
 }

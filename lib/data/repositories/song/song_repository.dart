@@ -33,46 +33,7 @@ class SongRepository {
     SongLinkRepository? links,
   }) : _linksOverride = links;
 
-  Song songFromDBModel(SongTableData model) {
-    return Song(
-      id: model.id,
-      coverId: model.coverId,
-      title: model.title,
-      displayArtist: model.displayArtist,
-      artists: model.artists.map((a) => (id: a.id, name: a.name)),
-      album: model.albumId != null
-          ? (id: model.albumId!, name: model.albumName!)
-          : null,
-      genres: model.genres,
-      duration: model.durationMs != null
-          ? Duration(milliseconds: model.durationMs!)
-          : null,
-      bpm: model.bpm,
-      trackNr: model.trackNr,
-      discNr: model.discNr,
-      trackGain: model.trackGain,
-      albumGain: model.albumGain,
-      fallbackGain: model.fallbackGain,
-      originalDate: model.originalDate != null
-          ? Date(
-              year: model.originalDate!.year,
-              month: model.originalDate!.month,
-              day: model.originalDate!.day,
-            )
-          : null,
-      releaseDate: model.releaseDate != null
-          ? Date(
-              year: model.releaseDate!.year,
-              month: model.releaseDate!.month,
-              day: model.releaseDate!.day,
-            )
-          : null,
-      contentType: model.contentType,
-      sampleRate: model.sampleRate,
-      bitRate: model.bitRate,
-      bitDepth: model.bitDepth,
-    );
-  }
+  Song songFromDBModel(SongTableData model) => songFromDbRow(model);
 
   Future<Song> songFromChildModel(ChildModel child, {String? serverId}) async {
     final song = _songFromChildModel(child, serverId);
@@ -286,4 +247,48 @@ class SongRepository {
       suffix: child.suffix,
     );
   }
+}
+
+/// Builds the [Song] model from a cached `song_table` row, without a server
+/// request: any code path that already has the metadata cached (the download
+/// sync, the layout writer, the migrator) must not ask the server again.
+Song songFromDbRow(SongTableData model) {
+  return Song(
+    id: model.id,
+    coverId: model.coverId,
+    title: model.title,
+    displayArtist: model.displayArtist,
+    artists: model.artists.map((a) => (id: a.id, name: a.name)),
+    album: model.albumId != null
+        ? (id: model.albumId!, name: model.albumName!)
+        : null,
+    genres: model.genres,
+    duration: model.durationMs != null
+        ? Duration(milliseconds: model.durationMs!)
+        : null,
+    bpm: model.bpm,
+    trackNr: model.trackNr,
+    discNr: model.discNr,
+    trackGain: model.trackGain,
+    albumGain: model.albumGain,
+    fallbackGain: model.fallbackGain,
+    originalDate: model.originalDate != null
+        ? Date(
+            year: model.originalDate!.year,
+            month: model.originalDate!.month,
+            day: model.originalDate!.day,
+          )
+        : null,
+    releaseDate: model.releaseDate != null
+        ? Date(
+            year: model.releaseDate!.year,
+            month: model.releaseDate!.month,
+            day: model.releaseDate!.day,
+          )
+        : null,
+    contentType: model.contentType,
+    sampleRate: model.sampleRate,
+    bitRate: model.bitRate,
+    bitDepth: model.bitDepth,
+  );
 }

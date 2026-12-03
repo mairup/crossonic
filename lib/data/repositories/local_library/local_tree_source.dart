@@ -64,11 +64,25 @@ class FileSystemTreeSource implements LocalTreeSource {
     )) {
       if (entity is! File) continue;
       final name = p.basename(entity.path);
+      // A real music folder is not a clean library: .directory, .DS_Store and
+      // thumbnail caches are hidden dotfiles, and following into a hidden
+      // folder would index whatever else lives there.
+      final relativePath = p
+          .relative(entity.path, from: root)
+          .replaceAll(p.separator, '/');
+      if (relativePath.split('/').any((segment) => segment.startsWith('.'))) {
+        continue;
+      }
+      // The writer copies through a sibling `.tmp` file; a leftover one is a
+      // half-written transfer, not a song.
+      if (name.toLowerCase().endsWith('.tmp')) continue;
       if (!isLocalAudioFile(name)) continue;
       final stat = await entity.stat();
       entries.add(
         LocalTreeEntry(
-          relativePath: p.relative(entity.path, from: root),
+          // One form for every platform: the stored path, local_songs.path and
+          // the sync layout all speak forward slashes.
+          relativePath: relativePath,
           documentUri: null,
           lastModified: stat.modified,
           size: stat.size,
@@ -81,7 +95,7 @@ class FileSystemTreeSource implements LocalTreeSource {
 
   @override
   Future<File> materialize(LocalTreeEntry entry) async {
-    return File(p.join(root, entry.relativePath));
+    return File(p.join(root, p.joinAll(entry.relativePath.split('/'))));
   }
 }
 

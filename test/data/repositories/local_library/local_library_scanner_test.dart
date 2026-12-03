@@ -483,6 +483,48 @@ void main() {
     expect(otherArtist.albumCount, 2);
   });
 
+  test(
+    'FileSystemTreeSource skips hidden entries and half-written files',
+    () async {
+      final folder = Directory(p.join(temp.path, 'plain'));
+      await File(p.join(folder.path, 'Artist', 'Album', '01 - Song.mp3'))
+          .create(recursive: true);
+      await File(p.join(folder.path, 'Artist', 'Album', 'cover.jpg')).create();
+      await File(p.join(folder.path, '.hidden', 'secret.mp3'))
+          .create(recursive: true);
+      await File(p.join(folder.path, 'Artist', '.DS_Store')).create();
+      await File(p.join(folder.path, 'Artist', 'Album', '01 - Song.mp3.tmp'))
+          .create();
+
+      final source = FileSystemTreeSource(folder.path);
+      final entries = await source.list();
+
+      expect(entries, hasLength(1));
+      final entry = entries.single;
+      expect(
+        entry.relativePath,
+        'Artist/Album/01 - Song.mp3',
+        reason: 'one forward-slash form on every platform',
+      );
+      expect(entry.isTemporary, isFalse);
+      // the real file, not a temp copy
+      expect(
+        (await source.materialize(entry)).path,
+        File(p.join(folder.path, 'Artist', 'Album', '01 - Song.mp3')).path,
+      );
+      expect(
+        entries.map((e) => e.relativePath),
+        isNot(contains('.hidden/secret.mp3')),
+      );
+    },
+  );
+
+  test('a missing root yields an empty list', () async {
+    final source = FileSystemTreeSource(p.join(temp.path, 'does-not-exist'));
+
+    expect(await source.list(), isEmpty);
+  });
+
   test('treeSourceFor resolves the source for a stored folder', () {
     expect(treeSourceFor(null), isNull);
     expect(
