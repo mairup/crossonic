@@ -23,6 +23,12 @@ final _windowsReservedFlatName = RegExp(
   caseSensitive: false,
 );
 
+/// A flat name Windows reserves as a DOS device, with or without an extension.
+/// The sync layout reads the same rule, so a name the download refuses is
+/// never used as a folder component either.
+bool isWindowsReservedName(String name) =>
+    _windowsReservedFlatName.hasMatch(name);
+
 /// Longest base name kept, so a long tag cannot produce an unusable file name.
 const _maxBaseLength = 120;
 
@@ -39,7 +45,7 @@ String safeFlatFilename(String songId) {
   final buffer = StringBuffer();
   final units = songId.codeUnits;
   final isDotOnly = songId == '.' || songId == '..';
-  final isReserved = _windowsReservedFlatName.hasMatch(songId);
+  final isReserved = isWindowsReservedName(songId);
   for (var i = 0; i < units.length; i++) {
     final code = units[i];
     final isLast = i == units.length - 1;

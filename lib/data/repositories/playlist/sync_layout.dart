@@ -22,7 +22,19 @@ const _knownSuffixes = {'mp3', 'flac', 'ogg', 'opus', 'm4a'};
 
 /// One path component, sanitized by the same rule a saved download uses
 /// ([sanitizeFileName]), so both surfaces agree on the name.
-String sanitizeSyncComponent(String value) => sanitizeFileName(value);
+///
+/// Returns an empty string when the value names nothing a folder can be built
+/// from: an empty name, `.` or `..` (a dot-dot component moves the path out
+/// of the album directory, and out of the sync folder at the root), or a
+/// reserved DOS device name, which Windows refuses to create. The layout
+/// builders already replace an empty component with a fallback, so the
+/// guarantee lives in one place.
+String sanitizeSyncComponent(String value) {
+  final name = sanitizeFileName(value);
+  if (name == '.' || name == '..') return '';
+  if (isWindowsReservedName(name)) return '';
+  return name;
+}
 
 /// The two-digit track number used in a file name. Values at or above 100
 /// keep all of their digits.

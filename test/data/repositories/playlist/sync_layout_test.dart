@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/sync_layout.dart';
 import 'package:crossonic/data/repositories/subsonic/models/date.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -129,6 +130,105 @@ void main() {
         suffix: 'mp3',
       );
       expect(syncRelativePath(song), 'Artist/Album/04 - abcd.mp3');
+    });
+
+    test('a dot artist falls back to the display artist', () {
+      final song = makeSong(
+        displayArtist: 'Real Artist',
+        artists: const [(id: 'ar1', name: '.')],
+        album: (id: 'a1', name: 'Album'),
+        trackNr: 1,
+        suffix: 'mp3',
+      );
+      expect(syncRelativePath(song), 'Real Artist/Album/01 - Title.mp3');
+    });
+
+    test('a dot-dot album becomes Unknown Album', () {
+      final song = makeSong(
+        album: (id: 'a1', name: '..'),
+        trackNr: 2,
+        suffix: 'mp3',
+      );
+      expect(syncRelativePath(song), 'Artist/Unknown Album/02 - Title.mp3');
+    });
+
+    test('reserved artist and album names fall back', () {
+      for (final reserved in [
+        'CON',
+        'PRN',
+        'AUX',
+        'NUL',
+        'COM1',
+        'COM9',
+        'con',
+      ]) {
+        final artistSong = makeSong(
+          displayArtist: 'Real Artist',
+          artists: [(id: 'ar1', name: reserved)],
+          album: (id: 'a1', name: 'Album'),
+          trackNr: 3,
+          suffix: 'mp3',
+        );
+        expect(
+          syncRelativePath(artistSong),
+          'Real Artist/Album/03 - Title.mp3',
+          reason: reserved,
+        );
+        final albumSong = makeSong(
+          album: (id: 'a1', name: reserved),
+          trackNr: 3,
+          suffix: 'mp3',
+        );
+        expect(
+          syncRelativePath(albumSong),
+          'Artist/Unknown Album/03 - Title.mp3',
+          reason: reserved,
+        );
+      }
+    });
+
+    test('a reserved title falls back to the id', () {
+      final song = makeSong(
+        id: 'song42',
+        title: 'AUX',
+        album: (id: 'a1', name: 'Album'),
+        trackNr: 4,
+        suffix: 'mp3',
+      );
+      expect(syncRelativePath(song), 'Artist/Album/04 - song42.mp3');
+    });
+
+    test('no component is empty, dot, dot-dot, or reserved', () {
+      final songs = [
+        makeSong(
+          displayArtist: '',
+          artists: const [(id: 'ar1', name: '.')],
+          album: (id: 'a1', name: '..'),
+          title: 'NUL',
+          trackNr: 1,
+          suffix: 'mp3',
+        ),
+        makeSong(
+          displayArtist: 'COM3',
+          artists: const [(id: 'ar1', name: 'CON')],
+          album: (id: 'a1', name: '.'),
+          title: '..',
+          discNr: 2,
+          trackNr: 5,
+          suffix: 'mp3',
+        ),
+        makeSong(id: '', title: '.', album: null, trackNr: 9, suffix: 'mp3'),
+      ];
+      for (final song in songs) {
+        final components = syncRelativePath(song).split('/');
+        expect(components.length, greaterThan(2));
+        for (final component in components) {
+          expect(component, isNotEmpty);
+          expect(component, isNot('.'));
+          expect(component, isNot('..'));
+          expect(isWindowsReservedName(component), isFalse, reason: component);
+        }
+      }
     });
 
     test('uses the first album artist over the display artist', () {
@@ -256,6 +356,29 @@ void main() {
 
     test('collapses whitespace runs and trims', () {
       expect(sanitizeSyncComponent('  A   B  '), 'A B');
+    });
+
+    test('reports dot, dot-dot, and reserved names as unusable', () {
+      for (final value in [
+        '.',
+        '..',
+        'CON',
+        'PRN',
+        'AUX',
+        'NUL',
+        'COM1',
+        'COM9',
+        'con',
+        'nul.',
+      ]) {
+        expect(sanitizeSyncComponent(value), '', reason: value);
+      }
+    });
+
+    test('keeps names that only contain a reserved word', () {
+      expect(sanitizeSyncComponent('CONCERT'), 'CONCERT');
+      expect(sanitizeSyncComponent('AUX 2000'), 'AUX 2000');
+      expect(sanitizeSyncComponent('A.B'), 'A.B');
     });
   });
 
