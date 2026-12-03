@@ -278,6 +278,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
   String? _dir;
 
+  /// Supplies server cover bytes for the album cover writer. Attached after
+  /// construction by the provider wiring, because the CoverRepository is
+  /// created after this object.
+  CoverBytesLoader? coverBytes;
+
   bool get _isSafFolder => _dir != null && isSafTreeUri(_dir!);
 
   /// Whether the sync folder is a plain filesystem folder the app reads and
@@ -1546,6 +1551,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       final written = await SyncLibraryWriter(
         database: _db,
         folder: target,
+        coverBytes: coverBytes,
       ).writeSong(song, flat, extension: detectAudioExtension(flat));
       if (await flat.exists()) await flat.delete();
       _layoutPaths[id] = written.relativePath;

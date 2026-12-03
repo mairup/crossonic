@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
 import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
+import 'package:crossonic/data/repositories/local_library/tag_reader.dart';
 import 'package:crossonic/data/repositories/local_library/tag_writer.dart';
 import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
 import 'package:crossonic/data/repositories/linking/match_key.dart';
@@ -20,8 +21,28 @@ import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+
+/// The name of the standalone cover a synced album directory carries, so other
+/// players in the same folder find the art without reading the tags.
+const syncAlbumCoverFileName = 'cover.jpg';
+
+/// Supplies cover bytes for a cover id (the server's cover, or a local file's
+/// embedded art). Returns null when no art is available.
+typedef CoverBytesLoader = Future<List<int>?> Function(String coverId);
+
+/// [bytes] as JPEG: a JPEG source is kept verbatim, anything else is decoded
+/// and re-encoded (an undecodable payload is returned unchanged, so a cover is
+/// never lost to a codec the app cannot read).
+List<int> syncAlbumCoverJpeg(List<int> bytes) {
+  if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) return bytes;
+  final image = img.decodeImage(Uint8List.fromList(bytes));
+  if (image == null) return bytes;
+  return img.encodeJpg(image, quality: 90);
+}
 
 /// Where a written song landed.
 class SyncWriteResult {
@@ -53,12 +74,16 @@ class SyncLibraryWriter {
     required this._database,
     required this._folder,
     this._tagWriter = const EmbeddingMetadataWriter(),
+    this._coverBytes,
+    this._tagReader = const AudioMetadataTagReader(),
     String Function()? newUuid,
   }) : _newUuid = newUuid ?? uuidV4;
 
   final db.Database _database;
   final SyncFolderTarget _folder;
   final MetadataWriter _tagWriter;
+  final CoverBytesLoader? _coverBytes;
+  final TagReader _tagReader;
   final String Function() _newUuid;
 
   /// Embeds [song]'s tags into [source] and writes it to the layout path.
@@ -85,6 +110,15 @@ class SyncLibraryWriter {
         existingLocation: existing?.contentUri,
       );
       await _upsert(uuid, song, relativePath, written, extension);
+      try {
+        await _writeAlbumCover(song, source);
+      } catch (e, st) {
+        Log.debug(
+          "could not write the album cover for ${song.id}",
+          e: e,
+          st: st,
+        );
+      }
       Log.debug(
         "sync wrote ${song.id} to '${written.relativePath}' (uuid $uuid)",
       );
@@ -180,6 +214,69 @@ class SyncLibraryWriter {
     }
   }
 
+  /// Writes the album directory's single `cover.jpg`, from the server cover of
+  /// [song] or the embedded art of [source]. A cover this app never wrote is
+  /// the user's own and is left alone; identical art is not rewritten.
+  Future<void> _writeAlbumCover(Song song, File source) async {
+    final directory = syncDirectoryFor(song);
+    final relativePath = '$directory/$syncAlbumCoverFileName';
+    List<int>? bytes;
+    if (song.coverId.isNotEmpty && _coverBytes != null) {
+      try {
+        bytes = await _coverBytes(song.coverId);
+      } catch (_) {
+        // a failed fetch falls through to the file's own art
+      }
+    }
+    if (bytes == null || bytes.isEmpty) {
+      try {
+        bytes = _tagReader.read(source).cover;
+      } catch (_) {
+        // an unreadable file has no art to add
+      }
+    }
+    if (bytes == null || bytes.isEmpty) return;
+
+    final hash = sha256.convert(bytes).toString();
+    final row = await (_database.select(
+      _database.syncAlbumCoversTable,
+    )..where((t) => t.directory.equals(directory))).getSingleOrNull();
+    if (row != null && row.coverHash == hash) return;
+
+    final existing = await _folder.fileAt(relativePath);
+    // a cover without an ownership row is the user's own: never replace it
+    if (existing != null && row == null) return;
+
+    final temporary = File(
+      '${source.path}.crossonic-cover-'
+      '${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      await temporary.writeAsBytes(syncAlbumCoverJpeg(bytes));
+      await _folder.writeFile(
+        relativePath,
+        temporary,
+        existingLocation: existing?.location,
+      );
+    } finally {
+      if (await temporary.exists()) {
+        try {
+          await temporary.delete();
+        } catch (_) {}
+      }
+    }
+    await _database
+        .into(_database.syncAlbumCoversTable)
+        .insertOnConflictUpdate(
+          db.SyncAlbumCoversTableCompanion.insert(
+            directory: directory,
+            coverHash: hash,
+            updatedAt: DateTime.now(),
+          ),
+        );
+    Log.debug("wrote the album cover for '$directory'");
+  }
+
   /// The container format of the written file: its extension without the dot.
   String? _codecOf(String relativePath, String? extension) {
     final candidate = extension ?? p.posix.extension(relativePath);
@@ -210,12 +307,14 @@ class SyncLibraryMigrator {
     required this._database,
     required this._folder,
     this._tagWriter = const EmbeddingMetadataWriter(),
+    this.coverBytes,
     required this.resolveSong,
   });
 
   final db.Database _database;
   final SyncFolderTarget _folder;
   final MetadataWriter _tagWriter;
+  final CoverBytesLoader? coverBytes;
   final Future<Song?> Function(String songId) resolveSong;
 
   /// Migrates the legacy files of [songIds].
@@ -238,6 +337,7 @@ class SyncLibraryMigrator {
       database: _database,
       folder: _folder,
       tagWriter: _tagWriter,
+      coverBytes: coverBytes,
     );
 
     var migrated = 0;

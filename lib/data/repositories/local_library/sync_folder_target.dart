@@ -67,6 +67,10 @@ abstract class SyncFolderTarget {
   /// Every file under the folder root, recursively.
   Future<List<SyncFolderFile>> listFiles();
 
+  /// The file at [relativePath], or null when nothing is there. A targeted
+  /// lookup, unlike [listFiles], so a single write does not need a full walk.
+  Future<SyncFolderFile?> fileAt(String relativePath);
+
   /// Deletes the file at [location].
   Future<void> delete(String location);
 
@@ -133,6 +137,19 @@ class FileSystemSyncFolder implements SyncFolderTarget {
       );
     }
     return files;
+  }
+
+  @override
+  Future<SyncFolderFile?> fileAt(String relativePath) async {
+    final file = File(p.join(root, p.joinAll(relativePath.split('/'))));
+    if (!await file.exists()) return null;
+    final stat = await file.stat();
+    return SyncFolderFile(
+      relativePath: relativePath,
+      location: file.path,
+      lastModified: stat.modified,
+      size: stat.size,
+    );
   }
 
   @override
@@ -204,6 +221,21 @@ class SafSyncFolder implements SyncFolderTarget {
           ),
         )
         .toList();
+  }
+
+  @override
+  Future<SyncFolderFile?> fileAt(String relativePath) async {
+    final entries = await saf.listTree(treeUri);
+    for (final entry in entries) {
+      if (entry.relativePath != relativePath) continue;
+      return SyncFolderFile(
+        relativePath: relativePath,
+        location: entry.documentUri,
+        lastModified: entry.lastModified,
+        size: entry.size,
+      );
+    }
+    return null;
   }
 
   @override

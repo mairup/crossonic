@@ -199,6 +199,10 @@ Future<List<SingleChildWidget>> createProviders({
         coverRepository.readCoverBytes(coverId, size),
   );
   localSubsonic.covers = coverRepository;
+  // folder art: the sync layout writer writes the album's server cover into
+  // the album directory as cover.jpg, so the art lives with the music
+  songDownloader.coverBytes = (coverId) =>
+      coverRepository.loadCoverBytes(coverId, 1024);
 
   final playlistRepository = PlaylistRepository(
     subsonic: subsonicService,
