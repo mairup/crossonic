@@ -161,7 +161,7 @@ void main() {
       }
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
-    MainPage.homeRefresh?.call();
+    await MainPage.homeViewModel?.refreshAll();
     await tester.pump(const Duration(milliseconds: 500));
     // diagnostic: what the home page actually renders
     final visible = [
