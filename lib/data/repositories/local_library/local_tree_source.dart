@@ -23,6 +23,21 @@ bool isLocalAudioFile(String name) {
   return localAudioExtensions.contains(name.substring(dot + 1).toLowerCase());
 }
 
+/// Standalone album cover names a music folder may carry, in the order a
+/// directory with several of them is resolved.
+const localFolderImageNames = [
+  'cover.jpg',
+  'folder.jpg',
+  'cover.png',
+  'folder.png',
+];
+
+/// Whether [name] is a standalone album cover image.
+bool isLocalFolderImage(String name) {
+  final lower = name.toLowerCase();
+  return localFolderImageNames.contains(lower);
+}
+
 /// A single audio file discovered by a [LocalTreeSource].
 class LocalTreeEntry {
   final String relativePath;
@@ -44,6 +59,11 @@ class LocalTreeEntry {
 abstract class LocalTreeSource {
   Future<List<LocalTreeEntry>> list();
 
+  /// Every standalone album cover image under the root (see
+  /// [localFolderImageNames]), so the scanner can attach art to a track that
+  /// carries none of its own.
+  Future<List<LocalTreeEntry>> listFolderImages();
+
   Future<File> materialize(LocalTreeEntry entry);
 }
 
@@ -55,6 +75,22 @@ class FileSystemTreeSource implements LocalTreeSource {
 
   @override
   Future<List<LocalTreeEntry>> list() async {
+    final entries = await _files();
+    return entries
+        .where((entry) => isLocalAudioFile(entry.relativePath))
+        .toList();
+  }
+
+  @override
+  Future<List<LocalTreeEntry>> listFolderImages() async {
+    final entries = await _files();
+    return entries
+        .where((entry) => isLocalFolderImage(entry.relativePath))
+        .toList();
+  }
+
+  /// Every file under the root, before any audio/cover filter is applied.
+  Future<List<LocalTreeEntry>> _files() async {
     final directory = Directory(root);
     if (!await directory.exists()) return const [];
     final entries = <LocalTreeEntry>[];
@@ -76,7 +112,6 @@ class FileSystemTreeSource implements LocalTreeSource {
       // The writer copies through a sibling `.tmp` file; a leftover one is a
       // half-written transfer, not a song.
       if (name.toLowerCase().endsWith('.tmp')) continue;
-      if (!isLocalAudioFile(name)) continue;
       final stat = await entity.stat();
       entries.add(
         LocalTreeEntry(
@@ -121,6 +156,23 @@ class SafTreeSource implements LocalTreeSource {
     final entries = await _saf.listTree(treeUri);
     return entries
         .where((entry) => isLocalAudioFile(entry.relativePath))
+        .map(
+          (entry) => LocalTreeEntry(
+            relativePath: entry.relativePath,
+            documentUri: entry.documentUri,
+            lastModified: entry.lastModified,
+            size: entry.size,
+            isTemporary: true,
+          ),
+        )
+        .toList();
+  }
+
+  @override
+  Future<List<LocalTreeEntry>> listFolderImages() async {
+    final entries = await _saf.listTree(treeUri);
+    return entries
+        .where((entry) => isLocalFolderImage(entry.relativePath))
         .map(
           (entry) => LocalTreeEntry(
             relativePath: entry.relativePath,
