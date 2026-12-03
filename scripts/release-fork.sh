@@ -299,10 +299,26 @@ preflight() {
 }
 preflight
 
+# The pipeline tree owns no branch and no session work, so any tracked-file
+# change in it is the previous gate's build residue: pub get rewrites
+# pubspec.lock, a build rewrites the generated plugin registrants. The 2026-12-03
+# run proved what that residue costs: the post-deploy checkout of origin/main
+# died on those files, and the next run aborted at the dirty-tree guard. The
+# pipeline discards its own residue before moving HEAD. The guard below stays for
+# the shared clone: a coding session's uncommitted files must never be silently
+# discarded, and a linked worktree is exactly the tree the pipeline owns.
+sync_head() { # $1 = ref to move HEAD to
+  git checkout -- . 2>/dev/null
+  git checkout -q --detach "$1"
+}
+
 cd "$REPO" || { log "FATAL: no $REPO"; exit 1; }
 # This clone is a dedicated pipeline worktree checked out detached: it owns no
 # branch, so the sync below moves HEAD commit by commit without ever touching a
 # branch a coding session has checked out, and there is no branch to restore on exit.
+if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
+  git checkout -- .
+fi
 if ! git diff --quiet || ! git diff --cached --quiet; then
   log "FATAL: dirty working tree — aborting"
   notify "⚠️ crossonic release pipeline aborted: dirty working tree in $REPO"
@@ -602,7 +618,7 @@ PY
 }
 
 deploy_dev_web() { # dev: crossonic.mairup.space (crossonic-dev container :4535)
-  git checkout -q --detach origin/dev || { log "FATAL: sync to origin/dev failed"; return 1; }
+  sync_head origin/dev || { log "FATAL: sync to origin/dev failed"; return 1; }
   gate "$APP_HOST_DEV" || return 1
   VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: //')
   deploy_web_to "$DEV_DEPLOY" "$DEV_SHA" "https://crossonic.mairup.space/" last_dev dev "podman-compose@crossonic-dev.service" 4535 "$APP_HOST_DEV"
@@ -856,7 +872,7 @@ publish_app() {
 
 [ "$NEED_DEV" -eq 1 ] && { deploy_dev_web || exit 1; }
 
-git checkout -q --detach origin/main || { log "FATAL: sync to origin/main failed"; exit 1; }
+sync_head origin/main || { log "FATAL: sync to origin/main failed"; exit 1; }
 VER=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: //')
 
 if [ "$NEED_WEB" -eq 1 ]; then
@@ -886,7 +902,7 @@ if [ "$NEED_DEV_BETA" -eq 1 ]; then
   # has not necessarily prepared (the release path left it on main): a fault in
   # the dev channel — a broken linux build, a failed upload — must never keep a
   # production release from being deployed and published.
-  git checkout -q --detach origin/dev || { log "FATAL: sync to origin/dev failed"; exit 1; }
+  sync_head origin/dev || { log "FATAL: sync to origin/dev failed"; exit 1; }
   gate "$APP_HOST_DEV" || exit 1
   publish_dev_beta || exit 1
 fi
