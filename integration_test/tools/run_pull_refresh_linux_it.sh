@@ -22,9 +22,13 @@ DISPLAY_NUM="${CROSSONIC_TEST_DISPLAY:-:97}"
 
 cd "$REPO" || exit 1
 
-# a leftover app instance makes the new one exit (single-instance plugin)
-APP_PAT="x64/debug/bundle/Cr""ossonic"
+# a leftover instance of THIS binary makes the new one exit (single-instance
+# plugin keys on /tmp/<binary>.pid); another card's run is a different binary
+# name and must not be touched
+BINARY_NAME="${CROSSONIC_TEST_BINARY:-Crossonic}"
+APP_PAT="x64/debug/bundle/${BINARY_NAME}\$"
 for p in $(pgrep -f "$APP_PAT" || true); do kill "$p" 2>/dev/null || true; done
+rm -f "/tmp/${BINARY_NAME}.pid" "/tmp/${BINARY_NAME}.pid.lock"
 sleep 1
 
 mkdir -p "$RUNS"
@@ -65,8 +69,21 @@ fi
 
 echo "commit=$(git rev-parse --short HEAD) music=$MUSIC display=$DISPLAY_NUM"
 
+# a bare Xvfb has no window manager, so the GTK window stays unmapped and the
+# test binding never gets a rendered surface: map it while the test runs
+MAPPER_PYTHON="${PYTHON:-/usr/bin/python3}"
+if "$MAPPER_PYTHON" -c 'import Xlib' 2>/dev/null; then
+  "$MAPPER_PYTHON" "$REPO/integration_test/tools/map_app_windows.py" \
+    "$DISPLAY_NUM" > "$RUNS/mapper.log" 2>&1 &
+  MAPPER_PID=$!
+else
+  echo "no python-xlib: the app window will stay unmapped" >&2
+  MAPPER_PID=
+fi
+
 flutter test --no-pub integration_test/pull_refresh_linux_test.dart -d linux
 rc=$?
+if [ -n "$MAPPER_PID" ]; then kill "$MAPPER_PID" 2>/dev/null || true; fi
 
 echo "test_rc=$rc"
 echo "=== evidence ==="

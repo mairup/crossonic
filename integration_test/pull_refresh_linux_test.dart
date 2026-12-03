@@ -13,6 +13,8 @@ import 'package:crossonic/data/repositories/local_library/local_library_source.d
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/main.dart' as app;
+import 'package:crossonic/ui/auth/login/login_page.dart';
+import 'package:crossonic/ui/common/buttons.dart';
 import 'package:crossonic/ui/home/home_page.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
 import 'package:crossonic/ui/main/main_page.dart';
@@ -110,8 +112,9 @@ void main() {
 
       // 1. Sign in to the real server: the home sections need one. The app
       // opens on home with no server (the local source is registry entry #1),
-      // so the registration is done through the repository calls the login
-      // pages make; the pages themselves are covered by their own tests.
+      // so the server is registered through the repository call the connect
+      // page ends in; the guard then shows the login page, which is driven
+      // through its own fields.
       final server = _optionalEnv(
         'CROSSONIC_TEST_SERVER',
         'https://crossonic.mairup.space',
@@ -135,9 +138,35 @@ void main() {
       final connected = await auth.connect(Uri.parse(server));
       _record('CONNECT $server -> $connected');
       expect(connected is Ok, true, reason: 'the server must register');
-      final signedIn = await auth.loginUsernamePassword(user, pass);
-      _record('LOGIN -> $signedIn');
-      expect(signedIn is Ok, true, reason: 'the server login must succeed');
+
+      // the auth guard replaces the whole stack with the login page once a
+      // server is registered and not signed in, so the login goes through that
+      // page, exactly as a user does it
+      expect(
+        await waitFor(() => find.byType(LoginPage).evaluate().isNotEmpty),
+        true,
+        reason: 'the login page must appear once the server is registered',
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('username')), user);
+      await tester.enterText(find.byKey(const ValueKey('password')), pass);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(SubmitButton, 'Sign in'));
+      await tester.pumpAndSettle();
+
+      expect(
+        await waitFor(() => auth.isAuthenticated, seconds: 60),
+        true,
+        reason: 'the server login must succeed',
+      );
+      expect(
+        await waitFor(
+          () => find.byType(MainPage).evaluate().isNotEmpty,
+          seconds: 60,
+        ),
+        true,
+        reason: 'the main shell must come back after signing in',
+      );
 
       final mainCtx = tester.element(find.byType(MainPage));
       final downloader = Provider.of<SongDownloader>(mainCtx, listen: false);
@@ -190,14 +219,21 @@ void main() {
         reason: 'the configured folder must be indexed before the gesture',
       );
 
-      // 3. Home renders the server's sections, so the gesture has some.
-      await tester.tap(find.text('Home'));
-      await pump();
-      expect(
-        await waitFor(() => find.byType(HomePage).evaluate().isNotEmpty),
-        true,
-        reason: 'the home page must be open',
+      // 3. Home renders the server's sections, so the gesture has some. The
+      // app shell rebuilds when the server becomes active, so give the home
+      // tab a moment to come back before giving up on it.
+      final homeOpen = await waitFor(
+        () => find.byType(HomePage).evaluate().isNotEmpty,
+        seconds: 60,
       );
+      if (!homeOpen) {
+        final pages = tester.allWidgets
+            .map((w) => w.runtimeType.toString())
+            .where((name) => name.endsWith("Page"))
+            .toSet();
+        _record('SCREEN no home page; page widgets: $pages');
+      }
+      expect(homeOpen, true, reason: 'the home page must be open');
       final home = Provider.of<HomeViewModel>(
         tester.element(find.byType(HomePage)),
         listen: false,
@@ -225,15 +261,27 @@ void main() {
         true,
         reason: 'the home page must render its refreshable scroll view',
       );
-      await tester.drag(scroll.first, const Offset(0, 400), touchSlopY: 0);
-      await pump();
+      // a real pull: one pointer down, a series of moves with frames between
+      // them (the live binding renders between moves, which one synthetic drag
+      // does not), release, and the indicator's settle frames
+      final rect = tester.getRect(scroll.first);
+      final gesture = await tester.startGesture(
+        Offset(rect.center.dx, rect.top + 100),
+      );
+      await tester.pump();
+      for (var i = 0; i < 12; i++) {
+        await gesture.moveBy(const Offset(0, 40));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
 
       final refreshed = await waitFor(
         () => home.lastRefreshReport != null && !home.refreshing,
         seconds: 120,
       );
       final report = home.lastRefreshReport;
-      await sub.cancel();
       _record('GESTURE done=$refreshed sections=${report?.sections} '
         'local-indexed=${report?.local?.indexed} '
         'local-updated=${report?.local?.updated} '
@@ -330,6 +378,7 @@ void main() {
         reason: 'a resume with no folder change must not reload the home',
       );
 
+      await sub.cancel();
       _record('DONE pull-to-refresh proof green');
     },
   );
