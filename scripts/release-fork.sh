@@ -375,13 +375,18 @@ gate() { # $1 = app host config the build and the tests are configured with
   log "gate passed"
 }
 
-build_web_zip() { # $1 = app host config file
+build_web_zip() { # $1 = app host config file, $2 = served server picker config
   local hostfile=$1
+  local servers=${2:-config/web_servers.dev.json}
   # APP_HOST_FILE is what android/app/build.gradle reads for the intent
   # filter; --dart-define-from-file is what lib/utils/app_host.dart reads.
   # One file, both sides.
   export APP_HOST_FILE="$hostfile"
   $FLUTTER build web --wasm --dart-define-from-file "$hostfile" >/dev/null || { log "FATAL: web build failed"; notify "⚠️ crossonic pipeline: web build failed"; return 1; }
+  # The picker is per deployment: the dev client offers the dev host, the prod
+  # client its own. web/config.json in the repo is only the fallback a manual
+  # build ships; the pipeline writes the right one into the bundle.
+  cp "$servers" build/web/config.json || { log "FATAL: could not place $servers into build/web"; return 1; }
   ( cd build/web && python3 -m zipfile -c "$STATE/Crossonic-$VER-web.zip" . )
   # checksum lines must carry the bare filename: the file is verified with
   # sha256sum -c on mai-ai, where the local absolute path does not exist
@@ -508,7 +513,10 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
     notify "⚠️ crossonic pipeline: $label deploy target does not match the app host config"
     return 1
   fi
-  build_web_zip "$hostfile" || return 1
+  # the picker config follows the deployment: prod offers its own host only
+  local servers=config/web_servers.dev.json
+  [ "$hostfile" = "$APP_HOST_PROD" ] && servers=config/web_servers.prod.json
+  build_web_zip "$hostfile" "$servers" || return 1
   if [ "$DRY" -eq 1 ]; then log "DRY: $label web $VER built, not deployed"; return 0; fi
   scp -q "$STATE/Crossonic-$VER-web.zip" "$STATE/Crossonic-$VER-SHA256SUMS.txt" "$DEPLOY_HOST:$rdir/"
   # -n as in bust_bootstrap: keep ssh from eating the piped script on stdin
@@ -804,7 +812,7 @@ publish_app() {
     done
   fi
 
-  [ -f "$STATE/Crossonic-$VER-web.zip" ] || build_web_zip "$APP_HOST_PROD" || return 1
+  [ -f "$STATE/Crossonic-$VER-web.zip" ] || build_web_zip "$APP_HOST_PROD" config/web_servers.prod.json || return 1
   if [ "$DRY" -eq 1 ]; then log "DRY: release $tag not published"; return 0; fi
   source "$FORGEJO_ENV"
   # forgejo.env exports FORGEJO_TOKEN. An earlier revision of this script read

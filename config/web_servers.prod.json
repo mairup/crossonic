@@ -1,0 +1,10 @@
+{
+  "servers": [
+    {
+      "url": "https://music.mairup.space",
+      "label": "Music",
+      "default": true
+    }
+  ],
+  "lock": false
+}

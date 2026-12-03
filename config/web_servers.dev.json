@@ -1,0 +1,10 @@
+{
+  "servers": [
+    {
+      "url": "https://crossonic.mairup.space",
+      "label": "Crossonic Dev",
+      "default": true
+    }
+  ],
+  "lock": false
+}
