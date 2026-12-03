@@ -12,6 +12,7 @@ import 'dart:collection';
 import 'package:crossonic/data/repositories/logger/log_message.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 
 import 'log.dart';
@@ -54,11 +55,23 @@ class LogRepository {
 
     _buffer.add(msg);
 
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(_bufferDebounceDuration, () async {
-      await _flushBuffer();
-    });
+    _scheduleFlush();
   }
+
+  void _scheduleFlush() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Zone.root.run(
+      () => Timer(_bufferDebounceDuration, () async {
+        await _flushBuffer();
+      }),
+    );
+  }
+
+  @visibleForTesting
+  Future<void> flushForTesting() => _flushBuffer();
+
+  @visibleForTesting
+  List<LogMessage> get bufferedForTesting => _buffer.toList();
 
   Future<void> _flushMessage(LogMessage msg) async {
     try {
@@ -98,6 +111,9 @@ class LogRepository {
           time: DateTime.now(),
         ),
       );
+      if (_db != null) {
+        _scheduleFlush();
+      }
     }
   }
 
@@ -115,6 +131,7 @@ class LogRepository {
 
     final buffer = _buffer;
     _buffer = DoubleLinkedQueue();
+    var failed = false;
     try {
       // The debounce timer can be created inside a transaction, so the flush
       // must not inherit that zone (see _flushMessage).
@@ -134,7 +151,11 @@ class LogRepository {
         ),
       );
     } catch (e, st) {
-      _buffer = buffer;
+      failed = true;
+      final combined = DoubleLinkedQueue<LogMessage>()
+        ..addAll(buffer)
+        ..addAll(_buffer);
+      _buffer = combined;
       Log.logWithoutPersistence(
         Level.error,
         "failed to flush log messages",
@@ -143,7 +164,7 @@ class LogRepository {
       );
       _buffer.add(
         LogMessage(
-          sessionStartTime: _buffer.last.sessionStartTime,
+          sessionStartTime: buffer.last.sessionStartTime,
           message: "failed to flush log messages",
           level: Level.error,
           exception: e.toString(),
@@ -154,6 +175,13 @@ class LogRepository {
       );
     } finally {
       _flushing = false;
+      if (_buffer.isNotEmpty && _db != null) {
+        if (failed) {
+          _scheduleFlush();
+        } else if (!(_debounceTimer?.isActive ?? false)) {
+          unawaited(_flushBuffer());
+        }
+      }
     }
   }
 

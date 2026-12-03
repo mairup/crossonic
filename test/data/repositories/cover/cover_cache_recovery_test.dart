@@ -11,22 +11,39 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/cover/cover_connectivity.dart';
 import 'package:crossonic/data/repositories/cover/cover_image_provider.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:file/memory.dart';
 import 'package:file/local.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart' hide FileSystem;
+import 'package:flutter/services.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart'
+    hide FileSystem;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 
-class MockAuthRepository extends Mock implements AuthRepository {}
+class MockAuthRepository extends Mock implements AuthRepository {
+  final List<VoidCallback> _listeners = [];
+
+  @override
+  void addListener(VoidCallback listener) => _listeners.add(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => _listeners.remove(listener);
+
+  void fireAuthChanged() {
+    for (final listener in List<VoidCallback>.of(_listeners)) {
+      listener();
+    }
+  }
+}
 
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
@@ -41,8 +58,9 @@ class FakeConnectivity implements ConnectivitySource {
       _controller.stream;
 
   @override
-  Future<List<ConnectivityResult>> checkConnectivity() async =>
-      const [ConnectivityResult.none];
+  Future<List<ConnectivityResult>> checkConnectivity() async => const [
+    ConnectivityResult.none,
+  ];
 
   void emit(List<ConnectivityResult> result) => _controller.add(result);
 }
@@ -82,7 +100,7 @@ class TestRepo extends CoverRepository {
     final now = DateTime.now();
     await db
         .into(db.coverCacheTable)
-        .insert(
+        .insertOnConflictUpdate(
           CoverCacheTableCompanion.insert(
             coverId: parts[0],
             size: size,
@@ -148,7 +166,7 @@ void main() {
   // run before the assertions, and before tearDown closes the database
   Future<void> settle() => Future.delayed(const Duration(milliseconds: 100));
 
-  TestRepo startRepo({required bool web}) {
+  TestRepo startRepo({required bool web, bool overrideDir = true}) {
     final repo = TestRepo(
       authRepository: auth,
       subsonicRepository: subsonic,
@@ -159,7 +177,9 @@ void main() {
       fs: web ? MemoryFileSystem() : const LocalFileSystem(),
       persistBytesInRow: web,
     );
-    repo.overrideCacheDir(web ? '/covers' : cacheDir.path);
+    if (overrideDir) {
+      repo.overrideCacheDir(web ? '/covers' : cacheDir.path);
+    }
     return repo;
   }
 
@@ -180,6 +200,23 @@ void main() {
     expect(await second.readAsBytes(), pngBytes);
   });
 
+  test('a 0-byte corrupt cache file is rejected and re-fetched', () async {
+    final repo = startRepo(web: false);
+    await settle();
+    final key = CoverRepository.getKey('corrupt', 256);
+    repo.server[key] = pngBytes;
+
+    final first = await repo.loadCoverFile('corrupt', 256);
+    expect(repo.downloads, 1);
+
+    // Truncate the cached file to 0 bytes (corrupt write)
+    await first.writeAsBytes(const []);
+
+    final second = await repo.loadCoverFile('corrupt', 256);
+    expect(repo.downloads, 2, reason: 'a 0-byte file must be re-fetched');
+    expect(await second.readAsBytes(), pngBytes);
+  });
+
   test(
     'a surviving row with a deleted file re-fetches at the next app start',
     () async {
@@ -196,25 +233,76 @@ void main() {
       restarted.server[key] = pngBytes;
       final file = await restarted.loadCoverFile('cover', 256);
 
-      expect(restarted.downloads, 1, reason: 'row/file reconciliation must fetch');
+      expect(
+        restarted.downloads,
+        1,
+        reason: 'row/file reconciliation must fetch',
+      );
       expect(await file.readAsBytes(), pngBytes);
     },
   );
 
+  test('web serves cover bytes from the row after a reload, with no server request', () async {
+    final repo = startRepo(web: true);
+    final key = CoverRepository.getKey('cover', 512);
+    repo.server[key] = pngBytes;
+
+    expect(await repo.loadCoverBytes('cover', 512), pngBytes);
+    expect(repo.downloads, 1);
+
+    // a page reload: the in-memory cache is empty, the IndexedDB row survives
+    final reloaded = startRepo(web: true);
+    expect(await reloaded.loadCoverBytes('cover', 512), pngBytes);
+    expect(
+      reloaded.downloads,
+      0,
+      reason: 'the cached row must serve the reload',
+    );
+    expect(await db.managers.coverCacheTable.count(), 1);
+  });
+
   test(
-    'web serves cover bytes from the row after a reload, with no server request',
+    'web mode works without overrideCacheDir and never calls path_provider',
     () async {
-      final repo = startRepo(web: true);
-      final key = CoverRepository.getKey('cover', 512);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel("plugins.flutter.io/path_provider"),
+            null,
+          );
+      final repo = startRepo(web: true, overrideDir: false);
+      final key = CoverRepository.getKey('web-no-plugin', 512);
       repo.server[key] = pngBytes;
 
-      expect(await repo.loadCoverBytes('cover', 512), pngBytes);
-      expect(repo.downloads, 1);
+      expect(await repo.loadCoverBytes('web-no-plugin', 512), pngBytes);
+      final file = await repo.cacheFile('web-no-plugin', 512);
+      expect(file.path, startsWith('/covers/'));
+      expect(await file.exists(), isTrue);
+    },
+  );
 
-      // a page reload: the in-memory cache is empty, the IndexedDB row survives
-      final reloaded = startRepo(web: true);
-      expect(await reloaded.loadCoverBytes('cover', 512), pngBytes);
-      expect(reloaded.downloads, 0, reason: 'the cached row must serve the reload');
+  test(
+    'web mode logout clears server covers while preserving local covers',
+    () async {
+      final serverA = ServerConfig(
+        id: 'srv-web',
+        label: 'Web server',
+        uri: Uri.parse('https://web.example.com'),
+      );
+      when(() => auth.servers).thenReturn([serverA]);
+      when(() => auth.isServerAuthenticated('srv-web')).thenReturn(true);
+
+      final repo = startRepo(web: true, overrideDir: false);
+      await repo.putCover('srv-web:c1', pngBytes, size: 512);
+      await repo.putCover('local:c2', pngBytes, size: 512);
+      expect(await db.managers.coverCacheTable.count(), 2);
+
+      when(() => auth.isServerAuthenticated('srv-web')).thenReturn(false);
+      when(() => auth.isAuthenticated).thenReturn(false);
+      auth.fireAuthChanged();
+      await settle();
+
+      expect(await repo.readCoverBytes('srv-web:c1', 512), isNull);
+      expect(await repo.readCoverBytes('local:c2', 512), pngBytes);
       expect(await db.managers.coverCacheTable.count(), 1);
     },
   );
@@ -231,45 +319,66 @@ void main() {
     expect(await db.managers.coverCacheTable.count(), 0);
   });
 
-  test('a cover that failed offline is fetched when connectivity returns', () async {
-    final repo = startRepo(web: false);
-    final key = CoverRepository.getKey('cover', 256);
+  test(
+    'a cover that failed offline is fetched when connectivity returns',
+    () async {
+      final repo = startRepo(web: false);
+      final key = CoverRepository.getKey('cover', 256);
 
-    final provider = CoverImageProvider(repo, coverId: 'cover', resolution: 256);
-    final image = Completer<ImageInfo>();
-    provider.resolve(ImageConfiguration.empty).addListener(
-      // the first failure is the state under test; only the frame matters here
-      ImageStreamListener((i, _) => image.complete(i)),
-    );
-    // a load runs real IO (drift, the cache file), which needs the event loop
-    await settle();
-    expect(repo.downloads, 1, reason: 'the offline attempt ran and failed');
+      final provider = CoverImageProvider(
+        repo,
+        coverId: 'cover',
+        resolution: 256,
+      );
+      final image = Completer<ImageInfo>();
+      provider
+          .resolve(ImageConfiguration.empty)
+          .addListener(
+            // the first failure is the state under test; only the frame matters here
+            ImageStreamListener((i, _) => image.complete(i)),
+          );
+      // a load runs real IO (drift, the cache file), which needs the event loop
+      await settle();
+      expect(repo.downloads, 1, reason: 'the offline attempt ran and failed');
 
-    connectivity.emit([ConnectivityResult.wifi]);
-    await settle();
-    expect(repo.downloads, 2, reason: 'the reconnect must re-request the cover');
+      connectivity.emit([ConnectivityResult.wifi]);
+      await settle();
+      expect(
+        repo.downloads,
+        2,
+        reason: 'the reconnect must re-request the cover',
+      );
 
-    // the server can answer on the next reconnect: the cover must arrive
-    repo.server[key] = pngBytes;
-    connectivity.emit([ConnectivityResult.wifi]);
-    await settle();
-    expect(repo.downloads, 3);
-    final info = await image.future;
-    expect(info.image.width, 1);
-  });
+      // the server can answer on the next reconnect: the cover must arrive
+      repo.server[key] = pngBytes;
+      connectivity.emit([ConnectivityResult.wifi]);
+      await settle();
+      expect(repo.downloads, 3);
+      final info = await image.future;
+      expect(info.image.width, 1);
+    },
+  );
 
   test('a successful load does not keep a retry registered', () async {
     final repo = startRepo(web: false);
     final key = CoverRepository.getKey('cover', 256);
     repo.server[key] = pngBytes;
 
-    final provider = CoverImageProvider(repo, coverId: 'cover', resolution: 256);
+    final provider = CoverImageProvider(
+      repo,
+      coverId: 'cover',
+      resolution: 256,
+    );
     provider.resolve(ImageConfiguration.empty);
     await settle();
     expect(repo.downloads, 1);
 
     connectivity.emit([ConnectivityResult.wifi]);
     await settle();
-    expect(repo.downloads, 1, reason: 'a loaded cover must not stay registered');
+    expect(
+      repo.downloads,
+      1,
+      reason: 'a loaded cover must not stay registered',
+    );
   });
 }

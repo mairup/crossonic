@@ -14,8 +14,13 @@ class SettingsViewModel extends ChangeNotifier {
   final AuthRepository _authRepository;
 
   bool _loggingOut = false;
+  bool _disposed = false;
 
   bool get loggingOut => _loggingOut;
+
+  bool get canLogout =>
+      _authRepository.hasServer &&
+      _authRepository.activeServerId != AuthRepository.localServerId;
 
   bool get supportsListenBrainz =>
       _authRepository.serverFeatures.value.isCrossonic;
@@ -26,11 +31,29 @@ class SettingsViewModel extends ChangeNotifier {
   SettingsViewModel({
     required this._authRepository,
     required VersionRepository versionRepository,
-  });
+  }) {
+    _authRepository.addListener(notifyListeners);
+  }
 
   Future<void> logout() async {
+    if (_loggingOut) return;
     _loggingOut = true;
     notifyListeners();
-    await _authRepository.logout(true);
+    try {
+      await _authRepository.logout(true);
+    } catch (_) {
+      _loggingOut = false;
+      if (!_disposed) {
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _authRepository.removeListener(notifyListeners);
+    super.dispose();
   }
 }

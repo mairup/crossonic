@@ -33,7 +33,7 @@ class SystemConnectivitySource implements ConnectivitySource {
 /// Re-runs failed cover loads when the network comes back. A cover that fails
 /// offline would otherwise sit on the placeholder until the widget is rebuilt.
 class CoverRetryBus {
-  final Map<String, void Function()> _retries = {};
+  final Map<Object, void Function()> _retries = {};
   late final StreamSubscription<List<ConnectivityResult>> _subscription;
 
   CoverRetryBus(ConnectivitySource source) {
@@ -45,11 +45,11 @@ class CoverRetryBus {
     });
   }
 
-  void register(String key, void Function() retry) {
+  void register(Object key, void Function() retry) {
     _retries[key] = retry;
   }
 
-  void unregister(String key) {
+  void unregister(Object key) {
     _retries.remove(key);
   }
 

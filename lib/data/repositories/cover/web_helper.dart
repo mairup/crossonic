@@ -8,8 +8,8 @@
 
 import 'dart:async';
 import 'dart:collection';
-import 'dart:io' as io;
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
@@ -19,15 +19,44 @@ import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart';
 import 'package:rxdart/rxdart.dart';
 
+const _httpWeekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _httpMonths = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// Formats [date] as an RFC 1123 HTTP date (e.g. `Thu, 03 Dec 2026 18:56:13 GMT`),
+/// without relying on `dart:io`'s `HttpDate` (unsupported on web).
+@visibleForTesting
+String formatHttpDate(DateTime date) {
+  final utc = date.toUtc();
+  String two(int n) => n < 10 ? '0$n' : '$n';
+  final year = utc.year.toString().padLeft(4, '0');
+  return '${_httpWeekdays[utc.weekday - 1]}, '
+      '${two(utc.day)} ${_httpMonths[utc.month - 1]} $year '
+      '${two(utc.hour)}:${two(utc.minute)}:${two(utc.second)} GMT';
+}
+
 class WebHelper {
   static const int concurrentFetches = 10;
-  static const statusCodesNewFile = [io.HttpStatus.ok, io.HttpStatus.accepted];
-  static const statusCodesFileNotChanged = [io.HttpStatus.notModified];
+  static const statusCodesNewFile = [200, 202];
+  static const statusCodesFileNotChanged = [304];
 
   final CoverRepository _coverRepo;
   final Database _db;
@@ -106,14 +135,35 @@ class WebHelper {
       lastDownload = cacheObj?.downloadTime;
     }
 
-    // A cover owned by the local library is served from the library's own
-    // bytes: there is no server to request it from. A missing exact size falls
-    // through to the resize path below, which downscales the stored larger copy.
-    if (scopeServerId(coverId) == AuthRepository.localServerId &&
-        localProvider != null) {
-      final bytes = await localProvider!(coverId, size);
+    // A cover owned by the local library never has an HTTP server to request
+    // it from: try downscaling a larger cached copy (scoped or unscoped), then
+    // fall back to localProvider / local DB lookup, and fail cleanly if absent.
+    if (scopeServerId(coverId) == AuthRepository.localServerId) {
+      final rawId = scopeRawId(coverId);
+      final lookupIds = rawId == coverId ? [coverId] : [coverId, rawId];
+      final largerCacheObj = await _db.managers.coverCacheTable
+          .filter((f) => f.coverId.isIn(lookupIds) & f.size.isBiggerThan(size))
+          .orderBy((o) => o.size.asc())
+          .limit(1)
+          .getSingleOrNull();
+      if (largerCacheObj != null) {
+        final response = await _resizeExistingCover(
+          largerCacheObj.coverId,
+          largerCacheObj.size,
+          largerCacheObj.validTill,
+          size,
+          targetCoverId: coverId,
+        );
+        if (response != null) {
+          yield response;
+          return;
+        }
+      }
+      final bytes =
+          await localProvider?.call(coverId, size) ??
+          await _coverRepo.readCoverBytes(coverId, size);
       if (bytes != null) {
-        await _coverRepo.putCover(coverId, bytes, size: size);
+        await _coverRepo.putCover(coverId, bytes, size: size, evict: false);
         yield FileInfo(
           await _coverRepo.cacheFile(coverId, size),
           FileSource.Cache,
@@ -122,6 +172,7 @@ class WebHelper {
         );
         return;
       }
+      throw StateError("Local cover not found: $coverId");
     }
 
     final uri = _subsonic.getCoverUri(coverId, size: size);
@@ -150,56 +201,88 @@ class WebHelper {
     }
   }
 
+  static Uint8List? _resizeImageBytes(Uint8List fileContent, int targetSize) {
+    final Decoder? decoder = findDecoderForData(fileContent);
+    if (decoder == null) {
+      return null;
+    }
+    final Image? image = decoder.decode(fileContent);
+    if (image == null) {
+      return null;
+    }
+    final Image newImage;
+    if (image.width > image.height) {
+      newImage = resize(
+        image,
+        height: targetSize,
+        width: max(1, (targetSize * (image.width / image.height)).round()),
+      );
+    } else {
+      newImage = resize(
+        image,
+        width: targetSize,
+        height: max(1, (targetSize * (image.height / image.width)).round()),
+      );
+    }
+    return encodeJpg(newImage, quality: 85);
+  }
+
+  // Static so the Isolate.run closure captures only (bytes, targetSize) and
+  // never closes over the WebHelper instance.
+  static Future<Uint8List?> _resizeBytes(Uint8List bytes, int targetSize) {
+    if (kIsWeb) {
+      return SynchronousFuture(_resizeImageBytes(bytes, targetSize));
+    }
+    return Isolate.run<Uint8List?>(() => _resizeImageBytes(bytes, targetSize));
+  }
+
   Future<FileResponse?> _resizeExistingCover(
     String coverId,
     int size,
     DateTime validTill,
-    int targetSize,
-  ) async {
+    int targetSize, {
+    String? targetCoverId,
+  }) async {
     if (!await _coverRepo.cacheFileExists(coverId, size)) {
       return null;
     }
     final file = await _coverRepo.cacheFile(coverId, size);
-
-    final newImage = await Isolate.run<Uint8List?>(() async {
-      final fileContent = await file.readAsBytes();
-      Decoder? decoder = findDecoderForData(fileContent);
-      if (decoder == null) {
-        Log.warn(
-          "Failed to determine decoder to downsize existing cover image: ${file.path}",
-        );
-        return null;
+    Uint8List? fileContent;
+    if (await file.exists()) {
+      try {
+        final bytes = await file.readAsBytes();
+        if (bytes.isNotEmpty) fileContent = bytes;
+      } on Object {
+        fileContent = null;
       }
-      Image? image = decoder.decode(fileContent);
-      if (image == null) {
-        Log.warn("Failed to decode existing cover image: ${file.path}");
-        return null;
+    }
+    if (fileContent == null && _coverRepo.persistBytesInRow) {
+      final entry = await _db.managers.coverCacheTable
+          .filter((f) => f.coverId(coverId) & f.size(size))
+          .getSingleOrNull();
+      final rowBytes = entry?.bytes;
+      if (rowBytes != null && rowBytes.isNotEmpty) {
+        fileContent = rowBytes;
       }
-      Image newImage;
-      if (image.width > image.height) {
-        newImage = resize(
-          image,
-          height: targetSize,
-          width: targetSize * (image.width / image.height).round(),
-        );
-      } else {
-        newImage = resize(
-          image,
-          width: targetSize,
-          height: targetSize * (image.height / image.width).round(),
-        );
-      }
-      return encodeJpg(newImage, quality: 85);
-    });
-    if (newImage == null) return null;
+    }
+    if (fileContent == null) return null;
 
-    var newFile = await _coverRepo.cacheFile(coverId, targetSize);
+    final newImage = await _resizeBytes(fileContent, targetSize);
+    if (newImage == null) {
+      Log.warn(
+        "Failed to decode or downsize existing cover image: ${file.path}",
+      );
+      return null;
+    }
 
+    final destCoverId = targetCoverId ?? coverId;
+    var newFile = await _coverRepo.cacheFile(destCoverId, targetSize);
+    await newFile.parent.create(recursive: true);
     newFile = await newFile.writeAsBytes(newImage);
 
     await _db.managers.coverCacheTable.create(
       (o) => o(
-        coverId: coverId,
+        coverId: destCoverId,
         size: targetSize,
         downloadTime: DateTime.now(),
         fileFullyWritten: true,
@@ -226,7 +309,7 @@ class WebHelper {
       newFile,
       FileSource.Cache,
       validTill,
-      CoverRepository.getKey(coverId, targetSize),
+      CoverRepository.getKey(destCoverId, targetSize),
     );
   }
 
@@ -237,9 +320,7 @@ class WebHelper {
     final headers = <String, String>{};
 
     if (lastDownload != null) {
-      headers[io.HttpHeaders.ifModifiedSinceHeader] = io.HttpDate.format(
-        lastDownload,
-      );
+      headers['if-modified-since'] = formatHttpDate(lastDownload);
     }
 
     final req = http.Request("GET", uri);

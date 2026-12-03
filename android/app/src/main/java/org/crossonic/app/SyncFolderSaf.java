@@ -38,17 +38,20 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class SyncFolderSaf {
     private static final String CHANNEL = "org.crossonic.app.sync_folder";
     private static final int REQUEST_CODE_PICK_SYNC_FOLDER = 0x5346;
-    private static final String PROBE_NAME = ".crossonic-write-probe";
+    private static final String PROBE_PREFIX = "crossonic-write-probe-";
+    private static final String DEFAULT_MIME_TYPE = "application/octet-stream";
     private static final int COPY_BUFFER_SIZE = 65536;
     private static final int MAX_TREE_DEPTH = 32;
 
     private static WeakReference<Activity> activityRef = new WeakReference<>(null);
+    private static WeakReference<Activity> pendingPickActivityRef = new WeakReference<>(null);
     private static MethodChannel.Result pendingPickResult;
     private static final ExecutorService executor = Executors.newSingleThreadExecutor();
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -68,12 +71,22 @@ public final class SyncFolderSaf {
 
     public static void detachActivity(@NonNull Activity activity) {
         final Activity current = activityRef.get();
-        if (current == activity && activity.isFinishing()) {
+        if (current == activity) {
             activityRef = new WeakReference<>(null);
-            if (pendingPickResult != null) {
-                pendingPickResult.success(null);
-                pendingPickResult = null;
-            }
+        }
+        final Activity pickActivity = pendingPickActivityRef.get();
+        if ((current == activity || pickActivity == activity)
+                && (activity.isFinishing() || !activity.isChangingConfigurations())) {
+            clearPendingPick(null);
+        }
+    }
+
+    private static void clearPendingPick(@Nullable String value) {
+        final MethodChannel.Result pending = pendingPickResult;
+        pendingPickResult = null;
+        pendingPickActivityRef = new WeakReference<>(null);
+        if (pending != null) {
+            pending.success(value);
         }
     }
 
@@ -88,6 +101,7 @@ public final class SyncFolderSaf {
         }
         final MethodChannel.Result pending = pendingPickResult;
         pendingPickResult = null;
+        pendingPickActivityRef = new WeakReference<>(null);
         if (pending == null) {
             return true;
         }
@@ -127,6 +141,11 @@ public final class SyncFolderSaf {
             case "listTree" -> {
                 final String treeUri = call.argument("treeUri");
                 executor.execute(() -> handleListTree(context, treeUri, result));
+            }
+            case "findDocument" -> {
+                final String treeUri = call.argument("treeUri");
+                final String relativePath = call.argument("relativePath");
+                executor.execute(() -> handleFindDocument(context, treeUri, relativePath, result));
             }
             case "deleteDocument" -> {
                 final String documentUri = call.argument("documentUri");
@@ -181,8 +200,16 @@ public final class SyncFolderSaf {
             return;
         }
         if (pendingPickResult != null) {
-            result.error("ALREADY_ACTIVE", "Folder picker is already active", null);
-            return;
+            final Activity pendingActivity = pendingPickActivityRef.get();
+            if (pendingActivity == null
+                    || pendingActivity != activity
+                    || pendingActivity.isFinishing()
+                    || pendingActivity.isDestroyed()) {
+                clearPendingPick(null);
+            } else {
+                result.error("ALREADY_ACTIVE", "Folder picker is already active", null);
+                return;
+            }
         }
         final String initialUriStr = call.argument("initialUri");
         final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -212,10 +239,12 @@ public final class SyncFolderSaf {
             intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial);
         }
         pendingPickResult = result;
+        pendingPickActivityRef = new WeakReference<>(activity);
         try {
             activity.startActivityForResult(intent, REQUEST_CODE_PICK_SYNC_FOLDER);
         } catch (Exception e) {
             pendingPickResult = null;
+            pendingPickActivityRef = new WeakReference<>(null);
             result.error("PICKER_FAILED", e.getMessage(), null);
         }
     }
@@ -257,7 +286,13 @@ public final class SyncFolderSaf {
             }
             Uri probe = null;
             try {
-                probe = DocumentsContract.createDocument(resolver, parentDocUri, "", PROBE_NAME);
+                final String probeName = PROBE_PREFIX + UUID.randomUUID().toString();
+                probe = DocumentsContract.createDocument(
+                        resolver,
+                        parentDocUri,
+                        DEFAULT_MIME_TYPE,
+                        probeName
+                );
                 if (probe == null) {
                     postError(result, "INVALID_FOLDER", "Cannot write to selected folder");
                     return;
@@ -395,6 +430,109 @@ public final class SyncFolderSaf {
         }
     }
 
+    private static void handleFindDocument(
+            @NonNull Context context,
+            @Nullable String treeUriStr,
+            @Nullable String relativePathStr,
+            @NonNull MethodChannel.Result result
+    ) {
+        if (treeUriStr == null || treeUriStr.isEmpty()) {
+            postError(result, "INVALID_FOLDER", "Invalid folder URI");
+            return;
+        }
+        if (relativePathStr == null || relativePathStr.isEmpty()) {
+            postSuccess(result, null);
+            return;
+        }
+        try {
+            final Uri treeUri = Uri.parse(treeUriStr);
+            if (!DocumentsContract.isTreeUri(treeUri)) {
+                postError(result, "INVALID_FOLDER", "Invalid folder URI");
+                return;
+            }
+            final List<String> segments = new ArrayList<>();
+            for (final String segment : relativePathStr.split("/")) {
+                if (!segment.isEmpty()) {
+                    segments.add(segment);
+                }
+            }
+            if (segments.isEmpty()) {
+                postSuccess(result, null);
+                return;
+            }
+            final ContentResolver resolver = context.getContentResolver();
+            String currentDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            for (int i = 0; i < segments.size() - 1; i++) {
+                currentDocId = findChildDirectory(resolver, treeUri, currentDocId, segments.get(i));
+                if (currentDocId == null) {
+                    postSuccess(result, null);
+                    return;
+                }
+            }
+            final String leafName = segments.get(segments.size() - 1);
+            final Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentDocId);
+            final String[] projection = new String[]{
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                    DocumentsContract.Document.COLUMN_SIZE
+            };
+            try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
+                if (cursor != null) {
+                    while (cursor.moveToNext()) {
+                        final String docId = cursor.getString(0);
+                        final String displayName = cursor.getString(1);
+                        final String mimeType = cursor.getString(2);
+                        if (docId == null || !leafName.equals(displayName)) continue;
+                        if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) continue;
+                        final long mtime = cursor.isNull(3) ? 0L : cursor.getLong(3);
+                        final long size = cursor.isNull(4) ? 0L : cursor.getLong(4);
+                        final Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+                        final Map<String, Object> entry = new HashMap<>();
+                        entry.put("path", String.join("/", segments));
+                        entry.put("uri", docUri.toString());
+                        entry.put("mtime", mtime);
+                        entry.put("size", size);
+                        postSuccess(result, entry);
+                        return;
+                    }
+                }
+            }
+            postSuccess(result, null);
+        } catch (Exception e) {
+            postError(result, "FIND_FAILED", e.getMessage() != null ? e.getMessage() : "Failed to find document");
+        }
+    }
+
+    @Nullable
+    private static String findChildDirectory(
+            @NonNull ContentResolver resolver,
+            @NonNull Uri treeUri,
+            @NonNull String parentDocId,
+            @NonNull String name
+    ) {
+        final Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        final String[] projection = new String[]{
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    final String docId = cursor.getString(0);
+                    final String displayName = cursor.getString(1);
+                    final String mimeType = cursor.getString(2);
+                    if (name.equals(displayName) && DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
+                        return docId;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private static void handleDeleteDocument(
             @NonNull Context context,
             @Nullable String documentUriStr,
@@ -440,11 +578,13 @@ public final class SyncFolderSaf {
                 if (segment.isEmpty()) continue;
                 parentDocId = findOrCreateDirectory(resolver, treeUri, parentDocId, segment);
             }
-            final String childTreeUri = DocumentsContract.buildTreeDocumentUri(
-                    treeUri.getAuthority(),
+            // Preserve the granted root tree URI (`/tree/<rootDocId>/document/<parentDocId>`)
+            // so subsequent createDocument calls stay within the persisted permission grant.
+            final String childDocUri = DocumentsContract.buildDocumentUriUsingTree(
+                    treeUri,
                     parentDocId
             ).toString();
-            postSuccess(result, childTreeUri);
+            postSuccess(result, childDocUri);
         } catch (Exception e) {
             postError(result, "CREATE_FAILED", e.getMessage() != null ? e.getMessage() : "Failed to create folder");
         }
@@ -460,23 +600,9 @@ public final class SyncFolderSaf {
             @NonNull String parentDocId,
             @NonNull String name
     ) throws IOException {
-        final Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
-        final String[] projection = new String[]{
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE
-        };
-        try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
-            if (cursor != null) {
-                while (cursor.moveToNext()) {
-                    final String docId = cursor.getString(0);
-                    final String displayName = cursor.getString(1);
-                    final String mimeType = cursor.getString(2);
-                    if (name.equals(displayName) && DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
-                        return docId;
-                    }
-                }
-            }
+        final String existing = findChildDirectory(resolver, treeUri, parentDocId, name);
+        if (existing != null) {
+            return existing;
         }
         final Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId);
         final Uri created = DocumentsContract.createDocument(
@@ -505,6 +631,7 @@ public final class SyncFolderSaf {
         }
         try (InputStream in = new FileInputStream(sourcePath)) {
             final String destUri = copyStreamToTree(
+                    context,
                     context.getContentResolver(),
                     in,
                     Uri.parse(treeUriStr),
@@ -536,6 +663,7 @@ public final class SyncFolderSaf {
                 return;
             }
             final String destUri = copyStreamToTree(
+                    context,
                     resolver,
                     in,
                     Uri.parse(destTreeUri),
@@ -595,19 +723,38 @@ public final class SyncFolderSaf {
         postSuccess(result, true);
     }
 
+    private static boolean isTreeScopedDocumentUri(@NonNull Context context, @NonNull Uri uri) {
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            return true;
+        }
+        final List<String> segments = uri.getPathSegments();
+        return segments != null && segments.contains("document");
+    }
+
+    private static Uri resolveParentDocumentUri(@NonNull Context context, @NonNull Uri treeUri) {
+        if (isTreeScopedDocumentUri(context, treeUri)) {
+            return treeUri;
+        }
+        return DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri)
+        );
+    }
+
     private static String copyStreamToTree(
+            @NonNull Context context,
             @NonNull ContentResolver resolver,
             @NonNull InputStream in,
             @NonNull Uri treeUri,
             @NonNull String displayName,
             @Nullable String existingDocUri
     ) throws IOException {
-        final Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(
-                treeUri,
-                DocumentsContract.getTreeDocumentId(treeUri)
-        );
+        final Uri parentDocUri = resolveParentDocumentUri(context, treeUri);
         Uri destUri = null;
-        boolean createdNew = false;
+        // Whether destUri points at a document this call created (safe to
+        // delete on failure) or at an existing good file being overwritten
+        // (must be kept: a truncated overwrite still beats no file at all).
+        boolean createdDocument = false;
         OutputStream out = null;
         if (existingDocUri != null && !existingDocUri.isEmpty()) {
             try {
@@ -617,18 +764,22 @@ public final class SyncFolderSaf {
                     destUri = candidate;
                 }
             } catch (Exception ignored) {
-                try {
-                    DocumentsContract.deleteDocument(resolver, Uri.parse(existingDocUri));
-                } catch (Exception ignoredDelete) {
-                }
+                // Leave the existing document in place: a failed overwrite must
+                // not delete the last good copy. The createDocument branch below
+                // writes a fresh file beside it.
             }
         }
         if (out == null) {
-            destUri = DocumentsContract.createDocument(resolver, parentDocUri, "", displayName);
+            destUri = DocumentsContract.createDocument(
+                    resolver,
+                    parentDocUri,
+                    DEFAULT_MIME_TYPE,
+                    displayName
+            );
             if (destUri == null) {
                 throw new IOException("Failed to create document for " + displayName);
             }
-            createdNew = true;
+            createdDocument = true;
             out = resolver.openOutputStream(destUri);
             if (out == null) {
                 try {
@@ -642,7 +793,9 @@ public final class SyncFolderSaf {
             copyStream(in, os);
             return destUri.toString();
         } catch (IOException | RuntimeException e) {
-            if (createdNew && destUri != null) {
+            // Only remove a document this call created; an overwritten existing
+            // file is kept so a partial write does not leave the song missing.
+            if (createdDocument && destUri != null) {
                 try {
                     DocumentsContract.deleteDocument(resolver, destUri);
                 } catch (Exception ignored) {

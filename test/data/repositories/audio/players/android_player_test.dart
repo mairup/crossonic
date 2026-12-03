@@ -69,16 +69,15 @@ void main() {
     channel = MockMethodChannelService();
     // The player registers its event listener on construction; capturing it
     // lets the test feed native events through the real callback.
-    when(() => channel.addEventListener(any())).thenAnswer(
-      (i) => onEvent = i.positionalArguments[0] as EventCallback,
-    );
+    when(() => channel.addEventListener(any()))
+        .thenAnswer((i) => onEvent = i.positionalArguments[0] as EventCallback);
     when(() => channel.removeEventListener(any())).thenReturn(null);
-    when(() => channel.invokeMethod(any(), any())).thenAnswer((_) async => null);
+    when(() => channel.invokeMethod(any(), any()))
+        .thenAnswer((_) async => null);
     coverRepo = MockCoverRepository();
     when(() => coverRepo.getFileFromCache(any())).thenAnswer((_) async => null);
-    when(() => coverRepo.getSingleFile(any())).thenAnswer(
-      (_) => Completer<filepkg.File>().future,
-    );
+    when(() => coverRepo.getSingleFile(any()))
+        .thenAnswer((_) => Completer<filepkg.File>().future);
     settings = MockSettingsRepository();
     when(() => settings.workarounds).thenReturn(
       WorkaroundSettings(keyValueRepository: MockKeyValueRepository()),
@@ -93,8 +92,9 @@ void main() {
       downloader: FakeLocalSongSource(),
     );
     await player.configureServerURL(
-      streamUri: Uri.parse("https://crossonic.example/rest/stream"),
-      coverUri: Uri.parse("https://crossonic.example/rest/getCoverArt"),
+      streamUriFor: (_) => Uri.parse("https://crossonic.example/rest/stream"),
+      coverUriFor: (_) =>
+          Uri.parse("https://crossonic.example/rest/getCoverArt"),
       supportsTimeOffset: true,
       supportsTimeOffsetMs: true,
     );
@@ -125,20 +125,23 @@ void main() {
     expect(unplayable, ["2"]);
   });
 
-  test("playerError for an unresolvable media id falls back to the current song", () async {
-    final player = await configured();
-    final unplayable = <String>[];
-    player.unplayableMedia.listen((song) => unplayable.add(song.id));
-    await player.setCurrent(makeSong("1"), next: makeSong("2"));
+  test(
+    "playerError for an unresolvable media id falls back to the current song",
+    () async {
+      final player = await configured();
+      final unplayable = <String>[];
+      player.unplayableMedia.listen((song) => unplayable.add(song.id));
+      await player.setCurrent(makeSong("1"), next: makeSong("2"));
 
-    // The Java side reports the id of the item the player was loading. An id
-    // the notifiers no longer name is that entry, so it must reach the app as
-    // the current song, not be dropped.
-    onEvent("playerError", {"mediaId": "3"});
-    await Future.delayed(Duration.zero);
+      // The Java side reports the id of the item the player was loading. An id
+      // the notifiers no longer name is that entry, so it must reach the app as
+      // the current song, not be dropped.
+      onEvent("playerError", {"mediaId": "3"});
+      await Future.delayed(Duration.zero);
 
-    expect(unplayable, ["1"]);
-  });
+      expect(unplayable, ["1"]);
+    },
+  );
 
   test("playerError with no data is ignored", () async {
     final player = await configured();

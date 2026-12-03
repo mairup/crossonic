@@ -15,6 +15,7 @@ import 'package:crossonic/data/repositories/audio/players/mediakit_setproperty.d
 import 'package:crossonic/data/repositories/audio/players/player.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:flutter/foundation.dart';
@@ -367,7 +368,10 @@ class AudioPlayerMediaKit extends AudioPlayer {
 Song? failedMediaSong(String message, Iterable<Song?> candidates) {
   for (final song in candidates) {
     if (song == null) continue;
-    final id = RegExp(r'[?&]id=' + RegExp.escape(song.id) + r'(?:[&\s]|$)');
+    // the stream URL carries the raw id (constructStreamUri scopes it out), so
+    // the scoped `serverId:rawId` must be reduced to the part the URL names.
+    final raw = scopeRawId(song.id);
+    final id = RegExp(r'[?&]id=' + RegExp.escape(raw) + r'(?:[&\s]|$)');
     if (id.hasMatch(message)) return song;
   }
   return null;

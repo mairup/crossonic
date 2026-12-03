@@ -171,9 +171,7 @@ class PlaylistRepository extends ChangeNotifier {
         return Result.error(result.error);
       case Ok():
     }
-    _evictCoverFromCache(
-      (await getPlaylist(id)).tryValue?.playlist.coverId,
-    );
+    _evictCoverFromCache((await getPlaylist(id)).tryValue?.playlist.coverId);
     await refresh(refreshIds: {id});
     return const Result.ok(null);
   }
@@ -407,8 +405,11 @@ class PlaylistRepository extends ChangeNotifier {
 
       _playlistIdsNeedUpdate.add(id);
       final result = await _requestQueue.run(
-        () =>
-            _subsonic.updatePlaylist(_auth.con, id, songIndexToRemove: [index]),
+        () => _subsonic.updatePlaylist(
+          _con(serverId, id),
+          scopeRawId(id),
+          songIndexToRemove: [index],
+        ),
         restorePrevState: (e, [st]) async {
           Log.error("Failed to remove song from remote playlist", e: e, st: st);
           if (song == null) return;
@@ -462,8 +463,8 @@ class PlaylistRepository extends ChangeNotifier {
       _playlistIdsNeedUpdate.add(id);
       final result = await _requestQueue.run(
         () => _subsonic.updatePlaylist(
-          _auth.con,
-          id,
+          _con(null, id),
+          scopeRawId(id),
           name: name,
           comment: comment,
         ),
@@ -648,24 +649,30 @@ class PlaylistRepository extends ChangeNotifier {
 
     try {
       final playlists = result.value.playlist ?? [];
+      // the active server owns this listing: store its playlists namespaced so
+      // they coexist with the other servers' rows and never collide by raw id
+      final server = _auth.activeServerId;
+      String scoped(String rawId) =>
+          server != null ? _scoped(server, rawId) : rawId;
 
       final toUpdate = <PlaylistModel>[];
 
       if (forceRefresh) {
         toUpdate.addAll(
           playlists.where(
-            (p) => refreshIds.isEmpty || refreshIds.contains(p.id),
+            (p) => refreshIds.isEmpty || refreshIds.contains(scoped(p.id)),
           ),
         );
       } else {
         for (var p in playlists) {
+          final id = scoped(p.id);
           final found = await _db.managers.playlistTable
-              .filter((f) => f.id(p.id) & f.changed.isAfterOrOn(p.changed))
+              .filter((f) => f.id(id) & f.changed.isAfterOrOn(p.changed))
               .getSingleOrNull();
           if (found != null) {
             continue;
           }
-          if (refreshIds.isEmpty || refreshIds.contains(p.id)) {
+          if (refreshIds.isEmpty || refreshIds.contains(id)) {
             toUpdate.add(p);
           }
         }
@@ -673,9 +680,18 @@ class PlaylistRepository extends ChangeNotifier {
 
       Log.trace("updating ${toUpdate.length}/${playlists.length} playlists");
 
-      final deletedCount = await _db.managers.playlistTable
-          .filter((f) => f.id.isIn(playlists.map((p) => p.id)).not())
-          .delete();
+      // only this server's rows are pruned: another server's playlists and
+      // the local library's are none of this listing's business
+      final keepIds = playlists.map((p) => scoped(p.id)).toList();
+      final deletedCount = server == null
+          ? await _db.managers.playlistTable
+                .filter((f) => f.id.isIn(keepIds).not())
+                .delete()
+          : await _db.managers.playlistTable
+                .filter(
+                  (f) => f.id.startsWith("$server:") & f.id.isIn(keepIds).not(),
+                )
+                .delete();
 
       Log.trace("deleted $deletedCount local playlists");
 
@@ -691,13 +707,14 @@ class PlaylistRepository extends ChangeNotifier {
       Log.trace("loading playlist songs");
       final results = await Future.wait(
         toUpdate.map((p) async {
-          final r = await _loadPlaylistSongs(p.id);
+          final id = scoped(p.id);
+          final r = await _loadPlaylistSongs(id);
           switch (r) {
             case Err():
               return Result.error(r.error);
             case Ok():
           }
-          playlistSongs[p.id] = r.value;
+          playlistSongs[id] = r.value;
           return const Result.ok(null);
         }),
       );
@@ -719,7 +736,7 @@ class PlaylistRepository extends ChangeNotifier {
         return const Result.ok(null);
       }
 
-      final toUpdateIds = toUpdate.map((p) => p.id);
+      final toUpdateIds = toUpdate.map((p) => scoped(p.id)).toList();
 
       if (toUpdate.isNotEmpty) {
         final oldCoverIds =
@@ -731,11 +748,11 @@ class PlaylistRepository extends ChangeNotifier {
         for (var p in toUpdate) {
           // TODO properly check if the cover has changed
           // this only checks whether the status of having/not having a cover has changed
-          if (p.coverArt != oldCoverIds[p.id]) {
+          if (p.coverArt != oldCoverIds[scoped(p.id)]) {
             Log.trace(
               "detected cover change for playlist ${p.id}, evicting old cover from cache...",
             );
-            _evictCoverFromCache(oldCoverIds[p.id]);
+            _evictCoverFromCache(oldCoverIds[scoped(p.id)]);
           }
         }
       }
@@ -750,7 +767,7 @@ class PlaylistRepository extends ChangeNotifier {
         await _db.managers.playlistTable.bulkCreate(
           (o) => toUpdate.map(
             (p) => o(
-              id: p.id,
+              id: scoped(p.id),
               changed: p.changed,
               created: p.created,
               durationMs: p.duration * 1000,
@@ -775,10 +792,10 @@ class PlaylistRepository extends ChangeNotifier {
         );
         await Future.wait(
           toUpdate.map((p) async {
-            final songs = (playlistSongs[p.id] ?? []);
+            final songs = (playlistSongs[scoped(p.id)] ?? []);
             await _db.managers.playlistSongTable.bulkCreate(
               (o) => songs.mapIndexed(
-                (i, s) => o(playlistId: p.id, songId: s.id, index: i),
+                (i, s) => o(playlistId: scoped(p.id), songId: s.id, index: i),
               ),
             );
           }),
@@ -859,7 +876,12 @@ class PlaylistRepository extends ChangeNotifier {
   }
 
   Future<Result<Iterable<Song>>> _loadPlaylistSongs(String playlistId) async {
-    final result = await _subsonic.getPlaylist(_auth.con, playlistId);
+    // the app namespaces playlist ids; the server only ever sees the raw part,
+    // requested from the server that owns it
+    final result = await _subsonic.getPlaylist(
+      _con(null, playlistId),
+      scopeRawId(playlistId),
+    );
     switch (result) {
       case Err():
         return Result.error(result.error);
@@ -879,9 +901,7 @@ class PlaylistRepository extends ChangeNotifier {
         await NetworkImage(
           _subsonic
               .getCoverUri(
-                owner != null
-                    ? _auth.connectionFor(owner)
-                    : _auth.con,
+                owner != null ? _auth.connectionFor(owner) : _auth.con,
                 scopeRawId(id),
                 size: resolution,
                 constantSalt: true,
@@ -920,8 +940,8 @@ class PlaylistRepository extends ChangeNotifier {
   Uri? getPlaylistCoverUri(Playlist p, {int? size, bool constantSalt = false}) {
     if (p.coverId == null) return null;
     return _subsonic.getCoverUri(
-      _auth.con,
-      p.coverId!,
+      _con(null, p.id),
+      scopeRawId(p.coverId!),
       size: size,
       constantSalt: constantSalt,
     );

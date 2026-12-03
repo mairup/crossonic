@@ -39,6 +39,16 @@ bool isLocalFolderImage(String name) {
   return localFolderImageNames.contains(base);
 }
 
+/// Whether [relativePath] is a hidden dotfile/dot-directory or a half-written
+/// `.tmp` transfer that neither filesystem nor SAF scans should index.
+bool _isIgnoredLocalPath(String relativePath) {
+  final normalized = relativePath.replaceAll('\\', '/');
+  final segments = normalized.split('/');
+  if (segments.any((segment) => segment.startsWith('.'))) return true;
+  if (segments.last.toLowerCase().endsWith('.tmp')) return true;
+  return false;
+}
+
 /// A single audio file discovered by a [LocalTreeSource].
 class LocalTreeEntry {
   final String relativePath;
@@ -93,26 +103,23 @@ class FileSystemTreeSource implements LocalTreeSource {
   /// Every file under the root, before any audio/cover filter is applied.
   Future<List<LocalTreeEntry>> _files() async {
     final directory = Directory(root);
-    if (!await directory.exists()) return const [];
+    if (!await directory.exists()) {
+      throw FileSystemException("Sync folder is not accessible", root);
+    }
     final entries = <LocalTreeEntry>[];
     await for (final entity in directory.list(
       recursive: true,
       followLinks: false,
     )) {
       if (entity is! File) continue;
-      final name = p.basename(entity.path);
       // A real music folder is not a clean library: .directory, .DS_Store and
       // thumbnail caches are hidden dotfiles, and following into a hidden
-      // folder would index whatever else lives there.
+      // folder would index whatever else lives there. The writer also copies
+      // through a sibling `.tmp` file; a leftover one is half-written.
       final relativePath = p
           .relative(entity.path, from: root)
           .replaceAll(p.separator, '/');
-      if (relativePath.split('/').any((segment) => segment.startsWith('.'))) {
-        continue;
-      }
-      // The writer copies through a sibling `.tmp` file; a leftover one is a
-      // half-written transfer, not a song.
-      if (name.toLowerCase().endsWith('.tmp')) continue;
+      if (_isIgnoredLocalPath(relativePath)) continue;
       final stat = await entity.stat();
       entries.add(
         LocalTreeEntry(
@@ -156,7 +163,11 @@ class SafTreeSource implements LocalTreeSource {
   Future<List<LocalTreeEntry>> list() async {
     final entries = await _saf.listTree(treeUri);
     return entries
-        .where((entry) => isLocalAudioFile(entry.relativePath))
+        .where(
+          (entry) =>
+              !_isIgnoredLocalPath(entry.relativePath) &&
+              isLocalAudioFile(entry.relativePath),
+        )
         .map(
           (entry) => LocalTreeEntry(
             relativePath: entry.relativePath,
@@ -173,7 +184,11 @@ class SafTreeSource implements LocalTreeSource {
   Future<List<LocalTreeEntry>> listFolderImages() async {
     final entries = await _saf.listTree(treeUri);
     return entries
-        .where((entry) => isLocalFolderImage(entry.relativePath))
+        .where(
+          (entry) =>
+              !_isIgnoredLocalPath(entry.relativePath) &&
+              isLocalFolderImage(entry.relativePath),
+        )
         .map(
           (entry) => LocalTreeEntry(
             relativePath: entry.relativePath,

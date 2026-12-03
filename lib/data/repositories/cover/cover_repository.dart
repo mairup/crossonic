@@ -12,11 +12,13 @@ import 'dart:io' as io;
 import 'dart:math';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/cover/cover_connectivity.dart';
 import 'package:crossonic/data/repositories/cover/cover_image_provider.dart';
 import 'package:crossonic/data/repositories/cover/web_helper.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
@@ -65,6 +67,9 @@ class CoverRepository extends BaseCacheManager
 
   final Map<String, FileInfo> _memCache = {};
 
+  Set<String> _authenticatedServerIds = {};
+  bool _wasAuthenticated = false;
+
   static String getKey(String id, int resolution) {
     return "$id\t$resolution";
   }
@@ -88,14 +93,15 @@ class CoverRepository extends BaseCacheManager
       localProvider: localProvider,
     );
     retryBus = CoverRetryBus(connectivity ?? SystemConnectivitySource());
-    if (kIsWeb) return;
+    final initialServers = _currentAuthenticatedRemoteServerIds();
+    if (initialServers != null) {
+      _authenticatedServerIds = initialServers;
+    } else {
+      _wasAuthenticated = _tryIsAuthenticated();
+    }
     _auth.addListener(_onAuthChanged);
-    // Both are startup side tasks: a disposed database (app shutdown, test
-    // teardown) must end them quietly instead of throwing out of an
-    // unawaited future.
-    _onAuthChanged().catchError(
-      (Object e) => Log.debug('skipped startup cover auth sync: $e'),
-    );
+    // Startup side task: a disposed database (app shutdown, test teardown)
+    // must end quietly instead of throwing out of an unawaited future.
     _cleanup().catchError(
       (Object e) => Log.debug('skipped startup cover cache sweep: $e'),
     );
@@ -147,11 +153,9 @@ class CoverRepository extends BaseCacheManager
     _memCache.clear();
     // on web the rows are the cache, so they must go as well.
     await _db.managers.coverCacheTable.delete();
-    if (!persistBytesInRow) {
-      final cacheDir = await _cacheDir();
-      if (await cacheDir.exists()) {
-        await cacheDir.delete(recursive: true);
-      }
+    final cacheDir = await _cacheDir();
+    if (await cacheDir.exists()) {
+      await cacheDir.delete(recursive: true);
     }
     imageCache.clear();
     imageCache.clearLiveImages();
@@ -183,7 +187,7 @@ class CoverRepository extends BaseCacheManager
     final id = _idFromKey(key);
     final size = _sizeFromKey(key);
 
-    final cachedObj = _memCache[key];
+    final cachedObj = ignoreMemCache ? null : _memCache[key];
     if (cachedObj != null && cachedObj.validTill.isAfter(DateTime.now())) {
       // the OS can delete cache files under memory pressure: a memCache entry
       // alone is not proof the bytes are still there.
@@ -204,9 +208,9 @@ class CoverRepository extends BaseCacheManager
       return null;
     }
     final file = await cacheFile(id, size);
-    if (persistBytesInRow && !await file.exists()) {
+    if (persistBytesInRow && !await _fileReadable(file)) {
       final bytes = obj!.bytes;
-      if (bytes == null) return null;
+      if (bytes == null || bytes.isEmpty) return null;
       await _writeCacheFile(file, bytes);
     }
     final info = FileInfo(file, FileSource.Cache, obj!.validTill, key);
@@ -296,6 +300,7 @@ class CoverRepository extends BaseCacheManager
     String coverId,
     List<int> bytes, {
     int size = 1024,
+    bool evict = true,
   }) async {
     final file = await cacheFile(coverId, size);
     await _writeCacheFile(file, bytes);
@@ -315,6 +320,43 @@ class CoverRepository extends BaseCacheManager
                 : const Value.absent(),
           ),
         );
+    if (evict) {
+      await _evictStaleVariants(coverId, keepSize: size);
+      if (scopeServerId(coverId) == null) {
+        await _evictStaleVariants(
+          scopeId(AuthRepository.localServerId, coverId),
+        );
+      }
+    }
+  }
+
+  Future<void> _evictStaleVariants(String id, {int? keepSize}) async {
+    _memCache.removeWhere((key, _) => key.startsWith("$id\t"));
+    final staleRows = await _db.managers.coverCacheTable
+        .filter(
+          (f) => keepSize != null
+              ? f.coverId(id) & f.size.not(keepSize)
+              : f.coverId(id),
+        )
+        .get();
+    if (staleRows.isNotEmpty) {
+      await _db.managers.coverCacheTable
+          .filter(
+            (f) => keepSize != null
+                ? f.coverId(id) & f.size.not(keepSize)
+                : f.coverId(id),
+          )
+          .delete();
+      for (final row in staleRows) {
+        final f = await cacheFile(row.coverId, row.size);
+        try {
+          if (await f.exists()) {
+            await f.delete();
+          }
+        } catch (_) {}
+      }
+    }
+    CoverImageProvider.evictCover(id);
   }
 
   @visibleForTesting
@@ -325,8 +367,7 @@ class CoverRepository extends BaseCacheManager
   Future<File> loadCoverFile(String coverId, int size) async {
     final key = getKey(coverId, size);
     final cached = await getFileFromCache(key);
-    // the row can survive while its file is gone; never hand back a dead handle
-    if (cached == null || !await _fileReadable(cached.file)) {
+    if (cached == null) {
       return (await downloadFile(key)).file;
     }
     if (!cached.validTill.isAfter(DateTime.now())) {
@@ -335,18 +376,69 @@ class CoverRepository extends BaseCacheManager
     return cached.file;
   }
 
+  Future<Uint8List?> _readEntryBytes(CoverCacheTableData? entry) async {
+    if (!await cacheFileIsReady(entry)) return null;
+    final file = await cacheFile(entry!.coverId, entry.size);
+    if (await file.exists()) {
+      try {
+        final bytes = await file.readAsBytes();
+        if (bytes.isNotEmpty) return bytes;
+      } on Object {
+        // fall through to row bytes on web
+      }
+    }
+    if (persistBytesInRow && entry.bytes != null && entry.bytes!.isNotEmpty) {
+      return entry.bytes;
+    }
+    return null;
+  }
+
   @override
   Future<Uint8List?> readCoverBytes(String coverId, int size) async {
-    final entry = await _db.managers.coverCacheTable
+    final exact = await _db.managers.coverCacheTable
         .filter((f) => f.coverId(coverId) & f.size(size))
         .getSingleOrNull();
-    if (!await cacheFileIsReady(entry)) return null;
-    final file = await cacheFile(coverId, size);
-    try {
-      return await file.readAsBytes();
-    } on Object {
+    final exactBytes = await _readEntryBytes(exact);
+    if (exactBytes != null) return exactBytes;
+
+    final serverId = scopeServerId(coverId);
+    final isLocal = serverId == AuthRepository.localServerId;
+    if (!isLocal && serverId != null) {
       return null;
     }
+
+    final lookupIds = <String>[
+      coverId,
+      if (isLocal) scopeRawId(coverId),
+      if (serverId == null) scopeId(AuthRepository.localServerId, coverId),
+    ];
+
+    if (lookupIds.length > 1) {
+      final altExact = await _db.managers.coverCacheTable
+          .filter((f) => f.coverId(lookupIds[1]) & f.size(size))
+          .getSingleOrNull();
+      final altBytes = await _readEntryBytes(altExact);
+      if (altBytes != null) return altBytes;
+    }
+
+    final larger = await _db.managers.coverCacheTable
+        .filter((f) => f.coverId.isIn(lookupIds) & f.size.isBiggerThan(size))
+        .orderBy((o) => o.size.asc())
+        .get();
+    for (final row in larger) {
+      final bytes = await _readEntryBytes(row);
+      if (bytes != null) return bytes;
+    }
+
+    final smaller = await _db.managers.coverCacheTable
+        .filter((f) => f.coverId.isIn(lookupIds) & f.size.isSmallerThan(size))
+        .orderBy((o) => o.size.desc())
+        .get();
+    for (final row in smaller) {
+      final bytes = await _readEntryBytes(row);
+      if (bytes != null) return bytes;
+    }
+    return null;
   }
 
   /// The single source of cover bytes used by the image provider: cache first,
@@ -357,7 +449,13 @@ class CoverRepository extends BaseCacheManager
     final cached = await getFileFromCache(key);
     if (cached != null) {
       try {
-        return await cached.file.readAsBytes();
+        final bytes = await cached.file.readAsBytes();
+        if (bytes.isNotEmpty) {
+          if (!cached.validTill.isAfter(DateTime.now())) {
+            unawaited(_refreshCover(coverId, key));
+          }
+          return bytes;
+        }
       } on Object {
         // fall through to the download below
       }
@@ -377,10 +475,10 @@ class CoverRepository extends BaseCacheManager
   }
 
   Future<bool> _fileReadable(File file) async {
-    if (!await file.exists()) return false;
     try {
-      await file.readAsBytes();
-      return true;
+      return await file.length() > 0;
+    } on FileSystemException {
+      return false;
     } on Object {
       return false;
     }
@@ -409,9 +507,8 @@ class CoverRepository extends BaseCacheManager
   }
 
   Future<void> invalidateCover(String coverId) async {
-    if (kIsWeb) return;
     Log.trace("removing all cache objects for cover: $coverId");
-    _memCache.removeWhere((key, value) => key.startsWith(coverId));
+    _memCache.removeWhere((key, value) => key.startsWith("$coverId\t"));
     await _db.managers.coverCacheTable
         .filter((f) => f.coverId(coverId))
         .delete();
@@ -419,14 +516,15 @@ class CoverRepository extends BaseCacheManager
     if (await dir.exists()) {
       final encodedId = base64UrlCodec.encode(coverId);
       final filePrefix = "$encodedId-";
-      await dir.list(followLinks: false).forEach((entry) async {
+      await for (final entry in dir.list(followLinks: false)) {
         if (path.basename(entry.path).startsWith(filePrefix)) {
           try {
             await entry.delete();
           } catch (_) {}
         }
-      });
+      }
     }
+    CoverImageProvider.evictCover(coverId);
   }
 
   Future<void> _pushFileToStream(
@@ -444,14 +542,6 @@ class CoverRepository extends BaseCacheManager
       }
     } on Object catch (e) {
       Log.warn("failed to load cached file for $key with error:\n$e");
-    }
-    if (cacheFile != null) {
-      // a stale or vanished file must download, but its bytes should still be
-      // sent if the server answers not modified
-      if (!await _fileReadable(cacheFile.file)) {
-        cacheFile = null;
-        _memCache.remove(key);
-      }
     }
     if (cacheFile == null || cacheFile.validTill.isBefore(DateTime.now())) {
       if (cacheFile == null) _memCache.remove(key);
@@ -496,18 +586,142 @@ class CoverRepository extends BaseCacheManager
     streamController.close();
   }
 
-  Future<void> _onAuthChanged() async {
-    if (!_auth.isAuthenticated) {
-      if (!_auth.hasServer) {
-        // The local-first state: the user never logged in, the local library is
-        // the only source and its covers live in this cache. Wiping it here
-        // would empty the library's artwork on every start.
-        return;
-      }
-      Log.trace("user not authenticated, calling emptyCache()");
-      await emptyCache();
+  List<ServerConfig>? _tryAuthServers() {
+    try {
+      return _auth.servers;
+    } on Object {
+      return null;
     }
   }
+
+  bool _tryIsAuthenticated() {
+    try {
+      return _auth.isAuthenticated;
+    } on Object {
+      return false;
+    }
+  }
+
+  Set<String>? _currentAuthenticatedRemoteServerIds() {
+    final servers = _tryAuthServers();
+    if (servers == null) return null;
+    final ids = <String>{};
+    for (final server in servers) {
+      if (server.isLocal) continue;
+      try {
+        if (_auth.isServerAuthenticated(server.id)) {
+          ids.add(server.id);
+        }
+      } on Object {
+        return null;
+      }
+    }
+    return ids;
+  }
+
+  bool _isRemoteCoverId(String coverId) {
+    final serverId = scopeServerId(coverId);
+    return serverId != null && serverId != AuthRepository.localServerId;
+  }
+
+  Future<void> _clearCoversMatching(bool Function(String coverId) match) async {
+    final evictedCoverIds = <String>{};
+    _memCache.removeWhere((key, _) {
+      final id = _idFromKey(key);
+      if (!match(id)) return false;
+      evictedCoverIds.add(id);
+      return true;
+    });
+    final allRows = await _db.managers.coverCacheTable.get();
+    final matchingIds = <String>{};
+    for (final row in allRows) {
+      if (match(row.coverId)) {
+        matchingIds.add(row.coverId);
+        evictedCoverIds.add(row.coverId);
+      }
+    }
+    if (matchingIds.isNotEmpty) {
+      await _db.managers.coverCacheTable
+          .filter((f) => f.coverId.isIn(matchingIds))
+          .delete();
+    }
+    final dir = await _cacheDir();
+    if (await dir.exists()) {
+      await for (final entry in dir.list(followLinks: false)) {
+        if (entry is! File) continue;
+        final parts = path.basename(entry.path).split("-");
+        if (parts.length < 2) continue;
+        try {
+          final id = base64UrlCodec.decode(
+            parts.take(parts.length - 1).join("-"),
+          );
+          if (match(id)) {
+            evictedCoverIds.add(id);
+            await entry.delete();
+          }
+        } catch (_) {}
+      }
+    }
+    for (final coverId in evictedCoverIds) {
+      CoverImageProvider.evictCover(coverId);
+    }
+  }
+
+  Future<void> _onAuthChanged() async {
+    final currentServers = _currentAuthenticatedRemoteServerIds();
+    if (currentServers != null) {
+      final removed = _authenticatedServerIds.difference(currentServers);
+      _authenticatedServerIds = currentServers;
+      if (removed.isEmpty) return;
+      Log.trace("servers logged out ($removed), clearing their cover cache");
+      await _clearCoversMatching(
+        (coverId) => removed.contains(scopeServerId(coverId)),
+      );
+      return;
+    }
+
+    // Fallback for tests that mock AuthRepository without `servers`.
+    final isAuth = _tryIsAuthenticated();
+    if (_wasAuthenticated && !isAuth) {
+      _wasAuthenticated = false;
+      Log.trace("user logged out, clearing remote server covers");
+      await _clearCoversMatching(_isRemoteCoverId);
+      return;
+    }
+    _wasAuthenticated = isAuth;
+  }
+
+  String? _serverIdForCoverUri(Uri uri) {
+    final servers = _tryAuthServers();
+    if (servers == null || servers.isEmpty) return null;
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    int stripCount = 0;
+    if (segments.length >= 2 &&
+        segments[segments.length - 2] == "rest" &&
+        segments.last == "getCoverArt") {
+      stripCount = 2;
+    } else if (segments.isNotEmpty && segments.last == "getCoverArt") {
+      stripCount = 1;
+    }
+    final uriBase = segments.sublist(0, segments.length - stripCount);
+    final uriScheme = uri.scheme.toLowerCase();
+    final uriHost = uri.host.toLowerCase();
+
+    for (final server in servers) {
+      final sUri = server.uri;
+      if (sUri.scheme.toLowerCase() != uriScheme) continue;
+      if (sUri.host.toLowerCase() != uriHost) continue;
+      if (sUri.port != uri.port) continue;
+      final serverBase = sUri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (listEquals(uriBase, serverBase)) {
+        return server.id;
+      }
+    }
+    return null;
+  }
+
+  @visibleForTesting
+  String urlToKey(String url) => _urlToKey(url);
 
   String _urlToKey(String url) {
     final uri = Uri.tryParse(url);
@@ -516,9 +730,13 @@ class CoverRepository extends BaseCacheManager
         uri.pathSegments.last != "getCoverArt") {
       return url;
     }
-    final String? id = uri.queryParameters["id"];
+    final String? rawId = uri.queryParameters["id"];
     final String size = uri.queryParameters["size"] ?? "512";
-    if (id == null) return url;
+    if (rawId == null) return url;
+    final serverId = _serverIdForCoverUri(uri);
+    final id = serverId != null && scopeServerId(rawId) != serverId
+        ? scopeId(serverId, rawId)
+        : rawId;
     return "$id\t$size";
   }
 
@@ -727,6 +945,13 @@ class CoverRepository extends BaseCacheManager
   String? _cacheDirPath;
 
   Future<Directory> _cacheDir() async {
+    if (kIsWeb || persistBytesInRow) {
+      final dir = fs.directory(_cacheDirPath ??= "/covers");
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      return dir;
+    }
     _cacheDirPath ??= path.join(
       (await getApplicationCacheDirectory()).path,
       "covers",
@@ -744,7 +969,7 @@ class CoverRepository extends BaseCacheManager
 
   Future<bool> cacheFileIsReady(CoverCacheTableData? obj) async {
     if (obj == null || !obj.fileFullyWritten) return false;
-    if (persistBytesInRow) return obj.bytes != null;
+    if (persistBytesInRow) return obj.bytes != null && obj.bytes!.isNotEmpty;
     return cacheFileExists(obj.coverId, obj.size);
   }
 
@@ -753,7 +978,8 @@ class CoverRepository extends BaseCacheManager
       final entry = await _db.managers.coverCacheTable
           .filter((f) => f.coverId(coverId) & f.size(size))
           .getSingleOrNull();
-      final exists = entry != null && entry.bytes != null;
+      final exists =
+          entry != null && entry.bytes != null && entry.bytes!.isNotEmpty;
       if (!exists) {
         _memCache.remove(getKey(coverId, size));
         await _db.managers.coverCacheTable
@@ -763,7 +989,7 @@ class CoverRepository extends BaseCacheManager
       return exists;
     }
     File f = await cacheFile(coverId, size);
-    final exists = await f.exists();
+    final exists = await _fileReadable(f);
     if (!exists) {
       _memCache.remove(getKey(coverId, size));
       await _db.managers.coverCacheTable

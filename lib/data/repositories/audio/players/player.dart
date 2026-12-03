@@ -44,8 +44,12 @@ abstract class AudioPlayer {
 
   AudioPlayer({required this._downloader});
 
-  late Uri _streamUri;
-  late Uri _coverUri;
+  // The base stream/cover URLs are resolved per song, so a queue that mixes
+  // songs from several servers signs each one with the connection of the
+  // server that owns it. A single mutable base broke a mixed queue: whichever
+  // server was configured last signed both the current and the next song.
+  Uri Function(Song song)? _streamBase;
+  Uri Function(Song song)? _coverBase;
 
   late bool _supportsTimeOffset;
 
@@ -73,16 +77,16 @@ abstract class AudioPlayer {
   ValueNotifier<Song?> nextSong = ValueNotifier(null);
 
   Future<void> configureServerURL({
-    required Uri streamUri,
-    required Uri coverUri,
+    required Uri Function(Song song) streamUriFor,
+    required Uri Function(Song song) coverUriFor,
     required bool supportsTimeOffset,
     required bool supportsTimeOffsetMs,
     int? maxBitRate,
     String? format,
     bool updateCurrentMediaItem = false,
   }) async {
-    _streamUri = streamUri;
-    _coverUri = coverUri;
+    _streamBase = streamUriFor;
+    _coverBase = coverUriFor;
     _supportsTimeOffset = supportsTimeOffset;
     _supportsTimeOffsetMs = supportsTimeOffsetMs;
     _maxBitRate = maxBitRate;
@@ -191,6 +195,7 @@ abstract class AudioPlayer {
       }
     }
 
+    final base = _streamBase?.call(s) ?? Uri();
     final queryParams = {
       "id": [scopeRawId(s.id)],
       if (_format != null) "format": [_format],
@@ -199,15 +204,15 @@ abstract class AudioPlayer {
         "timeOffsetMs": [pos.inMilliseconds.toString()],
       if (pos != null && !supportsTimeOffsetMs && supportsTimeOffset)
         "timeOffset": [(pos.inMilliseconds / 1000).round().toString()],
-      ..._streamUri.queryParametersAll,
+      ...base.queryParametersAll,
     };
     return Uri(
-      host: _streamUri.host,
-      path: _streamUri.path,
-      scheme: _streamUri.scheme,
-      port: _streamUri.port,
-      userInfo: _streamUri.userInfo,
-      fragment: _streamUri.fragment.isNotEmpty ? _streamUri.fragment : null,
+      host: base.host,
+      path: base.path,
+      scheme: base.scheme,
+      port: base.port,
+      userInfo: base.userInfo,
+      fragment: base.fragment.isNotEmpty ? base.fragment : null,
       queryParameters: queryParams,
     );
   }
@@ -215,18 +220,19 @@ abstract class AudioPlayer {
   @protected
   Uri? constructCoverUri(Song? s) {
     if (s == null) return null;
+    final base = _coverBase?.call(s) ?? Uri();
     final queryParams = {
       "id": [scopeRawId(s.coverId)],
       "size": ["512"],
-      ..._coverUri.queryParametersAll,
+      ...base.queryParametersAll,
     };
     return Uri(
-      host: _coverUri.host,
-      path: _coverUri.path,
-      scheme: _coverUri.scheme,
-      port: _coverUri.port,
-      userInfo: _coverUri.userInfo,
-      fragment: _coverUri.fragment.isNotEmpty ? _coverUri.fragment : null,
+      host: base.host,
+      path: base.path,
+      scheme: base.scheme,
+      port: base.port,
+      userInfo: base.userInfo,
+      fragment: base.fragment.isNotEmpty ? base.fragment : null,
       queryParameters: queryParams,
     );
   }

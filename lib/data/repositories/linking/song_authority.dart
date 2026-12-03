@@ -46,20 +46,27 @@ class SongAuthority {
         result.add(song);
         continue;
       }
-      final link = await _links.serverSongForLocal(scopeRawId(song.id));
-      if (link == null) {
+      final links = await _links.serverSongsForLocal(scopeRawId(song.id));
+      if (links.isEmpty) {
         result.add(song);
         continue;
       }
-      final scoped = scopeId(link.serverConfigId, link.serverSongId);
-      if (serverIds.contains(scoped)) {
+      final scopedIds = [
+        for (final link in links)
+          scopeId(link.serverConfigId, link.serverSongId),
+      ];
+      if (scopedIds.any(serverIds.contains)) {
         continue;
       }
-      final row =
-          await (_database.select(_database.songTable)
-                ..where((t) => t.id.equals(scoped))
-                ..limit(1))
-              .getSingleOrNull();
+      db.SongTableData? row;
+      for (final scoped in scopedIds) {
+        row =
+            await (_database.select(_database.songTable)
+                  ..where((t) => t.id.equals(scoped))
+                  ..limit(1))
+                .getSingleOrNull();
+        if (row != null) break;
+      }
       result.add(row == null ? song : _songs.songFromDBModel(row));
     }
     return result;

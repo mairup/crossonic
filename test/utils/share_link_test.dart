@@ -59,6 +59,19 @@ void main() {
       expect(songShareLink('mx1kQv9p/3'), _expected('song', 'mx1kQv9p%2F3'));
     });
 
+    test('a server-scoped id drops the sender\'s server namespace', () {
+      // the link is handed to another device or person, where the sender's
+      // random server registry id does not exist; only the raw id travels.
+      expect(
+        songShareLink('0b8f2a4e-1c3d-4f5a-9e6b-7c8d9e0f1a2b:s09'),
+        _expected('song', 's09'),
+      );
+      expect(
+        albumShareLink('local:folder-abc'),
+        _expected('release', 'folder-abc'),
+      );
+    });
+
     test('ids are percent-encoded, never split into extra path segments', () {
       if (appShareHost.isEmpty) return;
       final link = songShareLink('a b&c');
@@ -90,8 +103,10 @@ void main() {
     }
 
     test('the dev config claims the dev deployment', () {
-      expect(_valueIn('config/app_host.json', 'APP_HOST'),
-          'crossonic.mairup.space');
+      expect(
+        _valueIn('config/app_host.json', 'APP_HOST'),
+        'crossonic.mairup.space',
+      );
     });
 
     test('the dev config shares the canonical host, not the one it claims', () {
@@ -138,8 +153,8 @@ void main() {
     });
 
     test('the Android manifest takes the hosts from the placeholders', () {
-      final manifest =
-          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      final manifest = File('android/app/src/main/AndroidManifest.xml')
+          .readAsStringSync();
       expect(manifest, isNot(contains('mairup.space')));
       expect(manifest, contains(r'android:host="${appHost}"'));
       expect(manifest, contains(r'android:host="${appHostAlt}"'));

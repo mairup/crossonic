@@ -200,6 +200,9 @@ class _SettingsPageState extends State<SettingsPage> {
           ListenableBuilder(
             listenable: _viewModel,
             builder: (context, _) {
+              if (!_viewModel.canLogout) {
+                return const SizedBox.shrink();
+              }
               return ListTile(
                 title: const Text("Logout"),
                 trailing: const Icon(Icons.logout),

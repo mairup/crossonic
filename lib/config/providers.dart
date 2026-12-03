@@ -110,6 +110,7 @@ Future<List<SingleChildWidget>> createProviders({
     subsonic: subsonicService,
     database: database,
   );
+  await favoritesRepository.load();
 
   final songRepository = SongRepository(
     db: database,

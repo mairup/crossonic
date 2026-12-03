@@ -82,6 +82,8 @@ abstract class SyncFolderTarget {
 class FileSystemSyncFolder implements SyncFolderTarget {
   FileSystemSyncFolder(this.root);
 
+  static int _tempCounter = 0;
+
   final String root;
 
   @override
@@ -95,11 +97,23 @@ class FileSystemSyncFolder implements SyncFolderTarget {
   }) async {
     final destination = File(p.join(root, p.joinAll(relativePath.split('/'))));
     await destination.parent.create(recursive: true);
-    // write to a sibling file and rename, so a failed copy never leaves a
-    // half-written song where the mapping says a complete one is
-    final temporary = File('${destination.path}.tmp');
-    await source.copy(temporary.path);
-    await temporary.rename(destination.path);
+    // write to a unique sibling file and rename, so concurrent writes never
+    // collide and a failed copy never leaves a half-written file behind
+    final temporary = File(
+      '${destination.path}.${DateTime.now().microsecondsSinceEpoch}'
+      '.${_tempCounter++}.tmp',
+    );
+    try {
+      await source.copy(temporary.path);
+      await temporary.rename(destination.path);
+    } catch (_) {
+      if (await temporary.exists()) {
+        try {
+          await temporary.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
     final stat = await destination.stat();
     return SyncFolderFile(
       relativePath: relativePath,
@@ -172,6 +186,8 @@ class SafSyncFolder implements SyncFolderTarget {
     Future<Directory> Function()? tempDirectory,
   }) : _tempDirectory = tempDirectory ?? getTemporaryDirectory;
 
+  static int _tempCounter = 0;
+
   final SyncFolderSafClient saf;
   final String treeUri;
   final Future<Directory> Function() _tempDirectory;
@@ -225,17 +241,17 @@ class SafSyncFolder implements SyncFolderTarget {
 
   @override
   Future<SyncFolderFile?> fileAt(String relativePath) async {
-    final entries = await saf.listTree(treeUri);
-    for (final entry in entries) {
-      if (entry.relativePath != relativePath) continue;
-      return SyncFolderFile(
-        relativePath: relativePath,
-        location: entry.documentUri,
-        lastModified: entry.lastModified,
-        size: entry.size,
-      );
-    }
-    return null;
+    final entry = await saf.findDocument(
+      treeUri: treeUri,
+      relativePath: relativePath,
+    );
+    if (entry == null) return null;
+    return SyncFolderFile(
+      relativePath: relativePath,
+      location: entry.documentUri,
+      lastModified: entry.lastModified,
+      size: entry.size,
+    );
   }
 
   @override
@@ -249,7 +265,8 @@ class SafSyncFolder implements SyncFolderTarget {
     final file = File(
       p.join(
         directory.path,
-        'crossonic-sync-${DateTime.now().microsecondsSinceEpoch}',
+        'crossonic-sync-${DateTime.now().microsecondsSinceEpoch}'
+        '-${_tempCounter++}',
       ),
     );
     await saf.copyDocumentToFile(sourceDocUri: location, destPath: file.path);

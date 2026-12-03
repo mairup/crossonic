@@ -27,6 +27,7 @@ import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/data/services/permissions/local_network_permission.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart';
 
@@ -68,10 +69,13 @@ class AuthRepository extends ChangeNotifier {
   // legacy single-server keys, migrated to the registry in loadState
   static const _legacyServerUriKey = "server_uri";
   static const _legacyServerFeaturesKey = "server_features";
+  static const _legacyMusicFoldersKey = "music_folders.selected";
 
   static const _serverConfigsKey = "server_configs";
+  static const _activeServerIdKey = "active_server_id";
 
   static String _featuresKey(String id) => "server_features_$id";
+  static String _musicFoldersKey(String id) => "music_folders.selected_$id";
 
   static const String localServerId = "local";
   static final Uri localServerUri = Uri.parse("local://local");
@@ -119,11 +123,20 @@ class AuthRepository extends ChangeNotifier {
       for (final server in _servers) {
         final state = await AuthState.loadFor(_storage, server.id);
         if (state != null) _authStates[server.id] = state;
-        await _loadFeatures(server.id);
+        if (server.isLocal) {
+          _serverFeatures[server.id] = localServerFeatures();
+        } else {
+          await _loadFeatures(server.id);
+        }
       }
     }
 
     await _ensureLocalSource();
+
+    final savedActiveId = await _keyValue.loadString(_activeServerIdKey);
+    if (savedActiveId != null && _servers.any((s) => s.id == savedActiveId)) {
+      _activeServerId = savedActiveId;
+    }
 
     if (_servers.isNotEmpty && _activeServerId == null) {
       _activeServerId = _firstRealServer().id;
@@ -194,6 +207,16 @@ class AuthRepository extends ChangeNotifier {
       _serverFeatures[id] = features;
     }
 
+    final legacyFolders = await _keyValue.loadIntList(_legacyMusicFoldersKey);
+    if (legacyFolders != null) {
+      if (legacyFolders.isNotEmpty) {
+        await _keyValue.store(_musicFoldersKey(id), legacyFolders);
+      }
+      await _keyValue.remove(_legacyMusicFoldersKey);
+    }
+
+    await _migrateLegacyFavorites(id);
+
     final rawState = await _storage.read(AuthState.storageKey);
     if (rawState != null) {
       await _storage.write(AuthState.storageKeyFor(id), rawState);
@@ -202,12 +225,34 @@ class AuthRepository extends ChangeNotifier {
     }
 
     await _persistRegistry();
+    await _persistActiveServerId();
 
     await _storage.delete(AuthState.storageKey);
     await _keyValue.remove(_legacyServerUriKey);
     await _keyValue.remove(_legacyServerFeaturesKey);
 
     return true;
+  }
+
+  Future<void> _migrateLegacyFavorites(String serverId) async {
+    final rows = await _database.managers.favoritesTable.get();
+    final unscoped = rows.where((r) => !r.id.contains(":")).toList();
+    if (unscoped.isEmpty) return;
+    await _database.transaction(() async {
+      for (final row in unscoped) {
+        await _database.managers.favoritesTable.create(
+          (o) => o(
+            id: "$serverId:${row.id}",
+            type: row.type,
+            starred: row.starred,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+        await _database.managers.favoritesTable
+            .filter((f) => f.id(row.id) & f.type(row.type))
+            .delete();
+      }
+    });
   }
 
   Future<Result<void>> connect(Uri serverUri) async {
@@ -309,8 +354,9 @@ class AuthRepository extends ChangeNotifier {
     _servers.add(server);
     _activeServerId = server.id;
     await _persistRegistry();
+    await _persistActiveServerId();
 
-    serverFeatures.value = ServerFeatures(
+    final features = ServerFeatures(
       isOpenSubsonic: info.isOpenSubsonic,
       isCrossonic: info.isCrossonic,
       isNavidrome: info.isNavidrome,
@@ -318,9 +364,11 @@ class AuthRepository extends ChangeNotifier {
       supportsTokenAuth: supportsTokenAuth,
       crossonicVersion: crossonicVersion,
     );
+    _serverFeatures[server.id] = features;
+    serverFeatures.value = features;
 
     // calls persistState and notifyListeners
-    await _loadOpenSubsonicExtensions();
+    await _loadOpenSubsonicExtensions(serverId: server.id);
 
     return const Result.ok(null);
   }
@@ -331,8 +379,10 @@ class AuthRepository extends ChangeNotifier {
     final index = _servers.indexWhere((s) => s.id == id);
     if (index == -1) return;
 
+    await _database.clearServerData(id);
     await _storage.delete(AuthState.storageKeyFor(id));
     await _keyValue.remove(_featuresKey(id));
+    await _keyValue.remove(_musicFoldersKey(id));
 
     final wasActive = _activeServerId == id;
     _servers.removeAt(index);
@@ -355,15 +405,19 @@ class AuthRepository extends ChangeNotifier {
     }
 
     await _persistRegistry();
+    await _persistActiveServerId();
     notifyListeners();
   }
 
   Future<void> setActiveServer(String id) async {
-    _requireServer(id);
+    final server = _requireServer(id);
     if (_activeServerId == id) return;
 
     _activeServerId = id;
-    serverFeatures.value = await _loadFeatures(id);
+    serverFeatures.value = server.isLocal
+        ? localServerFeatures()
+        : await _loadFeatures(id);
+    await _persistActiveServerId();
     notifyListeners();
   }
 
@@ -403,13 +457,16 @@ class AuthRepository extends ChangeNotifier {
   }
 
   bool isServerAuthenticated(String id) {
-    if (_servers.any((server) => server.id == id && server.isLocal)) return true;
+    if (_servers.any((server) => server.id == id && server.isLocal)) {
+      return true;
+    }
     return _authStates.containsKey(id);
   }
 
   Future<Result<void>> _refreshServerFeatures() async {
     final server = _activeServer;
     if (server == null || server.isLocal) return const Result.ok(null);
+    final id = server.id;
     final result = await _openSubsonicService.fetchServerInfo(server.uri);
     switch (result) {
       case Err<ServerInfo>():
@@ -423,6 +480,7 @@ class AuthRepository extends ChangeNotifier {
         return Result.error(result.error);
       case Ok<ServerInfo>():
     }
+    if (!_servers.any((s) => s.id == id)) return const Result.ok(null);
     final info = result.value;
 
     Version? crossonicVersion;
@@ -436,15 +494,22 @@ class AuthRepository extends ChangeNotifier {
       }
     }
 
-    serverFeatures.value = serverFeatures.value.copyWith(
+    final base = _activeServerId == id
+        ? serverFeatures.value
+        : (_serverFeatures[id] ?? ServerFeatures());
+    final updated = base.copyWith(
       isOpenSubsonic: info.isOpenSubsonic,
       isCrossonic: info.isCrossonic,
       isNavidrome: info.isNavidrome,
       crossonicVersion: crossonicVersion,
     );
+    _serverFeatures[id] = updated;
+    if (_activeServerId == id) {
+      serverFeatures.value = updated;
+    }
 
     // calls persistState and notifyListeners
-    await _loadOpenSubsonicExtensions();
+    await _loadOpenSubsonicExtensions(serverId: id);
 
     return const Result.ok(null);
   }
@@ -453,15 +518,19 @@ class AuthRepository extends ChangeNotifier {
     String username,
     String password,
   ) async {
-    final id = _activeServerId;
-    if (id == null) return Result.error(UnauthenticatedException());
-    AuthState auth = serverFeatures.value.supportsTokenAuth
+    final server = _activeServer;
+    final id = server?.id;
+    if (id == null || server == null || server.isLocal) {
+      return Result.error(UnauthenticatedException());
+    }
+    final currentFeatures = featuresFor(id);
+    AuthState auth = currentFeatures.supportsTokenAuth
         ? AuthStateToken(username: username, password: password)
         : AuthStatePassword(username: username, password: password);
     final connection = Connection(
-      baseUri: _activeServer!.uri,
+      baseUri: server.uri,
       auth: auth,
-      supportsPost: serverFeatures.value.formPost.contains(1),
+      supportsPost: currentFeatures.formPost.contains(1),
     );
 
     final result = await _openSubsonicService.ping(connection);
@@ -471,10 +540,14 @@ class AuthRepository extends ChangeNotifier {
             result.error is SubsonicException &&
             (result.error as SubsonicException).code ==
                 SubsonicErrorCode.tokenAuthNotSupported) {
-          serverFeatures.value = serverFeatures.value.copyWith(
+          final updated = featuresFor(id).copyWith(
             supportsTokenAuth: false,
-            crossonicVersion: serverFeatures.value.crossonicVersion,
+            crossonicVersion: featuresFor(id).crossonicVersion,
           );
+          _serverFeatures[id] = updated;
+          if (_activeServerId == id) {
+            serverFeatures.value = updated;
+          }
           notifyListeners();
           return loginUsernamePassword(username, password);
         } else {
@@ -489,20 +562,23 @@ class AuthRepository extends ChangeNotifier {
 
     notifyListeners();
 
-    if (!serverFeatures.value.loadedExtensions) {
-      _loadOpenSubsonicExtensions();
+    if (!featuresFor(id).loadedExtensions) {
+      _loadOpenSubsonicExtensions(serverId: id);
     }
 
     return const Result.ok(null);
   }
 
   Future<Result<void>> loginApiKey(String apiKey) async {
-    final id = _activeServerId;
-    if (id == null) return Result.error(UnauthenticatedException());
+    final server = _activeServer;
+    final id = server?.id;
+    if (id == null || server == null || server.isLocal) {
+      return Result.error(UnauthenticatedException());
+    }
     final connection = Connection(
-      baseUri: _activeServer!.uri,
+      baseUri: server.uri,
       auth: AuthStateApiKey(username: "", apiKey: apiKey),
-      supportsPost: serverFeatures.value.formPost.contains(1),
+      supportsPost: featuresFor(id).formPost.contains(1),
     );
     final result = await _openSubsonicService.tokenInfo(connection);
     switch (result) {
@@ -534,24 +610,33 @@ class AuthRepository extends ChangeNotifier {
 
   Future<void> logout(bool keepServerUri) async {
     final id = _activeServerId;
-    await _database.clearAll();
-    if (id == null) {
-      notifyListeners();
+    if (id == null || id == localServerId) {
       return;
     }
     if (keepServerUri) {
+      await _database.clearServerData(id);
+      await _keyValue.remove(_musicFoldersKey(id));
       _authStates.remove(id);
       await _persistState(id);
+      await _persistRegistry();
+      await _persistActiveServerId();
       notifyListeners();
     } else {
       await removeServer(id);
     }
   }
 
-  Future<void> _loadOpenSubsonicExtensions() async {
-    final id = _activeServerId;
-    final server = _activeServer;
-    if (id == null || server == null || server.isLocal) return;
+  Future<void> _loadOpenSubsonicExtensions({String? serverId}) async {
+    final id = serverId ?? _activeServerId;
+    if (id == null) return;
+    ServerConfig? server;
+    for (final s in _servers) {
+      if (s.id == id) {
+        server = s;
+        break;
+      }
+    }
+    if (server == null || server.isLocal) return;
     Log.debug("loading OpenSubsonic extensions...");
     final Result<Iterable<OpenSubsonicExtensionModel>> result;
     final state = _authStates[id];
@@ -564,6 +649,7 @@ class AuthRepository extends ChangeNotifier {
         Connection(baseUri: server.uri, auth: EmptyAuth(), supportsPost: false),
       );
     }
+    if (!_servers.any((s) => s.id == id)) return;
     if (result is Ok) {
       final extensions =
           (result as Ok<Iterable<OpenSubsonicExtensionModel>>).value;
@@ -584,14 +670,21 @@ class AuthRepository extends ChangeNotifier {
         }
       }
       Log.debug("available OpenSubsonic extensions:\n${extensions.join("\n")}");
-      serverFeatures.value = serverFeatures.value.copyWith(
+      final base = _activeServerId == id
+          ? serverFeatures.value
+          : (_serverFeatures[id] ?? ServerFeatures());
+      final updated = base.copyWith(
         loadedExtensions: true,
         formPost: formPost,
         transcodeOffset: transcodeOffset,
         songLyrics: songLyrics,
         apiKeyAuthentication: apiKeyAuthentication,
-        crossonicVersion: serverFeatures.value.crossonicVersion,
+        crossonicVersion: base.crossonicVersion,
       );
+      _serverFeatures[id] = updated;
+      if (_activeServerId == id) {
+        serverFeatures.value = updated;
+      }
     } else {
       Log.error(
         "failed to load OpenSubsonic extensions",
@@ -609,9 +702,22 @@ class AuthRepository extends ChangeNotifier {
     );
   }
 
+  Future<void> _persistActiveServerId() async {
+    final id = _activeServerId;
+    if (id == null) {
+      await _keyValue.remove(_activeServerIdKey);
+    } else {
+      await _keyValue.store(_activeServerIdKey, id);
+    }
+  }
+
   Future<void> _persistState(String id) async {
     Log.trace("storing server features for $id...");
-    await _keyValue.store(_featuresKey(id), serverFeatures.value);
+    final features = _activeServerId == id
+        ? serverFeatures.value
+        : (_serverFeatures[id] ?? ServerFeatures());
+    _serverFeatures[id] = features;
+    await _keyValue.store(_featuresKey(id), features);
     final state = _authStates[id];
     if (state != null) {
       Log.trace("storing auth state for $id...");
@@ -637,6 +743,10 @@ class AuthRepository extends ChangeNotifier {
   /// A server the user can log into. The local source (#1) is always registered
   /// and needs no login, so it never counts here.
   bool get hasServer => _servers.any((server) => !server.isLocal);
+
+  /// Whether at least one real (non-local) server is currently signed in.
+  bool get hasAuthenticatedServer =>
+      _servers.any((s) => !s.isLocal && _authStates.containsKey(s.id));
 
   bool get isAuthenticated {
     final id = _activeServerId;

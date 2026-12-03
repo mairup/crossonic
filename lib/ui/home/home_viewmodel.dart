@@ -41,6 +41,12 @@ class HomeViewModel extends ChangeNotifier {
   bool get folderConfigured =>
       _sync.localSyncSupported && _sync.syncFolderIsDefault == false;
 
+  /// Whether the home page should ask the user to pick a music folder. Only a
+  /// platform that has a local library can pick one; on web the card would sit
+  /// at the top of home forever, since there is nothing to configure.
+  bool get showFirstRunFolderCard =>
+      _sync.localSyncSupported && !folderConfigured;
+
   StreamSubscription? _musicFolderSub;
 
   late final HomeRefreshCoordinator _refreshCoordinator;

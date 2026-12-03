@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/utils/app_host.dart';
 import 'package:flutter/foundation.dart';
@@ -22,14 +23,16 @@ import 'package:share_plus/share_plus.dart';
 // the production deployment even when the build that produced it runs
 // against the dev one.
 
-String albumShareLink(String albumId) => _routeLink("release", albumId);
+String albumShareLink(String albumId) =>
+    _routeLink("release", scopeRawId(albumId));
 
-String artistShareLink(String artistId) => _routeLink("artist", artistId);
+String artistShareLink(String artistId) =>
+    _routeLink("artist", scopeRawId(artistId));
 
 String playlistShareLink(String playlistId) =>
-    _routeLink("playlist", playlistId);
+    _routeLink("playlist", scopeRawId(playlistId));
 
-String songShareLink(String songId) => _routeLink("song", songId);
+String songShareLink(String songId) => _routeLink("song", scopeRawId(songId));
 
 /// Shares the item's internal app link.
 ///
@@ -66,11 +69,16 @@ Future<void> shareItem(BuildContext context, String url) async {
 String _routeLink(String route, String id) {
   // no APP_HOST in the build means no canonical domain to point at
   if (!kIsWeb && appShareHost.isEmpty) return "";
+  // ids are namespaced `<serverId>:<rawId>` where serverId is this device's
+  // random registry id. A link handed to another person or device must not
+  // carry it: that server does not exist there, so the receiver resolves the
+  // raw id against their own active server instead.
+  final rawId = scopeRawId(id);
   final base = kIsWeb
       ? Uri(scheme: Uri.base.scheme, host: Uri.base.host, port: Uri.base.port)
       : Uri(scheme: "https", host: appShareHost);
   // pathSegments percent-encodes path-reserved characters. Navidrome song ids
   // contain "/", which must stay inside one segment so the link never has
   // extra path parts to split on at parse time.
-  return base.replace(pathSegments: [route, id]).toString();
+  return base.replace(pathSegments: [route, rawId]).toString();
 }

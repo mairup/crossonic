@@ -106,6 +106,9 @@ class FakeFavoritesRepository extends ChangeNotifier
   void updateAll(
     Iterable<({FavoriteType type, String id, DateTime? starred})> list,
   ) {}
+
+  @override
+  Future<void> load() async {}
 }
 
 Song makeSong(String id) => Song(
@@ -157,6 +160,7 @@ void main() {
     registerFallbackValue(makeSong(''));
     registerFallbackValue(FavoriteType.song);
     registerFallbackValue(Uri());
+    registerFallbackValue((Song s) => Uri());
   });
 
   setUp(() {
@@ -192,14 +196,16 @@ void main() {
     when(() => replayGain.mode).thenReturn(ReplayGainMode.disabled);
     when(() => prefetch.enabled).thenReturn(false);
     when(() => player.supportsFilePlayback).thenReturn(false);
-    when(() => player.configureServerURL(
-      streamUri: any(named: 'streamUri'),
-      coverUri: any(named: 'coverUri'),
-      supportsTimeOffset: any(named: 'supportsTimeOffset'),
-      supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
-      maxBitRate: any(named: 'maxBitRate'),
-      format: any(named: 'format'),
-    )).thenAnswer((_) async {});
+    when(
+      () => player.configureServerURL(
+        streamUriFor: any(named: 'streamUriFor'),
+        coverUriFor: any(named: 'coverUriFor'),
+        supportsTimeOffset: any(named: 'supportsTimeOffset'),
+        supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
+        maxBitRate: any(named: 'maxBitRate'),
+        format: any(named: 'format'),
+      ),
+    ).thenAnswer((_) async {});
     when(() => player.stop()).thenAnswer((_) async {});
     when(() => player.applyReplayGain(any())).thenAnswer((_) async {});
     when(() => player.advance).thenAnswer((_) => const Stream<void>.empty());
@@ -207,44 +213,46 @@ void main() {
         .thenAnswer((_) => const Stream<Duration>.empty());
     when(() => player.unplayableMedia)
         .thenAnswer((_) => const Stream<Song>.empty());
-    when(() => player.positionUpdateStream).thenAnswer(
-      (_) => BehaviorSubject<Duration>.seeded(Duration.zero).stream,
-    );
+    when(
+      () => player.positionUpdateStream,
+    ).thenAnswer((_) => BehaviorSubject<Duration>.seeded(Duration.zero).stream);
     when(() => player.playbackStatus).thenAnswer(
-      (_) => BehaviorSubject<PlaybackStatus>.seeded(
-        PlaybackStatus.stopped,
-      ).stream,
+      (_) =>
+          BehaviorSubject<PlaybackStatus>.seeded(PlaybackStatus.stopped).stream,
     );
     when(() => queue.current).thenAnswer((_) => currentSubject.stream);
     when(() => queue.currentAndNext)
         .thenAnswer((_) => currentAndNextSubject.stream);
-    when(() => queue.looping).thenAnswer(
-      (_) => BehaviorSubject<bool>.seeded(false).stream,
-    );
+    when(() => queue.looping)
+        .thenAnswer((_) => BehaviorSubject<bool>.seeded(false).stream);
     when(() => queue.addListener(any())).thenReturn(null);
     when(() => queue.removeListener(any())).thenReturn(null);
     when(() => prefetcher.songCached)
         .thenAnswer((_) => const Stream<Song>.empty());
     when(() => prefetcher.songRemovedFromCache)
         .thenAnswer((_) => const Stream<String>.empty());
-    when(() => subsonic.getCoverUri(
-      any(),
-      size: any(named: 'size'),
-      constantSalt: any(named: 'constantSalt'),
-    )).thenReturn(Uri.parse("http://localhost/rest/getCoverArt?id=1"));
-    when(() => integration.ensureInitialized(
-      onPlay: any(named: 'onPlay'),
-      onPause: any(named: 'onPause'),
-      onSeek: any(named: 'onSeek'),
-      onPlayNext: any(named: 'onPlayNext'),
-      onPlayPrev: any(named: 'onPlayPrev'),
-      onStop: any(named: 'onStop'),
-      onVolumeChanged: any(named: 'onVolumeChanged'),
-      onLoopChanged: any(named: 'onLoopChanged'),
-      onFavoriteToggled: any(named: 'onFavoriteToggled'),
-      onVolumeUp: any(named: 'onVolumeUp'),
-      onVolumeDown: any(named: 'onVolumeDown'),
-    )).thenAnswer((invocation) async {
+    when(
+      () => subsonic.getCoverUri(
+        any(),
+        size: any(named: 'size'),
+        constantSalt: any(named: 'constantSalt'),
+      ),
+    ).thenReturn(Uri.parse("http://localhost/rest/getCoverArt?id=1"));
+    when(
+      () => integration.ensureInitialized(
+        onPlay: any(named: 'onPlay'),
+        onPause: any(named: 'onPause'),
+        onSeek: any(named: 'onSeek'),
+        onPlayNext: any(named: 'onPlayNext'),
+        onPlayPrev: any(named: 'onPlayPrev'),
+        onStop: any(named: 'onStop'),
+        onVolumeChanged: any(named: 'onVolumeChanged'),
+        onLoopChanged: any(named: 'onLoopChanged'),
+        onFavoriteToggled: any(named: 'onFavoriteToggled'),
+        onVolumeUp: any(named: 'onVolumeUp'),
+        onVolumeDown: any(named: 'onVolumeDown'),
+      ),
+    ).thenAnswer((invocation) async {
       onFavoriteToggled =
           invocation.namedArguments[#onFavoriteToggled]
               as Future<void> Function();
@@ -266,45 +274,54 @@ void main() {
         localSource: localSource,
       );
 
-  test('tells the media integration the favorite state of the current song', () async {
-    favorites.favoriteIDs.add((FavoriteType.song, 'b'));
-    createManager();
+  test(
+    'tells the media integration the favorite state of the current song',
+    () async {
+      favorites.favoriteIDs.add((FavoriteType.song, 'b'));
+      createManager();
 
-    currentSubject.add(makeSong('a'));
-    await pumpEventQueue();
-    verify(() => integration.updateFavorite(false)).called(1);
+      currentSubject.add(makeSong('a'));
+      await pumpEventQueue();
+      verify(() => integration.updateFavorite(false)).called(1);
 
-    currentSubject.add(makeSong('b'));
-    await pumpEventQueue();
-    verify(() => integration.updateFavorite(true)).called(1);
-  });
+      currentSubject.add(makeSong('b'));
+      await pumpEventQueue();
+      verify(() => integration.updateFavorite(true)).called(1);
+    },
+  );
 
-  test('a favorite action from the notification favorites the current song', () async {
-    createManager();
-    currentSubject.add(makeSong('a'));
-    await pumpEventQueue();
+  test(
+    'a favorite action from the notification favorites the current song',
+    () async {
+      createManager();
+      currentSubject.add(makeSong('a'));
+      await pumpEventQueue();
 
-    await onFavoriteToggled();
+      await onFavoriteToggled();
 
-    expect(favorites.setFavoriteCalls, [
-      (type: FavoriteType.song, id: 'a', favorite: true),
-    ]);
-    verify(() => integration.updateFavorite(true)).called(1);
-  });
+      expect(favorites.setFavoriteCalls, [
+        (type: FavoriteType.song, id: 'a', favorite: true),
+      ]);
+      verify(() => integration.updateFavorite(true)).called(1);
+    },
+  );
 
-  test('a favorite action from the notification unfavorites a favorite song', () async {
-    favorites.favoriteIDs.add((FavoriteType.song, 'a'));
-    createManager();
-    currentSubject.add(makeSong('a'));
-    await pumpEventQueue();
+  test(
+    'a favorite action from the notification unfavorites a favorite song',
+    () async {
+      favorites.favoriteIDs.add((FavoriteType.song, 'a'));
+      createManager();
+      currentSubject.add(makeSong('a'));
+      await pumpEventQueue();
 
-    await onFavoriteToggled();
+      await onFavoriteToggled();
 
-    expect(favorites.setFavoriteCalls, [
-      (type: FavoriteType.song, id: 'a', favorite: false),
-    ]);
-    verify(() => integration.updateFavorite(false)).called(1);
-  });
+      expect(favorites.setFavoriteCalls, [
+        (type: FavoriteType.song, id: 'a', favorite: false),
+      ]);
+      verify(() => integration.updateFavorite(false)).called(1);
+    },
+  );
 
   test('a favorite change from elsewhere updates the notification', () async {
     createManager();
@@ -334,15 +351,19 @@ void main() {
       when(() => auth.activeServerId).thenReturn('local');
 
       Uri? configured;
-      when(() => player.configureServerURL(
-        streamUri: any(named: 'streamUri'),
-        coverUri: any(named: 'coverUri'),
-        supportsTimeOffset: any(named: 'supportsTimeOffset'),
-        supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
-        maxBitRate: any(named: 'maxBitRate'),
-        format: any(named: 'format'),
-      )).thenAnswer((invocation) async {
-        configured = invocation.namedArguments[#streamUri] as Uri;
+      when(
+        () => player.configureServerURL(
+          streamUriFor: any(named: 'streamUriFor'),
+          coverUriFor: any(named: 'coverUriFor'),
+          supportsTimeOffset: any(named: 'supportsTimeOffset'),
+          supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
+          maxBitRate: any(named: 'maxBitRate'),
+          format: any(named: 'format'),
+        ),
+      ).thenAnswer((invocation) async {
+        final f =
+            invocation.namedArguments[#streamUriFor] as Uri Function(Song);
+        configured = f(makeSong('local:uuid1'));
       });
 
       // the current song is in the queue when the manager starts: its
@@ -361,15 +382,19 @@ void main() {
       when(() => auth.activeServerId).thenReturn('local');
 
       Uri? configured;
-      when(() => player.configureServerURL(
-        streamUri: any(named: 'streamUri'),
-        coverUri: any(named: 'coverUri'),
-        supportsTimeOffset: any(named: 'supportsTimeOffset'),
-        supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
-        maxBitRate: any(named: 'maxBitRate'),
-        format: any(named: 'format'),
-      )).thenAnswer((invocation) async {
-        configured = invocation.namedArguments[#streamUri] as Uri;
+      when(
+        () => player.configureServerURL(
+          streamUriFor: any(named: 'streamUriFor'),
+          coverUriFor: any(named: 'coverUriFor'),
+          supportsTimeOffset: any(named: 'supportsTimeOffset'),
+          supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
+          maxBitRate: any(named: 'maxBitRate'),
+          format: any(named: 'format'),
+        ),
+      ).thenAnswer((invocation) async {
+        final f =
+            invocation.namedArguments[#streamUriFor] as Uri Function(Song);
+        configured = f(makeSong('local:missing'));
       });
 
       createManager(localSource: FakeLocalSource());

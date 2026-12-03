@@ -6,7 +6,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
+
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 
 /// Wires the picked sync folder to the local library source.
@@ -28,9 +31,22 @@ void wireLocalLibraryToSyncFolder({
     if (folder == lastFolder) return;
     lastFolder = folder;
     library.folder = folder;
-    library.refresh().then((_) async {
-      await library.scan();
-      onScan?.call();
-    });
+    unawaited(() async {
+      try {
+        if (folder == null || folder.isEmpty) {
+          await library.clear();
+        } else {
+          await library.refresh();
+          await library.scan();
+        }
+        onScan?.call();
+      } catch (e, st) {
+        Log.error(
+          "Failed to update local library after sync folder change",
+          e: e,
+          st: st,
+        );
+      }
+    }());
   });
 }

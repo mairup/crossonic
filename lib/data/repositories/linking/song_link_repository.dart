@@ -7,6 +7,8 @@
  */
 
 import 'package:crossonic/data/repositories/linking/match_key.dart';
+import 'package:crossonic/data/repositories/subsonic/models/helpers.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/models/child_model.dart';
 import 'package:drift/drift.dart';
@@ -14,6 +16,8 @@ import 'package:drift/drift.dart';
 /// Reads and writes the rows of `song_links`, the only table that answers
 /// "is this server song already in the local folder?".
 class SongLinkRepository {
+  static const int _queryChunkSize = 500;
+
   final db.Database _database;
 
   SongLinkRepository({required this._database});
@@ -34,30 +38,100 @@ class SongLinkRepository {
   }
 
   /// Links each newly added server song to the local file with the same match
-  /// key. This does one indexed lookup per add event and never a library scan.
+  /// key. Batched inside one transaction so a response never triggers N+1
+  /// sequential queries, and never overwrites an existing exact sync link.
   Future<void> onServerSongsAdded(
     List<ChildModel> children,
     String serverConfigId,
   ) async {
-    for (final child in children) {
-      final matchKey = computeMatchKey(
-        artist: child.artist ?? child.displayAlbumArtist,
-        album: child.album,
-        title: child.title,
-        durationMs: child.duration == null ? null : child.duration! * 1000,
-      );
-      final local =
-          await (_database.select(_database.localSongsTable)
-                ..where((t) => t.matchKey.equals(matchKey))
-                ..limit(1))
-              .getSingleOrNull();
-      if (local == null) continue;
-      await _upsertLink(
-        localUuid: local.uuid,
-        serverConfigId: serverConfigId,
-        serverSongId: child.id,
-      );
-    }
+    if (children.isEmpty) return;
+
+    final entries = <({ChildModel child, String matchKey})>[
+      for (final child in children)
+        (
+          child: child,
+          matchKey: computeMatchKey(
+            artist: emptyToNull(child.artist) ?? child.displayAlbumArtist,
+            album: child.album,
+            title: child.title,
+            durationMs: child.duration == null ? null : child.duration! * 1000,
+          ),
+        ),
+    ];
+
+    final uniqueKeys = {for (final e in entries) e.matchKey}.toList();
+    final scopedIds = {
+      for (final e in entries) scopeId(serverConfigId, e.child.id),
+    }.toList();
+
+    await _database.transaction(() async {
+      final localsByKey = <String, List<db.LocalSongsTableData>>{};
+      for (var i = 0; i < uniqueKeys.length; i += _queryChunkSize) {
+        final end = i + _queryChunkSize;
+        final chunk = uniqueKeys.sublist(
+          i,
+          end > uniqueKeys.length ? uniqueKeys.length : end,
+        );
+        final rows =
+            await (_database.select(_database.localSongsTable)..where(
+                  (t) => t.matchKey.isIn(chunk) & t.state.equals('indexed'),
+                ))
+                .get();
+        for (final row in rows) {
+          final key = row.matchKey;
+          if (key != null) {
+            localsByKey.putIfAbsent(key, () => []).add(row);
+          }
+        }
+      }
+
+      final exactOwners = <String, String>{};
+      for (var i = 0; i < scopedIds.length; i += _queryChunkSize) {
+        final end = i + _queryChunkSize;
+        final chunk = scopedIds.sublist(
+          i,
+          end > scopedIds.length ? scopedIds.length : end,
+        );
+        final rows = await (_database.select(
+          _database.localSongsTable,
+        )..where((t) => t.serverSongId.isIn(chunk))).get();
+        for (final row in rows) {
+          final exact = row.serverSongId;
+          if (exact != null) {
+            exactOwners[exact] = row.uuid;
+          }
+        }
+      }
+
+      for (final entry in entries) {
+        final scoped = scopeId(serverConfigId, entry.child.id);
+        // Never steal a server song from a file that holds an exact sync link.
+        if (exactOwners.containsKey(scoped)) continue;
+
+        final candidates = localsByKey[entry.matchKey];
+        if (candidates == null || candidates.isEmpty) continue;
+
+        db.LocalSongsTableData? target;
+        for (final candidate in candidates) {
+          final exact = candidate.serverSongId;
+          if (exact != null &&
+              scopeServerId(exact) == serverConfigId &&
+              scopeRawId(exact) != entry.child.id) {
+            // Never overwrite an existing exact sync link on this server.
+            continue;
+          }
+          target = candidate;
+          break;
+        }
+        if (target == null) continue;
+
+        await _upsertLinkInTx(
+          localUuid: target.uuid,
+          serverConfigId: serverConfigId,
+          serverSongId: entry.child.id,
+        );
+      }
+    });
   }
 
   /// Upserts the exact download mapping the sync writer owns.
@@ -71,11 +145,19 @@ class SongLinkRepository {
     serverSongId: serverSongId,
   );
 
-  Future<void> _upsertLink({
+  Future<void> _upsertLinkInTx({
     required String localUuid,
     required String serverConfigId,
     required String serverSongId,
   }) async {
+    await (_database.delete(_database.songLinksTable)..where(
+          (t) =>
+              (t.serverConfigId.equals(serverConfigId) &
+                  t.serverSongId.equals(serverSongId)) |
+              (t.localUuid.equals(localUuid) &
+                  t.serverConfigId.equals(serverConfigId)),
+        ))
+        .go();
     await _database
         .into(_database.songLinksTable)
         .insert(
@@ -85,14 +167,20 @@ class SongLinkRepository {
             serverSongId: serverSongId,
             linkedAt: DateTime.now(),
           ),
-          onConflict: DoUpdate(
-            (old) => db.SongLinksTableCompanion(
-              serverSongId: Value(serverSongId),
-              linkedAt: Value(DateTime.now()),
-            ),
-          ),
         );
   }
+
+  Future<void> _upsertLink({
+    required String localUuid,
+    required String serverConfigId,
+    required String serverSongId,
+  }) => _database.transaction(
+    () => _upsertLinkInTx(
+      localUuid: localUuid,
+      serverConfigId: serverConfigId,
+      serverSongId: serverSongId,
+    ),
+  );
 
   /// The set of local uuids known to a real server, optionally restricted to
   /// one. Lets the UI mark files as backed by a server instead of guessing
@@ -123,6 +211,18 @@ class SongLinkRepository {
             .getSingleOrNull();
     if (row == null) return null;
     return (serverConfigId: row.serverConfigId, serverSongId: row.serverSongId);
+  }
+
+  /// All server songs [localUuid] is linked to across servers.
+  Future<List<({String serverConfigId, String serverSongId})>>
+  serverSongsForLocal(String localUuid) async {
+    final rows = await (_database.select(
+      _database.songLinksTable,
+    )..where((t) => t.localUuid.equals(localUuid))).get();
+    return [
+      for (final row in rows)
+        (serverConfigId: row.serverConfigId, serverSongId: row.serverSongId),
+    ];
   }
 
   /// The local uuid of the server song, or null when it is not in the folder.

@@ -46,7 +46,7 @@ class HomePage extends StatelessWidget {
             },
             slivers: viewModel.content.isNotEmpty
                 ? [
-                    if (!viewModel.folderConfigured)
+                    if (viewModel.showFirstRunFolderCard)
                       const SliverPadding(
                         padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
                         sliver: SliverToBoxAdapter(child: FirstRunFolderCard()),
@@ -69,7 +69,7 @@ class HomePage extends StatelessWidget {
                 : [
                     // a fresh install asks for the folder first, whatever the
                     // home layout says: the card must show with an empty page
-                    if (!viewModel.folderConfigured)
+                    if (viewModel.showFirstRunFolderCard)
                       const SliverPadding(
                         padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
                         sliver: SliverToBoxAdapter(child: FirstRunFolderCard()),

@@ -9,11 +9,13 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/routing/router.gr.dart';
+import 'package:flutter/foundation.dart';
 
 class AuthGuard extends AutoRouteGuard {
   final AuthRepository _authRepository;
+  final bool isWeb;
 
-  AuthGuard({required this._authRepository});
+  AuthGuard({required this._authRepository, this.isWeb = kIsWeb});
 
   @override
   void onNavigation(NavigationResolver resolver, StackRouter router) {
@@ -33,6 +35,13 @@ class AuthGuard extends AutoRouteGuard {
       return;
     }
     if (!_authRepository.hasServer) {
+      if (isWeb) {
+        // Web has no local library, so without a registered server the user
+        // must connect one rather than landing on an empty MainRoute.
+        resolver.next(false);
+        router.replaceAll([const ConnectServerRoute()]);
+        return;
+      }
       // local-source rule: with no real server registered, everything renders
       // from the local library index without a login. ConnectServer stays
       // reachable (it is how a server is added); Login is bounced to home.
@@ -45,9 +54,23 @@ class AuthGuard extends AutoRouteGuard {
       return;
     }
 
+    final isLocalActive =
+        !isWeb &&
+        _authRepository.activeServerId == AuthRepository.localServerId;
+    if (isLocalActive) {
+      if (resolver.routeName == LoginRoute.name) {
+        resolver.next(false);
+        router.replaceAll([const MainRoute()]);
+        return;
+      }
+      resolver.next(true);
+      return;
+    }
+
     if (resolver.routeName == LoginRoute.name &&
         _authRepository.isAuthenticated) {
       resolver.next(false);
+      router.replaceAll([const MainRoute()]);
       return;
     }
 

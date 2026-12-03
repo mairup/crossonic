@@ -126,10 +126,11 @@ class _CoverImageStreamCompleter extends ImageStreamCompleter {
   final ImageDecoderCallback _decode;
   final CoverRetryBus _bus;
 
-  // the image cache key doubles as the bus key, so a registration left behind
-  // by a completer that never got disposed is replaced on the next load
-  late final String _busKey;
+  // Unique per-completer token so two widgets showing the same cover never
+  // clobber or unregister each other's retry registration.
+  final Object _busKey = Object();
   bool _loading = false;
+  bool _disposed = false;
 
   _CoverImageStreamCompleter({
     required CoverImageProvider provider,
@@ -141,23 +142,34 @@ class _CoverImageStreamCompleter extends ImageStreamCompleter {
        // ignore: prefer_initializing_formals
        _bus = bus {
     debugLabel = "cover ${provider.coverId}@${provider.resolution}";
-    _busKey = "cover:${provider.hashCode}";
     _load();
   }
 
   Future<void> _load() async {
-    if (_loading) return;
+    if (_loading || _disposed) return;
     _loading = true;
     try {
       final buffer = await _provider._loadBuffer();
+      if (_disposed) {
+        buffer.dispose();
+        return;
+      }
       final codec = await _decode(
         buffer,
         getTargetSize: _provider.targetSize != null
             ? _provider._decodeSize
             : null,
       );
+      if (_disposed) {
+        codec.dispose();
+        return;
+      }
       try {
         final frame = await codec.getNextFrame();
+        if (_disposed) {
+          frame.image.dispose();
+          return;
+        }
         setImage(
           ImageInfo(image: frame.image, scale: 1.0, debugLabel: debugLabel),
         );
@@ -167,10 +179,13 @@ class _CoverImageStreamCompleter extends ImageStreamCompleter {
       // only a load that actually succeeded proves the bus entry is stale
       _bus.unregister(_busKey);
     } on Object catch (e, st) {
+      if (_disposed) return;
       // the widget has no listener yet, so report here and let it show its
       // placeholder; the completer stays so a reconnect can try again
       reportError(exception: e, stack: st, silent: true);
-      _bus.register(_busKey, _retry);
+      if (!_disposed) {
+        _bus.register(_busKey, _retry);
+      }
       scheduleMicrotask(() {
         PaintingBinding.instance.imageCache.evict(_provider);
       });
@@ -180,6 +195,7 @@ class _CoverImageStreamCompleter extends ImageStreamCompleter {
   }
 
   void _retry() {
+    if (_disposed) return;
     // the Image's frame handler clears its last error on a new frame, so no
     // rebuild is needed to swap the placeholder for the cover
     _load();
@@ -187,6 +203,7 @@ class _CoverImageStreamCompleter extends ImageStreamCompleter {
 
   @override
   void onDisposed() {
+    _disposed = true;
     _bus.unregister(_busKey);
     super.onDisposed();
   }

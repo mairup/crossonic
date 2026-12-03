@@ -28,6 +28,14 @@ class ConnectServerViewModel extends ChangeNotifier {
   String? _serverUrl;
   String? get serverUrl => _serverUrl;
 
+  bool _customServer = false;
+  bool get customServer => _customServer;
+
+  bool _connectFailed = false;
+  bool get connectFailed => _connectFailed;
+
+  bool _disposed = false;
+
   bool get useServerPicker => _webConfig != null;
   bool get locked => _webConfig?.lock ?? false;
   List<PredefinedServer> get serverOptions => _webConfig?.servers ?? [];
@@ -55,12 +63,19 @@ class ConnectServerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setCustomServer(bool value) {
+    if (locked || _customServer == value) return;
+    _customServer = value;
+    notifyListeners();
+  }
+
   Future<void> tryCurrentUrlOnWeb() async {
     if (!kIsWeb) return;
     final uri = serverUrlFromBase(Uri.base);
     try {
       final response = await http.get(Uri.parse("$uri/rest/ping"));
-      if (response.body.contains("subsonic-response") &&
+      if (!_disposed &&
+          response.body.contains("subsonic-response") &&
           (_serverUrl == null || _serverUrl!.isEmpty)) {
         _serverUrl = uri;
         notifyListeners();
@@ -69,6 +84,10 @@ class ConnectServerViewModel extends ChangeNotifier {
   }
 
   Future<Result<void>> _connect(Uri uri) async {
+    if (_connectFailed) {
+      _connectFailed = false;
+      if (!_disposed) notifyListeners();
+    }
     uri = Uri(
       scheme: uri.scheme,
       userInfo: uri.userInfo,
@@ -81,6 +100,8 @@ class ConnectServerViewModel extends ChangeNotifier {
     final result = await _authRepository.connect(uri);
     switch (result) {
       case Err():
+        _connectFailed = true;
+        if (!_disposed) notifyListeners();
         Log.error("Failed to connect to server", e: result.error);
         return Result.error(result.error);
       case Ok():
@@ -90,6 +111,7 @@ class ConnectServerViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     connect.dispose();
     super.dispose();
   }

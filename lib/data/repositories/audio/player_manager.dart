@@ -152,8 +152,8 @@ class PlayerManager {
   }
 
   Future<void> configureServerURL({
-    required Uri streamUri,
-    required Uri coverUri,
+    required Uri Function(Song song) streamUriFor,
+    required Uri Function(Song song) coverUriFor,
     required bool supportsTimeOffset,
     required bool supportsTimeOffsetMs,
     int? maxBitRate,
@@ -161,8 +161,8 @@ class PlayerManager {
     bool updateCurrentMediaItem = false,
   }) async {
     await _player.configureServerURL(
-      streamUri: streamUri,
-      coverUri: coverUri,
+      streamUriFor: streamUriFor,
+      coverUriFor: coverUriFor,
       supportsTimeOffset: supportsTimeOffset,
       supportsTimeOffsetMs: supportsTimeOffsetMs,
       maxBitRate: maxBitRate,

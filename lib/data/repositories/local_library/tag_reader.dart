@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
+import 'package:flutter/foundation.dart';
 
 /// The tags of a local audio file, normalised across container formats.
 class LocalTags {
@@ -60,8 +61,8 @@ class AudioMetadataTagReader implements TagReader {
   LocalTags read(File file) {
     return switch (readAllMetadata(file, getImage: true)) {
       final Mp3Metadata mp3 => _fromMp3(mp3),
-      final VorbisMetadata vorbis => _fromVorbis(vorbis),
-      final Mp4Metadata mp4 => _fromMp4(mp4),
+      final VorbisMetadata vorbis => fromVorbis(vorbis),
+      final Mp4Metadata mp4 => fromMp4(mp4),
       final ApeMetadata ape => _fromApe(ape),
       final RiffMetadata riff => _fromRiff(riff),
     };
@@ -112,9 +113,11 @@ class AudioMetadataTagReader implements TagReader {
     );
   }
 
-  LocalTags _fromMp4(Mp4Metadata metadata) {
+  @visibleForTesting
+  LocalTags fromMp4(Mp4Metadata metadata) {
     final artist = _clean(metadata.artist);
     final year = metadata.year;
+    final pictureBytes = metadata.picture?.bytes;
     return LocalTags(
       title: _clean(metadata.title),
       artist: artist,
@@ -127,16 +130,18 @@ class AudioMetadataTagReader implements TagReader {
       durationMs: metadata.duration?.inMilliseconds,
       bitrate: metadata.bitrate,
       sampleRate: metadata.sampleRate,
-      cover: metadata.picture?.bytes,
+      cover: pictureBytes == null || pictureBytes.isEmpty ? null : pictureBytes,
     );
   }
 
-  LocalTags _fromVorbis(VorbisMetadata metadata) {
-    final artist = _clean(metadata.artist.firstOrNull);
+  @visibleForTesting
+  LocalTags fromVorbis(VorbisMetadata metadata) {
+    final primaryArtists = _nonEmpty(metadata.artist);
+    final artist = primaryArtists.firstOrNull;
     return LocalTags(
       title: _clean(metadata.title.firstOrNull),
       artist: artist,
-      artists: _nonEmpty([artist, ...metadata.performer]),
+      artists: _nonEmpty([...metadata.artist, ...metadata.performer]),
       album: _clean(metadata.album.firstOrNull),
       albumArtist: _clean(metadata.albumArtist.firstOrNull),
       discNumber: metadata.discNumber,

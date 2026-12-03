@@ -607,9 +607,11 @@ class PlaybackManager {
       final support = serverId != null
           ? _subsonic.supportsFor(serverId)
           : _subsonic.supports;
+      // resolve the base URL per song so a queue mixing servers signs each
+      // song with the connection that owns it, not the one configured last
       await _player.configureServerURL(
-        streamUri: _createStreamUri(songId),
-        coverUri: _createCoverUri(songId),
+        streamUriFor: (song) => _createStreamUri(song.id),
+        coverUriFor: (song) => _createCoverUri(song.id),
         supportsTimeOffset: support.transcodeOffset,
         supportsTimeOffsetMs: support.timeOffsetMs,
         format: _transcoding.$1 != TranscodingCodec.serverDefault
@@ -624,10 +626,9 @@ class PlaybackManager {
       // With no real server authenticated, a local-library song plays from its
       // indexed file: configure the player with that file URI, not a server
       // stream. Real-server songs keep the empty URI they already got.
-      final localFile = _localFileUri(songId);
       await _player.configureServerURL(
-        streamUri: localFile ?? Uri(),
-        coverUri: Uri(),
+        streamUriFor: (song) => _localFileUri(song.id) ?? Uri(),
+        coverUriFor: (song) => Uri(),
         supportsTimeOffset: false,
         supportsTimeOffsetMs: false,
         maxBitRate: null,

@@ -375,9 +375,12 @@ gate() { # $1 = app host config the build and the tests are configured with
   log "gate passed"
 }
 
-build_web_zip() { # $1 = app host config file, $2 = served server picker config
+build_web_zip() { # $1 = app host config file, $2 = served server picker config, $3 = optional suffix (e.g. -dev)
   local hostfile=$1
   local servers=${2:-config/web_servers.dev.json}
+  local suffix=${3:-}
+  local zipname="Crossonic-$VER-web$suffix.zip"
+  local sumname="Crossonic-$VER$suffix-SHA256SUMS.txt"
   # APP_HOST_FILE is what android/app/build.gradle reads for the intent
   # filter; --dart-define-from-file is what lib/utils/app_host.dart reads.
   # One file, both sides.
@@ -387,10 +390,10 @@ build_web_zip() { # $1 = app host config file, $2 = served server picker config
   # client its own. web/config.json in the repo is only the fallback a manual
   # build ships; the pipeline writes the right one into the bundle.
   cp "$servers" build/web/config.json || { log "FATAL: could not place $servers into build/web"; return 1; }
-  ( cd build/web && python3 -m zipfile -c "$STATE/Crossonic-$VER-web.zip" . )
+  ( cd build/web && python3 -m zipfile -c "$STATE/$zipname" . )
   # checksum lines must carry the bare filename: the file is verified with
   # sha256sum -c on mai-ai, where the local absolute path does not exist
-  (cd "$STATE" && sha256sum "Crossonic-$VER-web.zip" > "Crossonic-$VER-SHA256SUMS.txt")
+  (cd "$STATE" && sha256sum "$zipname" > "$sumname")
 }
 
 bust_bootstrap() { # $1 = remote dir, $2 = sha to bake in; quote-free sed (remote shell is fish)
@@ -516,11 +519,15 @@ deploy_web_to() { # $1 = remote dir, $2 = sha, $3 = public base URL, $4 = state 
   # the picker config follows the deployment: prod offers its own host only
   local servers=config/web_servers.dev.json
   [ "$hostfile" = "$APP_HOST_PROD" ] && servers=config/web_servers.prod.json
-  build_web_zip "$hostfile" "$servers" || return 1
+  local suffix=""
+  [ "$label" = "dev" ] && suffix="-dev"
+  local zipname="Crossonic-$VER-web$suffix.zip"
+  local sumname="Crossonic-$VER$suffix-SHA256SUMS.txt"
+  build_web_zip "$hostfile" "$servers" "$suffix" || return 1
   if [ "$DRY" -eq 1 ]; then log "DRY: $label web $VER built, not deployed"; return 0; fi
-  scp -q "$STATE/Crossonic-$VER-web.zip" "$STATE/Crossonic-$VER-SHA256SUMS.txt" "$DEPLOY_HOST:$rdir/"
+  scp -q "$STATE/$zipname" "$STATE/$sumname" "$DEPLOY_HOST:$rdir/"
   # -n as in bust_bootstrap: keep ssh from eating the piped script on stdin
-  if ! ssh -n "$DEPLOY_HOST" "cd $rdir && sha256sum -c 'Crossonic-$VER-SHA256SUMS.txt' && unzip -oq 'Crossonic-$VER-web.zip' -d web"; then
+  if ! ssh -n "$DEPLOY_HOST" "cd $rdir && sha256sum -c '$sumname' && unzip -oq '$zipname' -d web"; then
     log "FATAL: $label deploy to mai-ai failed"; notify "⚠️ crossonic pipeline: $label web deploy failed"; return 1
   fi
   stamp_version "$rdir" "$sha" || return 1
@@ -828,7 +835,7 @@ publish_app() {
   body=$(build_release_body stable "$tag" origin/main "$LAST_TAG")
   name=$(release_title stable "$tag" origin/main "$LAST_TAG")
   local id
-  id=$(curl -s -X POST -H "Authorization: token ***" -H "Content-Type: application/json" \
+  id=$(curl -s -X POST -H "Authorization: token $tok" -H "Content-Type: application/json" \
     -d "$(jq -n --arg tag "$tag" --arg name "$name" --arg body "$body" '{tag_name:$tag, name:$name, body:$body, draft:false, prerelease:false}')" \
     "$FORGEJO_API_URL/api/v1/repos/mai/crossonic/releases" | jq '.id')
   if [ -z "$id" ] || [ "$id" = "null" ]; then

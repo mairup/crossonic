@@ -45,12 +45,35 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
       webConfig: context.read<WebServerConfig?>(),
     );
     viewModel.connect.addListener(_onResult);
+    viewModel.addListener(_syncServerUrl);
+    if (viewModel.connect.completed || viewModel.connect.error) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onResult();
+      });
+    }
   }
 
   @override
   void dispose() {
+    viewModel.connect.removeListener(_onResult);
+    viewModel.removeListener(_syncServerUrl);
     viewModel.dispose();
     super.dispose();
+  }
+
+  void _syncServerUrl() {
+    if (!mounted || viewModel.useServerPicker) return;
+    final url = viewModel.serverUrl;
+    if (url == null || url.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = _formKey.currentState;
+      if (state == null) return;
+      final current = state.value["serverUri"] as String?;
+      if (current == null || current.isEmpty) {
+        state.patchValue({"serverUri": url});
+      }
+    });
   }
 
   @override
@@ -84,22 +107,14 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
                       orElse: () => viewModel.serverOptions.first,
                     );
                   }
-                  final currentServerUri =
-                      _formKey.currentState?.value["serverUri"];
-                  if (_formKey.currentState != null &&
-                      (currentServerUri == null ||
-                          (currentServerUri as String).isEmpty)) {
-                    if (viewModel.serverUrl != null &&
-                        viewModel.serverUrl!.isNotEmpty) {
-                      _formKey.currentState!.patchValue({
-                        "serverUri": viewModel.serverUrl,
-                      });
-                    }
-                  }
                   return FormBuilder(
                     key: _formKey,
                     autovalidateMode: AutovalidateMode.onUserInteraction,
-                    initialValue: {"serverUri": viewModel.serverUrl},
+                    initialValue: {
+                      "serverUri": viewModel.useServerPicker
+                          ? null
+                          : viewModel.serverUrl,
+                    },
                     child: Center(
                       child: Padding(
                         padding: EdgeInsets.all(cardMode ? 8.0 : 0),
@@ -239,8 +254,16 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
                                                   style:
                                                       theme.textTheme.bodyLarge,
                                                 ),
+                                                if (viewModel
+                                                    .connectFailed) ...[
+                                                  const SizedBox(height: 24),
+                                                  _connectButton(
+                                                    label: "Retry",
+                                                  ),
+                                                ],
                                               ] else if (viewModel
-                                                  .useServerPicker) ...[
+                                                      .useServerPicker &&
+                                                  !viewModel.customServer) ...[
                                                 DropdownMenu<PredefinedServer>(
                                                   initialSelection:
                                                       initialServer,
@@ -267,6 +290,14 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
                                                 ),
                                                 const SizedBox(height: 24),
                                                 _connectButton(),
+                                                const SizedBox(height: 8),
+                                                TextButton(
+                                                  onPressed: () => viewModel
+                                                      .setCustomServer(true),
+                                                  child: const Text(
+                                                    "Use another server",
+                                                  ),
+                                                ),
                                               ] else ...[
                                                 FormBuilderTextField(
                                                   name: "serverUri",
@@ -304,6 +335,17 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
                                                 ),
                                                 const SizedBox(height: 24),
                                                 _connectButton(),
+                                                if (viewModel.useServerPicker &&
+                                                    !viewModel.locked) ...[
+                                                  const SizedBox(height: 8),
+                                                  TextButton(
+                                                    onPressed: () => viewModel
+                                                        .setCustomServer(false),
+                                                    child: const Text(
+                                                      "Choose predefined server",
+                                                    ),
+                                                  ),
+                                                ],
                                               ],
                                             ],
                                           ),
@@ -328,12 +370,12 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
     );
   }
 
-  Widget _connectButton() {
+  Widget _connectButton({String label = "Connect"}) {
     return ListenableBuilder(
       listenable: viewModel.connect,
       builder: (context, _) => SubmitButton(
         onPressed: !viewModel.connect.running ? _submit : null,
-        child: const Text("Connect"),
+        child: Text(label),
       ),
     );
   }
@@ -342,7 +384,7 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
     if (viewModel.connect.running) {
       return;
     }
-    if (viewModel.useServerPicker) {
+    if (viewModel.useServerPicker && !viewModel.customServer) {
       final uri = viewModel.selectedServer;
       if (uri == null) return;
       await viewModel.connect.execute(uri);
@@ -360,8 +402,17 @@ class _ConnectServerPageState extends State<ConnectServerPage> {
   }
 
   void _onResult() {
+    if (!mounted) return;
     if (viewModel.connect.completed) {
-      context.router.replaceAll([const LoginRoute()]);
+      if (context.read<AuthRepository>().isAuthenticated) {
+        if (context.router.canPop()) {
+          context.router.pop();
+        } else {
+          context.router.replaceAll([const MainRoute()]);
+        }
+      } else {
+        context.router.replaceAll([const LoginRoute()]);
+      }
       viewModel.connect.clearResult();
       return;
     }

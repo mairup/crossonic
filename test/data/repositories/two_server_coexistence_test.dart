@@ -100,6 +100,9 @@ class FakeFavoritesRepository extends ChangeNotifier
   void updateAll(
     Iterable<({FavoriteType type, String id, DateTime? starred})> list,
   ) {}
+
+  @override
+  Future<void> load() async {}
 }
 
 Song makeSong(String id) => Song(
@@ -166,9 +169,8 @@ void main() {
 
   String uri(String which) => "https://$which.example.com";
 
-  Matcher onServer(String which) => predicate<Connection>(
-    (c) => c.baseUri == Uri.parse(uri(which)),
-  );
+  Matcher onServer(String which) =>
+      predicate<Connection>((c) => c.baseUri == Uri.parse(uri(which)));
 
   setUpAll(() {
     registerFallbackValue(AlbumListType.random);
@@ -181,6 +183,7 @@ void main() {
     registerFallbackValue(<int>[]);
     registerFallbackValue(<String, Iterable<String>>{});
     registerFallbackValue(Uri());
+    registerFallbackValue((Song s) => Uri());
     registerFallbackValue(EmptyAuth());
     registerFallbackValue(
       <({String songId, DateTime time, Duration listenDuration})>[],
@@ -195,12 +198,10 @@ void main() {
 
     when(() => subsonic.fetchServerInfo(any()))
         .thenAnswer((_) async => Result.ok(serverInfo()));
-    when(
-      () => subsonic.ping(any()),
-    ).thenAnswer((_) async => const Result.ok(null));
-    when(
-      () => subsonic.getOpenSubsonicExtensions(any()),
-    ).thenAnswer((_) async => const Result.ok(<Never>[]));
+    when(() => subsonic.ping(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+    when(() => subsonic.getOpenSubsonicExtensions(any()))
+        .thenAnswer((_) async => const Result.ok(<Never>[]));
     // the local library is registered on every start; this fixture has no
     // local favorites, so its starred list is empty
     when(
@@ -242,7 +243,6 @@ void main() {
   tearDown(() async {
     await database.close();
   });
-
 
   FavoritesRepository favoritesRepo() {
     when(
@@ -297,78 +297,90 @@ void main() {
     );
   }
 
-  test("raw ids stay distinct and each call carries its server's raw id", () async {
-    when(
-      () => subsonic.getSongs(any()),
-    ).thenAnswer((_) async => Result.ok(SongsModel(song: [child("1")])));
-    when(
-      () => subsonic.getAlbumList2(
-        any(),
-        any(),
-        size: any(named: "size"),
-        offset: any(named: "offset"),
-        seed: any(named: "seed"),
-        musicFolderIds: any(named: "musicFolderIds"),
-      ),
-    ).thenAnswer((_) async => Result.ok(AlbumList2Model(album: [albumModel("7")])));
+  test(
+    "raw ids stay distinct and each call carries its server's raw id",
+    () async {
+      when(() => subsonic.getSongs(any()))
+          .thenAnswer((_) async => Result.ok(SongsModel(song: [child("1")])));
+      when(
+        () => subsonic.getAlbumList2(
+          any(),
+          any(),
+          size: any(named: "size"),
+          offset: any(named: "offset"),
+          seed: any(named: "seed"),
+          musicFolderIds: any(named: "musicFolderIds"),
+        ),
+      ).thenAnswer(
+        (_) async => Result.ok(AlbumList2Model(album: [albumModel("7")])),
+      );
 
-    final repo = subsonicRepo();
+      final repo = subsonicRepo();
 
-    final aSongs = (await repo.getSongs(serverId: serverA)).tryValue!;
-    final bSongs = (await repo.getSongs(serverId: serverB)).tryValue!;
-    expect(aSongs.single.id, scopeId(serverA, "1"));
-    expect(bSongs.single.id, scopeId(serverB, "1"));
-    expect(aSongs.single.id, isNot(bSongs.single.id));
+      final aSongs = (await repo.getSongs(serverId: serverA)).tryValue!;
+      final bSongs = (await repo.getSongs(serverId: serverB)).tryValue!;
+      expect(aSongs.single.id, scopeId(serverA, "1"));
+      expect(bSongs.single.id, scopeId(serverB, "1"));
+      expect(aSongs.single.id, isNot(bSongs.single.id));
 
-    final aAlbums =
-        (await repo.getAlbums(AlbumsSortMode.alphabetical, 10, 0, null, serverA))
-            .tryValue!;
-    final bAlbums =
-        (await repo.getAlbums(AlbumsSortMode.alphabetical, 10, 0, null, serverB))
-            .tryValue!;
-    expect(aAlbums.single.id, scopeId(serverA, "7"));
-    expect(bAlbums.single.id, scopeId(serverB, "7"));
-    expect(aAlbums.single.id, isNot(bAlbums.single.id));
+      final aAlbums = (await repo.getAlbums(
+        AlbumsSortMode.alphabetical,
+        10,
+        0,
+        null,
+        serverA,
+      )).tryValue!;
+      final bAlbums = (await repo.getAlbums(
+        AlbumsSortMode.alphabetical,
+        10,
+        0,
+        null,
+        serverB,
+      )).tryValue!;
+      expect(aAlbums.single.id, scopeId(serverA, "7"));
+      expect(bAlbums.single.id, scopeId(serverB, "7"));
+      expect(aAlbums.single.id, isNot(bAlbums.single.id));
 
-    await settle();
+      await settle();
 
-    verify(() => subsonic.getSongs(any(that: onServer("one")))).called(1);
-    verify(() => subsonic.getSongs(any(that: onServer("two")))).called(1);
-    verify(
-      () => subsonic.getAlbumList2(
-        any(that: onServer("one")),
-        any(),
-        size: any(named: "size"),
-        offset: any(named: "offset"),
-        seed: any(named: "seed"),
-        musicFolderIds: any(named: "musicFolderIds"),
-      ),
-    ).called(1);
-    verify(
-      () => subsonic.getAlbumList2(
-        any(that: onServer("two")),
-        any(),
-        size: any(named: "size"),
-        offset: any(named: "offset"),
-        seed: any(named: "seed"),
-        musicFolderIds: any(named: "musicFolderIds"),
-      ),
-    ).called(1);
-  });
+      verify(() => subsonic.getSongs(any(that: onServer("one")))).called(1);
+      verify(() => subsonic.getSongs(any(that: onServer("two")))).called(1);
+      verify(
+        () => subsonic.getAlbumList2(
+          any(that: onServer("one")),
+          any(),
+          size: any(named: "size"),
+          offset: any(named: "offset"),
+          seed: any(named: "seed"),
+          musicFolderIds: any(named: "musicFolderIds"),
+        ),
+      ).called(1);
+      verify(
+        () => subsonic.getAlbumList2(
+          any(that: onServer("two")),
+          any(),
+          size: any(named: "size"),
+          offset: any(named: "offset"),
+          seed: any(named: "seed"),
+          musicFolderIds: any(named: "musicFolderIds"),
+        ),
+      ).called(1);
+    },
+  );
 
   test("un-starring a B favorite goes to B and keeps A's favorite", () async {
-    when(
-      () => subsonic.getStarred2(any()),
-    ).thenAnswer((_) async => Result.ok(Starred2Model(
-          song: [child("1")],
-          album: [],
-          artist: [],
-        )));
+    when(() => subsonic.getStarred2(any())).thenAnswer(
+      (_) async =>
+          Result.ok(Starred2Model(song: [child("1")], album: [], artist: [])),
+    );
 
     final favorites = favoritesRepo();
     await favorites.setFavorite(FavoriteType.song, scopeId(serverA, "1"), true);
     await favorites.setFavorite(FavoriteType.song, scopeId(serverB, "1"), true);
-    expect(favorites.isFavorite(FavoriteType.song, scopeId(serverA, "1")), isTrue);
+    expect(
+      favorites.isFavorite(FavoriteType.song, scopeId(serverA, "1")),
+      isTrue,
+    );
 
     await favorites.setFavorite(
       FavoriteType.song,
@@ -376,12 +388,14 @@ void main() {
       false,
     );
 
-    verify(() => subsonic.unstar(
-          any(that: onServer("two")),
-          ids: ["1"],
-          albumIds: any(named: "albumIds"),
-          artistIds: any(named: "artistIds"),
-        )).called(1);
+    verify(
+      () => subsonic.unstar(
+        any(that: onServer("two")),
+        ids: ["1"],
+        albumIds: any(named: "albumIds"),
+        artistIds: any(named: "artistIds"),
+      ),
+    ).called(1);
     expect(
       favorites.isFavorite(FavoriteType.song, scopeId(serverB, "1")),
       isFalse,
@@ -394,36 +408,26 @@ void main() {
 
   test("favorites from both servers appear together after a sync", () async {
     when(() => subsonic.getStarred2(any(that: onServer("one")))).thenAnswer(
-      (_) async => Result.ok(Starred2Model(
-        song: [child("1")],
-        album: [albumModel("7")],
-        artist: [],
-      )),
+      (_) async => Result.ok(
+        Starred2Model(song: [child("1")], album: [albumModel("7")], artist: []),
+      ),
     );
     when(() => subsonic.getStarred2(any(that: onServer("two")))).thenAnswer(
-      (_) async => Result.ok(Starred2Model(
-        song: [child("1")],
-        album: [],
-        artist: [],
-      )),
+      (_) async =>
+          Result.ok(Starred2Model(song: [child("1")], album: [], artist: [])),
     );
 
     final favorites = favoritesRepo();
     // favoritesRepo() registers a catch-all getStarred2 stub last, so the
     // per-server stubs have to be re-registered after it to take precedence.
     when(() => subsonic.getStarred2(any(that: onServer("one")))).thenAnswer(
-      (_) async => Result.ok(Starred2Model(
-        song: [child("1")],
-        album: [albumModel("7")],
-        artist: [],
-      )),
+      (_) async => Result.ok(
+        Starred2Model(song: [child("1")], album: [albumModel("7")], artist: []),
+      ),
     );
     when(() => subsonic.getStarred2(any(that: onServer("two")))).thenAnswer(
-      (_) async => Result.ok(Starred2Model(
-        song: [child("1")],
-        album: [],
-        artist: [],
-      )),
+      (_) async =>
+          Result.ok(Starred2Model(song: [child("1")], album: [], artist: [])),
     );
     auth.notifyListeners();
     await settle();
@@ -445,11 +449,8 @@ void main() {
 
   test("a sync of server B does not prune server A's rows", () async {
     when(() => subsonic.getStarred2(any(that: onServer("one")))).thenAnswer(
-      (_) async => Result.ok(Starred2Model(
-        song: [child("1")],
-        album: [],
-        artist: [],
-      )),
+      (_) async =>
+          Result.ok(Starred2Model(song: [child("1")], album: [], artist: [])),
     );
     when(() => subsonic.getStarred2(any(that: onServer("two")))).thenAnswer(
       (_) async => Result.ok(Starred2Model(song: [], album: [], artist: [])),
@@ -465,11 +466,8 @@ void main() {
     final favorites = favoritesRepo();
 
     when(() => subsonic.getStarred2(any(that: onServer("one")))).thenAnswer(
-      (_) async => Result.ok(Starred2Model(
-        song: [child("1")],
-        album: [],
-        artist: [],
-      )),
+      (_) async =>
+          Result.ok(Starred2Model(song: [child("1")], album: [], artist: [])),
     );
     when(() => subsonic.getStarred2(any(that: onServer("two")))).thenAnswer(
       (_) async => Result.ok(Starred2Model(song: [], album: [], artist: [])),
@@ -491,18 +489,22 @@ void main() {
     );
   });
 
-  test("music folder selection stays on A and getMusicFolders(B) uses B", () async {
-    final musicFolders = musicFoldersRepo();
+  test(
+    "music folder selection stays on A and getMusicFolders(B) uses B",
+    () async {
+      final musicFolders = musicFoldersRepo();
 
-    await musicFolders.select(1, serverId: serverA);
+      await musicFolders.select(1, serverId: serverA);
 
-    expect(musicFolders.selectedFor(serverA), {1});
-    expect(musicFolders.selectedFor(serverB), isEmpty);
+      expect(musicFolders.selectedFor(serverA), {1});
+      expect(musicFolders.selectedFor(serverB), isEmpty);
 
-    final folders = (await musicFolders.getMusicFolders(serverB)).tryValue!;
-    expect(folders.map((f) => f.id), [1, 2]);
-    verify(() => subsonic.getMusicFolders(any(that: onServer("two")))).called(1);
-  });
+      final folders = (await musicFolders.getMusicFolders(serverB)).tryValue!;
+      expect(folders.map((f) => f.id), [1, 2]);
+      verify(() => subsonic.getMusicFolders(any(that: onServer("two"))))
+          .called(1);
+    },
+  );
 
   test("a B song plays from B's stream url and scrobbles to B", () async {
     final settings = MockSettingsRepository();
@@ -518,13 +520,15 @@ void main() {
     final favorites = FakeFavoritesRepository();
 
     final currentSubject = BehaviorSubject<Song?>.seeded(null);
-    final currentAndNextSubject = BehaviorSubject<
-        ({Song? current, Song? next, bool currentChanged, bool fromAdvance})>.seeded((
-      current: null,
-      next: null,
-      currentChanged: false,
-      fromAdvance: false,
-    ));
+    final currentAndNextSubject =
+        BehaviorSubject<
+          ({Song? current, Song? next, bool currentChanged, bool fromAdvance})
+        >.seeded((
+          current: null,
+          next: null,
+          currentChanged: false,
+          fromAdvance: false,
+        ));
 
     when(() => settings.transcoding).thenReturn(transcoding);
     when(() => settings.replayGain).thenReturn(replayGain);
@@ -566,22 +570,26 @@ void main() {
         .thenAnswer((_) => const Stream<Duration>.empty());
     when(() => player.unplayableMedia)
         .thenAnswer((_) => const Stream<Song>.empty());
-    when(() => player.positionUpdateStream).thenAnswer(
-      (_) => BehaviorSubject<Duration>.seeded(Duration.zero).stream,
-    );
+    when(
+      () => player.positionUpdateStream,
+    ).thenAnswer((_) => BehaviorSubject<Duration>.seeded(Duration.zero).stream);
     when(() => player.playbackStatus).thenAnswer(
-      (_) => BehaviorSubject<PlaybackStatus>.seeded(PlaybackStatus.stopped).stream,
+      (_) =>
+          BehaviorSubject<PlaybackStatus>.seeded(PlaybackStatus.stopped).stream,
     );
-    when(() => player.configureServerURL(
-          streamUri: any(named: 'streamUri'),
-          coverUri: any(named: 'coverUri'),
-          supportsTimeOffset: any(named: 'supportsTimeOffset'),
-          supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
-          maxBitRate: any(named: 'maxBitRate'),
-          format: any(named: 'format'),
-        )).thenAnswer((_) async {});
+    when(
+      () => player.configureServerURL(
+        streamUriFor: any(named: 'streamUriFor'),
+        coverUriFor: any(named: 'coverUriFor'),
+        supportsTimeOffset: any(named: 'supportsTimeOffset'),
+        supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
+        maxBitRate: any(named: 'maxBitRate'),
+        format: any(named: 'format'),
+      ),
+    ).thenAnswer((_) async {});
     when(() => queue.current).thenAnswer((_) => currentSubject.stream);
-    when(() => queue.currentAndNext).thenAnswer((_) => currentAndNextSubject.stream);
+    when(() => queue.currentAndNext)
+        .thenAnswer((_) => currentAndNextSubject.stream);
     when(() => queue.looping)
         .thenAnswer((_) => BehaviorSubject<bool>.seeded(false).stream);
     when(() => queue.addListener(any())).thenReturn(null);
@@ -590,45 +598,50 @@ void main() {
         .thenAnswer((_) => const Stream<Song>.empty());
     when(() => prefetcher.songRemovedFromCache)
         .thenAnswer((_) => const Stream<String>.empty());
-    when(() => integration.ensureInitialized(
-          onPlay: any(named: 'onPlay'),
-          onPause: any(named: 'onPause'),
-          onSeek: any(named: 'onSeek'),
-          onPlayNext: any(named: 'onPlayNext'),
-          onPlayPrev: any(named: 'onPlayPrev'),
-          onStop: any(named: 'onStop'),
-          onVolumeChanged: any(named: 'onVolumeChanged'),
-          onLoopChanged: any(named: 'onLoopChanged'),
-          onFavoriteToggled: any(named: 'onFavoriteToggled'),
-          onVolumeUp: any(named: 'onVolumeUp'),
-          onVolumeDown: any(named: 'onVolumeDown'),
-        )).thenAnswer((_) async {});
+    when(
+      () => integration.ensureInitialized(
+        onPlay: any(named: 'onPlay'),
+        onPause: any(named: 'onPause'),
+        onSeek: any(named: 'onSeek'),
+        onPlayNext: any(named: 'onPlayNext'),
+        onPlayPrev: any(named: 'onPlayPrev'),
+        onStop: any(named: 'onStop'),
+        onVolumeChanged: any(named: 'onVolumeChanged'),
+        onLoopChanged: any(named: 'onLoopChanged'),
+        onFavoriteToggled: any(named: 'onFavoriteToggled'),
+        onVolumeUp: any(named: 'onVolumeUp'),
+        onVolumeDown: any(named: 'onVolumeDown'),
+      ),
+    ).thenAnswer((_) async {});
 
-    final routed = <Uri>[];
-    when(() => player.configureServerURL(
-          streamUri: any(named: 'streamUri'),
-          coverUri: any(named: 'coverUri'),
-          supportsTimeOffset: any(named: 'supportsTimeOffset'),
-          supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
-          maxBitRate: any(named: 'maxBitRate'),
-          format: any(named: 'format'),
-        )).thenAnswer((invocation) async {
-      routed.add(invocation.namedArguments[#streamUri] as Uri);
+    final routed = <Uri Function(Song)>[];
+    when(
+      () => player.configureServerURL(
+        streamUriFor: any(named: 'streamUriFor'),
+        coverUriFor: any(named: 'coverUriFor'),
+        supportsTimeOffset: any(named: 'supportsTimeOffset'),
+        supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
+        maxBitRate: any(named: 'maxBitRate'),
+        format: any(named: 'format'),
+      ),
+    ).thenAnswer((invocation) async {
+      routed.add(
+        invocation.namedArguments[#streamUriFor] as Uri Function(Song),
+      );
     });
 
     final scrobbled = <({Uri host, Iterable<String> ids})>[];
-    when(() => subsonic.scrobble(
-          any(),
-          any(),
-          any(),
-          any(),
-        )).thenAnswer((invocation) async {
-      final con = invocation.positionalArguments[0] as Connection;
-      final entries = invocation.positionalArguments[1]
-          as Iterable<({String songId, DateTime time, Duration listenDuration})>;
-      scrobbled.add((host: con.baseUri, ids: entries.map((e) => e.songId)));
-      return const Result.ok(null);
-    });
+    when(() => subsonic.scrobble(any(), any(), any(), any()))
+        .thenAnswer((invocation) async {
+          final con = invocation.positionalArguments[0] as Connection;
+          final entries =
+              invocation.positionalArguments[1]
+                  as Iterable<
+                    ({String songId, DateTime time, Duration listenDuration})
+                  >;
+          scrobbled.add((host: con.baseUri, ids: entries.map((e) => e.songId)));
+          return const Result.ok(null);
+        });
 
     final playback = PlaybackManager(
       queueManager: queue,
@@ -659,8 +672,9 @@ void main() {
     await pumpEventQueue();
 
     expect(routed, isNotEmpty);
-    expect(routed.last.host, "two.example.com");
-    expect(routed.last.path, "/rest/stream");
+    final nextStream = routed.last(makeSong(scopeId(serverB, "next")));
+    expect(nextStream.host, "two.example.com");
+    expect(nextStream.path, "/rest/stream");
     verify(() => player.setNext(any())).called(1);
 
     currentSubject.add(makeSong(scopeId(serverB, "song1")));
@@ -671,59 +685,68 @@ void main() {
     expect(scrobbled.last.ids, ["song1"]);
   });
 
-  test("switching to B routes unscoped calls to B and keeps A signed in", () async {
-    when(
-      () => subsonic.getAlbumList2(
-        any(),
-        any(),
-        size: any(named: "size"),
-        offset: any(named: "offset"),
-        seed: any(named: "seed"),
-        musicFolderIds: any(named: "musicFolderIds"),
-      ),
-    ).thenAnswer((_) async => Result.ok(AlbumList2Model(album: [albumModel("7")])));
-    when(() => subsonic.getStarred2(any())).thenAnswer(
-      (_) async => Result.ok(Starred2Model(song: [], album: [], artist: [])),
-    );
-    final repo = subsonicRepo();
+  test(
+    "switching to B routes unscoped calls to B and keeps A signed in",
+    () async {
+      when(
+        () => subsonic.getAlbumList2(
+          any(),
+          any(),
+          size: any(named: "size"),
+          offset: any(named: "offset"),
+          seed: any(named: "seed"),
+          musicFolderIds: any(named: "musicFolderIds"),
+        ),
+      ).thenAnswer(
+        (_) async => Result.ok(AlbumList2Model(album: [albumModel("7")])),
+      );
+      when(() => subsonic.getStarred2(any())).thenAnswer(
+        (_) async => Result.ok(Starred2Model(song: [], album: [], artist: [])),
+      );
+      final repo = subsonicRepo();
 
-    expect(repo.supports, isNotNull);
-    final aAlbums =
-        (await repo.getAlbums(AlbumsSortMode.alphabetical, 10)).tryValue!;
-    expect(aAlbums.single.id, scopeId(serverB, "7"));
+      expect(repo.supports, isNotNull);
+      final aAlbums = (await repo.getAlbums(
+        AlbumsSortMode.alphabetical,
+        10,
+      )).tryValue!;
+      expect(aAlbums.single.id, scopeId(serverB, "7"));
 
-    await auth.setActiveServer(serverA);
-    // setActiveServer fires the auth listener, which starts an unawaited
-    // favorites sync on the database: drain it before the next call.
-    await settle();
+      await auth.setActiveServer(serverA);
+      // setActiveServer fires the auth listener, which starts an unawaited
+      // favorites sync on the database: drain it before the next call.
+      await settle();
 
-    final bAlbums =
-        (await repo.getAlbums(AlbumsSortMode.alphabetical, 10)).tryValue!;
-    expect(bAlbums.single.id, scopeId(serverA, "7"));
+      final bAlbums = (await repo.getAlbums(
+        AlbumsSortMode.alphabetical,
+        10,
+      )).tryValue!;
+      expect(bAlbums.single.id, scopeId(serverA, "7"));
 
-    await settle();
+      await settle();
 
-    verify(
-      () => subsonic.getAlbumList2(
-        any(that: onServer("two")),
-        any(),
-        size: any(named: "size"),
-        offset: any(named: "offset"),
-        seed: any(named: "seed"),
-        musicFolderIds: any(named: "musicFolderIds"),
-      ),
-    ).called(1);
-    verify(
-      () => subsonic.getAlbumList2(
-        any(that: onServer("one")),
-        any(),
-        size: any(named: "size"),
-        offset: any(named: "offset"),
-        seed: any(named: "seed"),
-        musicFolderIds: any(named: "musicFolderIds"),
-      ),
-    ).called(1);
-    expect(auth.isServerAuthenticated(serverA), isTrue);
-    expect(auth.isServerAuthenticated(serverB), isTrue);
-  });
+      verify(
+        () => subsonic.getAlbumList2(
+          any(that: onServer("two")),
+          any(),
+          size: any(named: "size"),
+          offset: any(named: "offset"),
+          seed: any(named: "seed"),
+          musicFolderIds: any(named: "musicFolderIds"),
+        ),
+      ).called(1);
+      verify(
+        () => subsonic.getAlbumList2(
+          any(that: onServer("one")),
+          any(),
+          size: any(named: "size"),
+          offset: any(named: "offset"),
+          seed: any(named: "seed"),
+          musicFolderIds: any(named: "musicFolderIds"),
+        ),
+      ).called(1);
+      expect(auth.isServerAuthenticated(serverA), isTrue);
+      expect(auth.isServerAuthenticated(serverB), isTrue);
+    },
+  );
 }

@@ -90,7 +90,8 @@ Song makeSong(String id, {String? coverId}) => Song(
 );
 
 void main() {
-  const localPath = "/home/mai/.local/share/org.crossonic.app/downloaded_songs/song";
+  const localPath =
+      "/home/mai/.local/share/org.crossonic.app/downloaded_songs/song";
 
   TestAudioPlayer player({bool filePlayback = true}) {
     return TestAudioPlayer(
@@ -102,8 +103,10 @@ void main() {
   Future<TestAudioPlayer> configured({bool filePlayback = true}) async {
     final p = player(filePlayback: filePlayback);
     await p.configureServerURL(
-      streamUri: Uri.parse("https://crossonic.example/rest/stream?c=crossonic"),
-      coverUri: Uri.parse("https://crossonic.example/rest/getCoverArt"),
+      streamUriFor: (_) =>
+          Uri.parse("https://crossonic.example/rest/stream?c=crossonic"),
+      coverUriFor: (_) =>
+          Uri.parse("https://crossonic.example/rest/getCoverArt"),
       supportsTimeOffset: true,
       supportsTimeOffsetMs: true,
       maxBitRate: 256,
@@ -126,8 +129,10 @@ void main() {
       filePlayback: true,
     );
     await p.configureServerURL(
-      streamUri: Uri.parse("https://crossonic.example/rest/stream?c=crossonic"),
-      coverUri: Uri.parse("https://crossonic.example/rest/getCoverArt"),
+      streamUriFor: (_) =>
+          Uri.parse("https://crossonic.example/rest/stream?c=crossonic"),
+      coverUriFor: (_) =>
+          Uri.parse("https://crossonic.example/rest/getCoverArt"),
       supportsTimeOffset: true,
       supportsTimeOffsetMs: true,
     );
@@ -135,16 +140,19 @@ void main() {
     expect(p.streamUri(makeSong("saf")), Uri.parse(contentUri));
   });
 
-  test("a downloaded song plays from its local file at a resume position", () async {
-    final p = await configured();
+  test(
+    "a downloaded song plays from its local file at a resume position",
+    () async {
+      final p = await configured();
 
-    // Resuming is a player concern for a local file: asking the server would
-    // fail offline even though the song is already on disk.
-    expect(
-      p.streamUri(makeSong("downloaded"), pos: const Duration(seconds: 42)),
-      Uri.file(localPath),
-    );
-  });
+      // Resuming is a player concern for a local file: asking the server would
+      // fail offline even though the song is already on disk.
+      expect(
+        p.streamUri(makeSong("downloaded"), pos: const Duration(seconds: 42)),
+        Uri.file(localPath),
+      );
+    },
+  );
 
   test("a song that is not downloaded streams from the server", () async {
     final p = await configured();
@@ -171,24 +179,30 @@ void main() {
     expect(uri.queryParameters["timeOffsetMs"], "1500");
   });
 
-  test("a platform without file playback keeps streaming downloaded songs", () async {
-    final p = await configured(filePlayback: false);
+  test(
+    "a platform without file playback keeps streaming downloaded songs",
+    () async {
+      final p = await configured(filePlayback: false);
 
-    final uri = p.streamUri(makeSong("downloaded"));
+      final uri = p.streamUri(makeSong("downloaded"));
 
-    expect(uri!.scheme, "https");
-    expect(uri.queryParameters["id"], "downloaded");
-  });
+      expect(uri!.scheme, "https");
+      expect(uri.queryParameters["id"], "downloaded");
+    },
+  );
 
-  test("setCurrent and setNext report whether a local file is playing", () async {
-    final p = await configured();
+  test(
+    "setCurrent and setNext report whether a local file is playing",
+    () async {
+      final p = await configured();
 
-    await p.setCurrent(makeSong("downloaded"), next: makeSong("streamed"));
-    expect(p.playingLocalFile, isTrue);
+      await p.setCurrent(makeSong("downloaded"), next: makeSong("streamed"));
+      expect(p.playingLocalFile, isTrue);
 
-    await p.setCurrent(makeSong("streamed"), next: null);
-    expect(p.playingLocalFile, isFalse);
-  });
+      await p.setCurrent(makeSong("streamed"), next: null);
+      expect(p.playingLocalFile, isFalse);
+    },
+  );
 
   test("only a downloaded song is playable locally", () async {
     final p = await configured();
@@ -197,19 +211,23 @@ void main() {
     expect(p.canPlayLocally(makeSong("streamed")), isFalse);
   });
 
-  test("a platform without file playback cannot play anything locally", () async {
-    final p = await configured(filePlayback: false);
+  test(
+    "a platform without file playback cannot play anything locally",
+    () async {
+      final p = await configured(filePlayback: false);
 
-    expect(p.canPlayLocally(makeSong("downloaded")), isFalse);
-  });
+      expect(p.canPlayLocally(makeSong("downloaded")), isFalse);
+    },
+  );
 
   test(
     "a namespaced song id streams with the raw id on the owning server",
     () async {
       final p = player(filePlayback: false);
       await p.configureServerURL(
-        streamUri: Uri.parse("https://b.example/rest/stream?c=crossonic"),
-        coverUri: Uri.parse("https://b.example/rest/getCoverArt"),
+        streamUriFor: (_) =>
+            Uri.parse("https://b.example/rest/stream?c=crossonic"),
+        coverUriFor: (_) => Uri.parse("https://b.example/rest/getCoverArt"),
         supportsTimeOffset: true,
         supportsTimeOffsetMs: true,
       );
@@ -225,8 +243,9 @@ void main() {
   test("an unscoped song id streams unchanged", () async {
     final p = player(filePlayback: false);
     await p.configureServerURL(
-      streamUri: Uri.parse("https://b.example/rest/stream?c=crossonic"),
-      coverUri: Uri.parse("https://b.example/rest/getCoverArt"),
+      streamUriFor: (_) =>
+          Uri.parse("https://b.example/rest/stream?c=crossonic"),
+      coverUriFor: (_) => Uri.parse("https://b.example/rest/getCoverArt"),
       supportsTimeOffset: true,
       supportsTimeOffsetMs: true,
     );
@@ -239,8 +258,9 @@ void main() {
   test("a namespaced cover id requests the raw cover id", () async {
     final p = player(filePlayback: false);
     await p.configureServerURL(
-      streamUri: Uri.parse("https://b.example/rest/stream?c=crossonic"),
-      coverUri: Uri.parse("https://b.example/rest/getCoverArt"),
+      streamUriFor: (_) =>
+          Uri.parse("https://b.example/rest/stream?c=crossonic"),
+      coverUriFor: (_) => Uri.parse("https://b.example/rest/getCoverArt"),
       supportsTimeOffset: true,
       supportsTimeOffsetMs: true,
     );
@@ -255,8 +275,9 @@ void main() {
   test("an unscoped cover id requests the cover id unchanged", () async {
     final p = player(filePlayback: false);
     await p.configureServerURL(
-      streamUri: Uri.parse("https://b.example/rest/stream?c=crossonic"),
-      coverUri: Uri.parse("https://b.example/rest/getCoverArt"),
+      streamUriFor: (_) =>
+          Uri.parse("https://b.example/rest/stream?c=crossonic"),
+      coverUriFor: (_) => Uri.parse("https://b.example/rest/getCoverArt"),
       supportsTimeOffset: true,
       supportsTimeOffsetMs: true,
     );
@@ -265,5 +286,31 @@ void main() {
 
     expect(uri!.queryParameters["id"], "cover-123");
     expect(uri.queryParameters["size"], "512");
+  });
+
+  test("a mixed queue signs each song with its own server", () async {
+    // the player holds a per-song resolver, so a current song on A and a next
+    // song on B each stream from the connection that owns it
+    final p = player(filePlayback: false);
+    await p.configureServerURL(
+      streamUriFor: (song) => Uri.parse(
+        song.id.startsWith("srvA:")
+            ? "https://a.example/rest/stream?c=crossonic"
+            : "https://b.example/rest/stream?c=crossonic",
+      ),
+      coverUriFor: (song) => Uri.parse(
+        song.id.startsWith("srvA:")
+            ? "https://a.example/rest/getCoverArt"
+            : "https://b.example/rest/getCoverArt",
+      ),
+      supportsTimeOffset: false,
+      supportsTimeOffsetMs: false,
+    );
+
+    final current = p.streamUri(makeSong("srvA:1"));
+    final next = p.streamUri(makeSong("srvB:2"));
+
+    expect(current!.host, "a.example");
+    expect(next!.host, "b.example");
   });
 }

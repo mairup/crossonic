@@ -11,9 +11,10 @@ SELECT
     -- 0 means the album has no year tag
     COALESCE(CAST(MIN(s.year) AS INTEGER), 0) AS year,
     COUNT(*) AS song_count,
-    (SELECT s2.uuid FROM local_songs s2
+    (SELECT COALESCE(s2.cover_id, s2.uuid) FROM local_songs s2
       WHERE s2.album = s.album
         AND COALESCE(s2.album_artist, s2.artist, '') = COALESCE(s.album_artist, s.artist, '')
+        AND s2.state = 'indexed'
         AND s2.has_cover = 1
       LIMIT 1) AS cover_source
 FROM local_songs s

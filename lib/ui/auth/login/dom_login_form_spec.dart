@@ -7,6 +7,7 @@
  */
 
 import 'package:crossonic/ui/auth/login/login_viewmodel.dart';
+import 'package:flutter/foundation.dart';
 
 class DomElementSpec {
   final String tag;
@@ -20,7 +21,42 @@ class DomElementSpec {
   });
 }
 
+class DomLoginFormBounds {
+  final double left;
+  final double top;
+  final double width;
+  final double height;
+
+  const DomLoginFormBounds({
+    required this.left,
+    required this.top,
+    required this.width,
+    required this.height,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is DomLoginFormBounds &&
+      other.left == left &&
+      other.top == top &&
+      other.width == width &&
+      other.height == height;
+
+  @override
+  int get hashCode => Object.hash(left, top, width, height);
+}
+
 const String domFormId = 'crossonic-login-form';
+
+/// Vertical space reserved inside the Flutter login card for the real DOM form
+/// on web so Flutter widgets above and below it never overlap with the DOM
+/// inputs.
+const double domLoginFormHeight = 212;
+
+/// Screen-space rectangle of the active [DomLoginFormHost] widget, or null when
+/// hidden (e.g. another route or dialog is on top of the login page).
+final ValueNotifier<DomLoginFormBounds?> domLoginFormBounds =
+    ValueNotifier<DomLoginFormBounds?>(null);
 
 List<DomElementSpec> domLoginFormSpec() {
   return const [
@@ -79,15 +115,13 @@ List<DomElementSpec> domLoginFormSpec() {
 const String domLoginFormCss = '''
 #crossonic-login-form {
   position: fixed;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  left: 0;
+  top: 0;
   width: 430px;
   max-width: calc(100vw - 32px);
-  padding: 32px 48px;
+  padding: 0;
   box-sizing: border-box;
-  background: #1e1e1e;
-  border-radius: 15px;
+  background: transparent;
   color-scheme: dark;
   color: #e0e0e0;
   font-family: system-ui;
@@ -95,8 +129,11 @@ const String domLoginFormCss = '''
 }
 #crossonic-login-form label {
   display: block;
-  margin: 8px 0 4px;
+  margin: 12px 0 4px;
   font-size: 14px;
+}
+#crossonic-login-form label:first-of-type {
+  margin-top: 0;
 }
 #crossonic-login-form input {
   width: 100%;

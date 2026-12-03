@@ -15,6 +15,7 @@ import 'package:crossonic/data/repositories/audio/players/local_song_source.dart
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/prefetch.dart';
 import 'package:crossonic/data/repositories/settings/transcoding.dart';
@@ -277,7 +278,9 @@ class QueuePrefetcher extends ChangeNotifier implements LocalSongSource {
       try {
         await for (final entry in Directory(_dir!).list()) {
           if (currentId != null &&
-              path.basename(entry.path).startsWith("$currentId-")) {
+              path
+                  .basename(entry.path)
+                  .startsWith("${safeFlatFilename(currentId)}-")) {
             continue;
           }
           try {
@@ -357,10 +360,14 @@ class QueuePrefetcher extends ChangeNotifier implements LocalSongSource {
     final desired = <Song>[];
     for (final s in _prioWindow) {
       if (desired.length >= _settings.count) break;
+      // local-library songs already live on disk as their own source; a
+      // prefetch would HTTP-GET local:// and stall every queued server song.
+      if (scopeServerId(s.id) == AuthRepository.localServerId) continue;
       desired.add(s);
     }
     for (final s in _regularWindow) {
       if (desired.length >= _settings.count) break;
+      if (scopeServerId(s.id) == AuthRepository.localServerId) continue;
       desired.add(s);
     }
     return desired;
@@ -679,9 +686,11 @@ class QueuePrefetcher extends ChangeNotifier implements LocalSongSource {
     return int.tryParse(total);
   }
 
-  String _finalPath(String id, String tag) => path.join(_dir!, "$id-$tag");
+  String _finalPath(String id, String tag) =>
+      path.join(_dir!, "${safeFlatFilename(id)}-$tag");
 
-  String _partPath(String id, String tag) => path.join(_dir!, "$id-$tag.part");
+  String _partPath(String id, String tag) =>
+      path.join(_dir!, "${safeFlatFilename(id)}-$tag.part");
 
   Future<void> _deleteFile(String filePath) async {
     try {
@@ -702,9 +711,10 @@ class QueuePrefetcher extends ChangeNotifier implements LocalSongSource {
   Future<void> _deleteCachedFiles(String id) async {
     if (_dir == null) return;
     try {
+      final flat = safeFlatFilename(id);
       await for (final f in Directory(_dir!).list()) {
         final name = path.basename(f.path);
-        if (name == id || name.startsWith("$id-")) {
+        if (name == flat || name.startsWith("$flat-")) {
           try {
             await f.delete();
           } catch (_) {}

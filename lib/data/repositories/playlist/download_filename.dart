@@ -17,8 +17,80 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 /// Characters a file name cannot carry on every target file system.
 const _forbidden = r'/\:*?"<>|';
 
+/// Windows reserved DOS device names (with or without an extension).
+final _windowsReservedFlatName = RegExp(
+  r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)',
+  caseSensitive: false,
+);
+
 /// Longest base name kept, so a long tag cannot produce an unusable file name.
 const _maxBaseLength = 120;
+
+/// Encodes [songId] into a deterministic, reversible, filesystem- and SAF-safe
+/// flat file name.
+///
+/// Scoped song ids (`serverId:rawId`) contain `:`, which Windows NTFS rejects
+/// and Android SAF silently rewrites to `_`. Percent-encoding `%`, forbidden
+/// filesystem characters, control bytes, `.`/`..`, trailing dots/spaces, and
+/// Windows reserved device names keeps every target filesystem consistent
+/// while leaving legacy unscoped ids (e.g. `song1`) unchanged.
+String safeFlatFilename(String songId) {
+  if (songId.isEmpty) return '';
+  final buffer = StringBuffer();
+  final units = songId.codeUnits;
+  final isDotOnly = songId == '.' || songId == '..';
+  final isReserved = _windowsReservedFlatName.hasMatch(songId);
+  for (var i = 0; i < units.length; i++) {
+    final code = units[i];
+    final isLast = i == units.length - 1;
+    final escape =
+        code == 0x25 || // %
+        code < 0x20 ||
+        code == 0x7F ||
+        (code < 0x80 && _forbidden.contains(String.fromCharCode(code))) ||
+        (isDotOnly && code == 0x2E) ||
+        (isLast && (code == 0x2E || code == 0x20)) ||
+        (isReserved && i == 0);
+    if (escape) {
+      buffer.write('%');
+      buffer.write(code.toRadixString(16).toUpperCase().padLeft(2, '0'));
+    } else {
+      buffer.writeCharCode(code);
+    }
+  }
+  return buffer.toString();
+}
+
+/// Reverses [safeFlatFilename], decoding percent-encoded ASCII escapes while
+/// leaving unencoded legacy names (and arbitrary user filenames with stray
+/// `%`) intact.
+String songIdFromFlatFilename(String name) {
+  if (!name.contains('%')) return name;
+  final buffer = StringBuffer();
+  for (var i = 0; i < name.length; i++) {
+    if (name.codeUnitAt(i) == 0x25 && i + 2 < name.length) {
+      final hi = _hexValue(name.codeUnitAt(i + 1));
+      final lo = _hexValue(name.codeUnitAt(i + 2));
+      if (hi >= 0 && lo >= 0) {
+        final value = (hi << 4) | lo;
+        if (value < 0x80) {
+          buffer.writeCharCode(value);
+          i += 2;
+          continue;
+        }
+      }
+    }
+    buffer.writeCharCode(name.codeUnitAt(i));
+  }
+  return buffer.toString();
+}
+
+int _hexValue(int codeUnit) {
+  if (codeUnit >= 0x30 && codeUnit <= 0x39) return codeUnit - 0x30;
+  if (codeUnit >= 0x41 && codeUnit <= 0x46) return codeUnit - 0x41 + 10;
+  if (codeUnit >= 0x61 && codeUnit <= 0x66) return codeUnit - 0x61 + 10;
+  return -1;
+}
 
 /// The extension the saved file actually has: a transcoded download is always
 /// served as mp3, otherwise the extension follows the served content type.

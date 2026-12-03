@@ -99,15 +99,45 @@ abstract interface class SyncFolderSafClient {
   });
 
   /// Creates the directory chain [relativePath] under [treeUri] (segments
-  /// separated by `/`) and returns the tree URI of the deepest directory, for
-  /// writing a file into it. Existing directories are reused.
+  /// separated by `/`) and returns the tree-scoped document URI of the deepest
+  /// directory, for writing a file into it. Existing directories are reused.
   Future<String> ensureDirectory({
     required String treeUri,
     required String relativePath,
   });
 }
 
-class MethodChannelSyncFolderSaf implements SyncFolderSafClient {
+/// Optional targeted document lookup for [SyncFolderSafClient] implementations
+/// that walk only the path segments of `relativePath` without scanning the
+/// entire tree.
+abstract interface class SyncFolderSafDocumentLookup {
+  Future<SafTreeEntry?> findDocument({
+    required String treeUri,
+    required String relativePath,
+  });
+}
+
+extension SyncFolderSafClientLookup on SyncFolderSafClient {
+  /// Resolves the single file at [relativePath] under [treeUri], walking only
+  /// its path segments when the client supports [SyncFolderSafDocumentLookup].
+  Future<SafTreeEntry?> findDocument({
+    required String treeUri,
+    required String relativePath,
+  }) async {
+    final self = this;
+    if (self is SyncFolderSafDocumentLookup) {
+      return self.findDocument(treeUri: treeUri, relativePath: relativePath);
+    }
+    final entries = await listTree(treeUri);
+    for (final entry in entries) {
+      if (entry.relativePath == relativePath) return entry;
+    }
+    return null;
+  }
+}
+
+class MethodChannelSyncFolderSaf
+    implements SyncFolderSafClient, SyncFolderSafDocumentLookup {
   static const _channel = MethodChannel('org.crossonic.app.sync_folder');
 
   @override
@@ -155,20 +185,39 @@ class MethodChannelSyncFolderSaf implements SyncFolderSafClient {
       if (result == null) return const [];
       return result.map((raw) {
         final map = Map<String, Object?>.from(raw as Map);
-        return SafTreeEntry(
-          relativePath: map['path'] as String,
-          documentUri: map['uri'] as String,
-          lastModified: DateTime.fromMillisecondsSinceEpoch(
-            (map['mtime'] as num).toInt(),
-            isUtc: true,
-          ),
-          size: (map['size'] as num).toInt(),
-        );
+        return _entryFromMap(map);
       }).toList();
     } on PlatformException catch (e) {
       throw AppException(e.message ?? 'Failed to list folder contents');
     }
   }
+
+  @override
+  Future<SafTreeEntry?> findDocument({
+    required String treeUri,
+    required String relativePath,
+  }) async {
+    try {
+      final result = await _channel.invokeMethod<Map>('findDocument', {
+        'treeUri': treeUri,
+        'relativePath': relativePath,
+      });
+      if (result == null) return null;
+      return _entryFromMap(Map<String, Object?>.from(result));
+    } on PlatformException catch (e) {
+      throw AppException(e.message ?? 'Failed to find document');
+    }
+  }
+
+  static SafTreeEntry _entryFromMap(Map<String, Object?> map) => SafTreeEntry(
+    relativePath: map['path'] as String,
+    documentUri: map['uri'] as String,
+    lastModified: DateTime.fromMillisecondsSinceEpoch(
+      (map['mtime'] as num).toInt(),
+      isUtc: true,
+    ),
+    size: (map['size'] as num).toInt(),
+  );
 
   @override
   Future<bool> deleteDocument(String documentUri) async {

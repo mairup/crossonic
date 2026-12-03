@@ -226,4 +226,33 @@ void main() {
       expect(downloadFilenameForChoice(song, choice), 'Artist - Title.mp3');
     });
   });
+
+  group('safeFlatFilename', () {
+    const forbidden = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+
+    test('a scoped id loses the colon Android and Windows reject', () {
+      final name = safeFlatFilename('0b8f2a4e:s09');
+      expect(name.contains(':'), isFalse);
+      for (final char in forbidden) {
+        expect(name.contains(char), isFalse, reason: char);
+      }
+    });
+
+    test('a plain legacy id is unchanged', () {
+      expect(safeFlatFilename('song1'), 'song1');
+    });
+
+    test('the flat name round-trips back to the scoped id', () {
+      for (final id in [
+        'server-1:s09',
+        'local:folder-abc',
+        'song1',
+        'a b%c',
+        'CON',
+        'x.',
+      ]) {
+        expect(songIdFromFlatFilename(safeFlatFilename(id)), id, reason: id);
+      }
+    });
+  });
 }

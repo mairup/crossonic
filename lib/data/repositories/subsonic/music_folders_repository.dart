@@ -20,6 +20,7 @@ import 'package:flutter/foundation.dart';
 class MusicFoldersRepository extends ChangeNotifier {
   // selection is stored per server: music_folders.selected_<serverId>
   static const String _selectedKeyPrefix = "music_folders.selected_";
+  static const String _legacySelectedKey = "music_folders.selected";
   static const Duration _debounceDuration = Duration(seconds: 1);
 
   final AuthRepository _auth;
@@ -27,6 +28,7 @@ class MusicFoldersRepository extends ChangeNotifier {
   final KeyValueRepository _keyValue;
 
   final Map<String, Set<int>> _selected = {};
+  String? _lastActiveServerId;
 
   /// The selection of the active server; existing callers rely on it.
   Set<int> get selected {
@@ -47,7 +49,8 @@ class MusicFoldersRepository extends ChangeNotifier {
     required AuthRepository auth,
     required this._subsonic,
     required this._keyValue,
-  }) : _auth = auth {
+  }) : _auth = auth,
+       _lastActiveServerId = auth.activeServerId {
     auth.addListener(_onAuthChanged);
     addListener(_onChanged);
   }
@@ -55,17 +58,30 @@ class MusicFoldersRepository extends ChangeNotifier {
   Timer? _changedDebounce;
 
   void _onChanged() {
-    if (!_debounced.hasListener) return;
+    if (!_debounced.hasListener || _debounced.isClosed) return;
     _changedDebounce?.cancel();
-    _changedDebounce = Timer(_debounceDuration, () => _debounced.add(null));
+    _changedDebounce = Timer(_debounceDuration, () {
+      if (!_debounced.isClosed) _debounced.add(null);
+    });
   }
 
   void _onAuthChanged() {
-    // A single server signing out only drops its own selection; the active
-    // server's selection is what the UI shows.
-    _selected.removeWhere(
-      (serverId, _) => !_auth.isServerAuthenticated(serverId),
-    );
+    // A single server signing out or being removed drops its own selection;
+    // switching active servers also changes what `selected` returns.
+    final removedIds = <String>[];
+    _selected.removeWhere((serverId, _) {
+      final drop = !_auth.isServerAuthenticated(serverId);
+      if (drop) removedIds.add(serverId);
+      return drop;
+    });
+    for (final serverId in removedIds) {
+      unawaited(_keyValue.remove(_selectedKey(serverId)));
+    }
+    final activeChanged = _lastActiveServerId != _auth.activeServerId;
+    _lastActiveServerId = _auth.activeServerId;
+    if (removedIds.isNotEmpty || activeChanged) {
+      notifyListeners();
+    }
   }
 
   static String _selectedKey(String serverId) => "$_selectedKeyPrefix$serverId";
@@ -102,12 +118,24 @@ class MusicFoldersRepository extends ChangeNotifier {
 
   Future<void> load() async {
     _selected.clear();
+    final legacy = await _keyValue.loadIntList(_legacySelectedKey);
+    if (legacy != null) {
+      final target = _auth.servers.firstWhereOrNull((s) => !s.isLocal);
+      if (target != null) {
+        final existing = await _keyValue.loadIntList(_selectedKey(target.id));
+        if (existing == null && legacy.isNotEmpty) {
+          await _keyValue.store(_selectedKey(target.id), legacy);
+        }
+        await _keyValue.remove(_legacySelectedKey);
+      }
+    }
     for (final server in _auth.servers) {
       final list = await _keyValue.loadIntList(_selectedKey(server.id));
       if (list != null && list.isNotEmpty) {
         _selected[server.id] = list.toSet();
       }
     }
+    _lastActiveServerId = _auth.activeServerId;
     notifyListeners();
   }
 
@@ -154,7 +182,8 @@ class MusicFoldersRepository extends ChangeNotifier {
   void dispose() {
     _changedDebounce?.cancel();
     removeListener(_onChanged);
-    removeListener(_onAuthChanged);
+    _auth.removeListener(_onAuthChanged);
+    _debounced.close();
     super.dispose();
   }
 }

@@ -10,6 +10,7 @@ import 'package:crossonic/data/repositories/audio/players/local_song_source.dart
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
+import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:path/path.dart' as p;
@@ -27,14 +28,23 @@ class LocalLibrarySource implements LocalSongSource {
   /// app's only cover store) is created after this source.
   LocalCoverStore? coverStore;
 
+  String? _folder;
+
   /// The configured folder, null while the user has not picked one.
-  String? folder;
+  String? get folder => _folder;
+
+  set folder(String? value) {
+    if (_folder == value) return;
+    _folder = value;
+    _fingerprint = null;
+  }
 
   /// Set while a scan runs so the scan status can report it.
   bool scanning = false;
   DateTime? scanStart;
 
-  LocalLibrarySource({required this.database, this.folder, this.coverStore});
+  LocalLibrarySource({required this.database, String? folder, this.coverStore})
+    : _folder = folder;
 
   /// The name of the local source: the folder name for a plain path, a generic
   /// label for a SAF grant, whose real name is not readable on every platform.
@@ -51,13 +61,48 @@ class LocalLibrarySource implements LocalSongSource {
   /// The fingerprint the last scan indexed, null before the first scan.
   String? _fingerprint;
 
+  /// In-flight scan shared by concurrent [scan] / [scanIfChanged] callers.
+  Future<ScanReport>? _activeScan;
+
+  Future<List<LocalTreeEntry>> _safeListFolderImages(
+    LocalTreeSource source,
+  ) async {
+    try {
+      return await source.listFolderImages();
+    } catch (e, st) {
+      Log.debug(
+        "local library source: could not list folder images",
+        e: e,
+        st: st,
+      );
+      return const [];
+    }
+  }
+
   /// Walks the configured folder and indexes it. An unconfigured folder yields
-  /// an empty report.
-  Future<ScanReport> scan() async {
-    final source = treeSourceFor(folder);
-    if (source == null) return const ScanReport();
-    final entries = await source.list();
-    return _scanWith(source, entries);
+  /// an empty report. Concurrent calls coalesce onto the in-flight scan.
+  Future<ScanReport> scan() {
+    final active = _activeScan;
+    if (active != null) return active;
+    final future = _runScan();
+    _activeScan = future;
+    return future;
+  }
+
+  Future<ScanReport> _runScan() async {
+    try {
+      final source = treeSourceFor(folder);
+      if (source == null) return const ScanReport();
+      final entries = await source.list();
+      final folderImages = await _safeListFolderImages(source);
+      final fingerprint = LocalLibraryScanner.fingerprintOf(
+        entries,
+        folderImages: folderImages,
+      );
+      return await _scanWith(source, entries, folderImages, fingerprint);
+    } finally {
+      _activeScan = null;
+    }
   }
 
   /// Rescans the folder only when it changed since the last scan.
@@ -68,19 +113,51 @@ class LocalLibrarySource implements LocalSongSource {
   /// scan would walk, so a changed folder costs one walk, and a resume with no
   /// change costs no database work at all. Returns whether a scan ran.
   Future<bool> scanIfChanged() async {
+    final active = _activeScan;
+    if (active != null) {
+      await active;
+      return false;
+    }
     final source = treeSourceFor(folder);
     if (source == null) return false;
     final entries = await source.list();
-    if (LocalLibraryScanner.fingerprintOf(entries) == _fingerprint) {
+    final folderImages = await _safeListFolderImages(source);
+    final fingerprint = LocalLibraryScanner.fingerprintOf(
+      entries,
+      folderImages: folderImages,
+    );
+    if (fingerprint == _fingerprint) {
       return false;
     }
-    await _scanWith(source, entries);
+    final raced = _activeScan;
+    if (raced != null) {
+      await raced;
+      return false;
+    }
+    final future = _runScanWith(source, entries, folderImages, fingerprint);
+    _activeScan = future;
+    await future;
     return true;
+  }
+
+  Future<ScanReport> _runScanWith(
+    LocalTreeSource source,
+    List<LocalTreeEntry> entries,
+    List<LocalTreeEntry> folderImages,
+    String fingerprint,
+  ) async {
+    try {
+      return await _scanWith(source, entries, folderImages, fingerprint);
+    } finally {
+      _activeScan = null;
+    }
   }
 
   Future<ScanReport> _scanWith(
     LocalTreeSource source,
     List<LocalTreeEntry> entries,
+    List<LocalTreeEntry> folderImages,
+    String fingerprint,
   ) async {
     scanning = true;
     scanStart = DateTime.now();
@@ -89,16 +166,33 @@ class LocalLibrarySource implements LocalSongSource {
         database: database,
         source: source,
         coverStore: coverStore,
-      ).scan(entries: entries);
+      ).scan(entries: entries, folderImages: folderImages);
       // only a scan that returned indexed this listing: a throw above leaves
       // the old fingerprint so the next resume asks again
-      _fingerprint = LocalLibraryScanner.fingerprintOf(entries);
+      _fingerprint = fingerprint;
       return report;
     } finally {
       scanning = false;
       await refresh();
     }
   }
+
+  /// Clears the indexed rows, in-memory path cache, and fingerprint when the
+  /// user explicitly clears the configured sync folder.
+  Future<void> clear() async {
+    final active = _activeScan;
+    if (active != null) {
+      try {
+        await active;
+      } catch (_) {}
+    }
+    _fingerprint = null;
+    _rows.clear();
+    await database.delete(database.localSongsTable).go();
+  }
+
+  String _joinPath(String folder, String relativePath) =>
+      p.join(folder, p.joinAll(relativePath.split('/')));
 
   /// The local file of a song: the SAF document URI when the folder is a grant,
   /// the absolute path when it is a plain folder. Null when the index has no
@@ -112,13 +206,12 @@ class LocalLibrarySource implements LocalSongSource {
     if (contentUri != null && contentUri.isNotEmpty) return contentUri;
     final folder = this.folder;
     if (folder == null || folder.isEmpty) return null;
-    return p.join(folder, row.path);
+    return _joinPath(folder, row.path);
   }
 
-  /// Whether the index has a row for the scoped local [id]: a local-library
-  /// song is always playable from its indexed file.
+  /// Whether the index has a playable file for the scoped local [id].
   @override
-  bool isDownloaded(String id) => _rows.containsKey(scopeRawId(id));
+  bool isDownloaded(String id) => getPath(id) != null;
 
   /// The on-disk path of the scoped local [id], null when the index has no row.
   ///
@@ -133,12 +226,14 @@ class LocalLibrarySource implements LocalSongSource {
     if (contentUri != null && contentUri.isNotEmpty) return contentUri;
     final folder = this.folder;
     if (folder == null || folder.isEmpty) return null;
-    return p.join(folder, row.path);
+    return _joinPath(folder, row.path);
   }
 
-  /// Loads the index rows the player consults into [_rows].
+  /// Loads the indexed rows the player consults into [_rows].
   Future<void> refresh() async {
-    final rows = await database.select(database.localSongsTable).get();
+    final rows = await (database.select(
+      database.localSongsTable,
+    )..where((t) => t.state.equals('indexed'))).get();
     _rows
       ..clear()
       ..addEntries(

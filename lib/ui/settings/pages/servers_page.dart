@@ -28,7 +28,12 @@ class ServersPage extends StatelessWidget {
   ) async {
     final authenticated = viewModel.isAuthenticated(server.id);
     await viewModel.setActive(server.id);
-    if (authenticated || !context.mounted) return;
+    if (authenticated || server.isLocal) return;
+    // Allow reevaluateListenable / AuthGuard to complete its redirect before
+    // deciding whether we still need to push LoginRoute.
+    await Future<void>.microtask(() {});
+    if (!context.mounted) return;
+    if (context.router.stack.any((r) => r.name == LoginRoute.name)) return;
     await context.router.push(const LoginRoute());
   }
 
@@ -55,27 +60,33 @@ class ServersPage extends StatelessWidget {
                 final servers = viewModel.servers;
                 return ListView(
                   children: [
-                    for (var i = 0; i < servers.length; i++)
+                    for (final server in servers)
                       ListTile(
                         leading: Icon(
-                          servers[i].id == viewModel.activeServerId
+                          server.id == viewModel.activeServerId
                               ? Icons.check_circle
+                              : server.isLocal
+                              ? Icons.folder_outlined
                               : Icons.dns_outlined,
                         ),
-                        title: Text(servers[i].uri.host),
+                        title: Text(
+                          server.isLocal ? server.label : server.uri.host,
+                        ),
                         subtitle: Text(
-                          viewModel.isAuthenticated(servers[i].id)
+                          server.isLocal
+                              ? "On this device"
+                              : viewModel.isAuthenticated(server.id)
                               ? "Signed in"
                               : "Not signed in",
                         ),
-                        trailing: i < servers.length - 1
+                        trailing: !server.isLocal
                             ? IconButton(
                                 icon: const Icon(Icons.delete_outline),
                                 tooltip: "Remove server",
-                                onPressed: () => _remove(context, servers[i]),
+                                onPressed: () => _remove(context, server),
                               )
                             : null,
-                        onTap: () => _select(context, viewModel, servers[i]),
+                        onTap: () => _select(context, viewModel, server),
                       ),
                     const Divider(),
                     ListTile(

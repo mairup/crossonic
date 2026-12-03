@@ -89,129 +89,165 @@ class Database extends _$Database {
     }
   }
 
+  /// Deletes cached rows scoped to [serverId] (`<serverId>:...`) without
+  /// touching local library tables (`local_songs`, `song_links`,
+  /// `sync_album_covers`), other servers' data, or key-value state.
+  Future<void> clearServerData(String serverId) async {
+    final prefix = "$serverId:";
+    final upper = "$serverId;";
+    Expression<bool> scoped(Column<String> col) =>
+        col.isBiggerOrEqualValue(prefix) & col.isSmallerThanValue(upper);
+
+    await transaction(() async {
+      await (delete(
+        playlistSongTable,
+      )..where((t) => scoped(t.songId) | scoped(t.playlistId))).go();
+      await (delete(playlistTable)..where((t) => scoped(t.id))).go();
+      await (delete(queueSongTable)..where((t) => scoped(t.songId))).go();
+      await (delete(
+        priorityQueueSongTable,
+      )..where((t) => scoped(t.songId))).go();
+      await (delete(favoritesTable)..where((t) => scoped(t.id))).go();
+      await (delete(scrobbleTable)..where((t) => scoped(t.songId))).go();
+      await (delete(songDownloadTable)..where((t) => scoped(t.songId))).go();
+      await (delete(collectionDownloadTable)..where((t) => scoped(t.id))).go();
+      await (delete(coverCacheTable)..where((t) => scoped(t.coverId))).go();
+      await (delete(songTable)..where((t) => scoped(t.id))).go();
+    });
+  }
+
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (m, from, to) async {
       await customStatement("PRAGMA foreign_keys = OFF");
-      Log.info("Migrating database from schema version $from to $to");
-      await transaction(
-        () async => m.runMigrationSteps(
-          from: from,
-          to: to,
-          steps: migrationSteps(
-            from1To2: (m, schema) async {
-              await m.createTable(schema.scrobble);
-            },
-            from2To3: (m, schema) async {
-              await m.createTable(schema.playlist);
-              await m.createTable(schema.playlistSong);
-            },
-            from3To4: (m, schema) async {
-              await m.createTable(schema.downloadTask);
-            },
-            from4To5: (m, schema) async {
-              await m.createTable(schema.favorites);
-            },
-            from5To6: (m, schema) async {
-              await m.createTable(schema.logMessage);
-            },
-            from6To7: (m, schema) async {
-              await m.createTable(schema.coverCache);
-              await m.alterTable(
-                TableMigration(
-                  schema.playlistSong,
-                  columnTransformer: {
-                    schema.playlistSong.coverId: schema
-                        .playlistSong
-                        .childModelJson
-                        .jsonExtract("\$.coverArt"),
-                  },
-                ),
-              );
-            },
-            from7To8: (m, schema) async {
-              await m.createTable(schema.song);
-              await m.deleteTable(schema.playlistSong.actualTableName);
-              await m.createTable(schema.playlistSong);
-            },
-            from8To9: (m, schema) async {
-              await m.createTable(schema.queue);
-              await m.createTable(schema.queueSong);
-              await m.createTable(schema.priorityQueue);
-              await m.createIndex(playlistSongIndex);
-              await m.createIndex(queueSongIndex);
-              await m.createIndex(prioQueueSongIndex);
-            },
-            from9To10: (m, schema) async {
-              await m.addColumn(schema.song, schema.song.contentType);
-              await m.addColumn(schema.song, schema.song.sampleRate);
-              await m.addColumn(schema.song, schema.song.bitDepth);
-              await m.addColumn(schema.song, schema.song.bitRate);
-            },
-            from10To11: (m, schema) async {
-              // These indexes were missing originally in from8To9. Add them here
-              // for users who already ran the incomplete migration.
-              await customStatement(
-                'CREATE INDEX IF NOT EXISTS queue_song_index ON queue_song ("index" ASC)',
-              );
-              await customStatement(
-                'CREATE INDEX IF NOT EXISTS prio_queue_song_index ON priority_queue ("index" ASC)',
-              );
-            },
-            from11To12: (m, schema) async {
-              await m.createIndex(logMessageSessionIndex);
-            },
-            from12To13: (m, schema) async {
-              await m.createTable(schema.songDownload);
-            },
-            from13To14: (m, schema) async {
-              await m.createTable(schema.collectionDownload);
-            },
-            from14To15: (m, schema) async {
-              await m.createTable(schema.localSongs);
-              await m.createIndex(schema.localSongsPath);
-              await m.createIndex(schema.localSongsAlbum);
-              await m.createIndex(schema.localSongsArtist);
-              await m.createView(schema.localAlbums);
-              await m.createView(schema.localArtists);
-            },
-            from15To16: (m, schema) async {
-              await m.addColumn(schema.localSongs, schema.localSongs.serverSongId);
-              await m.createIndex(schema.localSongsServerSong);
-            },
-            from16To17: (m, schema) async {
-              await m.addColumn(schema.localSongs, schema.localSongs.matchKey);
-              await m.createIndex(schema.localSongsMatchKey);
-              await m.createTable(schema.songLinks);
-              await m.createIndex(schema.songLinksServerSong);
-              await m.createIndex(schema.songLinksLocal);
-            },
-            from17To18: (m, schema) async {
-              // Cover bytes move into the table on web, where the table is the
-              // persistent store. Native keeps bytes in cache files and the
-              // column stays null.
-              await m.addColumn(schema.coverCache, schema.coverCache.bytes);
-            },
-            from18To19: (m, schema) async {
-              // Folder art: one cover.jpg per managed album directory, with the
-              // ownership record that lets a rewrite tell app art from user art.
-              await m.createTable(schema.syncAlbumCovers);
-            },
+      try {
+        Log.info("Migrating database from schema version $from to $to");
+        await transaction(
+          () async => m.runMigrationSteps(
+            from: from,
+            to: to,
+            steps: migrationSteps(
+              from1To2: (m, schema) async {
+                await m.createTable(schema.scrobble);
+              },
+              from2To3: (m, schema) async {
+                await m.createTable(schema.playlist);
+                await m.createTable(schema.playlistSong);
+              },
+              from3To4: (m, schema) async {
+                await m.createTable(schema.downloadTask);
+              },
+              from4To5: (m, schema) async {
+                await m.createTable(schema.favorites);
+              },
+              from5To6: (m, schema) async {
+                await m.createTable(schema.logMessage);
+              },
+              from6To7: (m, schema) async {
+                await m.createTable(schema.coverCache);
+                await m.alterTable(
+                  TableMigration(
+                    schema.playlistSong,
+                    columnTransformer: {
+                      schema.playlistSong.coverId: schema
+                          .playlistSong
+                          .childModelJson
+                          .jsonExtract("\$.coverArt"),
+                    },
+                  ),
+                );
+              },
+              from7To8: (m, schema) async {
+                await m.createTable(schema.song);
+                await m.deleteTable(schema.playlistSong.actualTableName);
+                await m.createTable(schema.playlistSong);
+              },
+              from8To9: (m, schema) async {
+                await m.createTable(schema.queue);
+                await m.createTable(schema.queueSong);
+                await m.createTable(schema.priorityQueue);
+                await m.createIndex(playlistSongIndex);
+                await m.createIndex(queueSongIndex);
+                await m.createIndex(prioQueueSongIndex);
+              },
+              from9To10: (m, schema) async {
+                await m.addColumn(schema.song, schema.song.contentType);
+                await m.addColumn(schema.song, schema.song.sampleRate);
+                await m.addColumn(schema.song, schema.song.bitDepth);
+                await m.addColumn(schema.song, schema.song.bitRate);
+              },
+              from10To11: (m, schema) async {
+                // These indexes were missing originally in from8To9. Add them here
+                // for users who already ran the incomplete migration.
+                await customStatement(
+                  'CREATE INDEX IF NOT EXISTS queue_song_index ON queue_song ("index" ASC)',
+                );
+                await customStatement(
+                  'CREATE INDEX IF NOT EXISTS prio_queue_song_index ON priority_queue ("index" ASC)',
+                );
+              },
+              from11To12: (m, schema) async {
+                await m.createIndex(logMessageSessionIndex);
+              },
+              from12To13: (m, schema) async {
+                await m.createTable(schema.songDownload);
+              },
+              from13To14: (m, schema) async {
+                await m.createTable(schema.collectionDownload);
+              },
+              from14To15: (m, schema) async {
+                await m.createTable(schema.localSongs);
+                await m.createIndex(schema.localSongsPath);
+                await m.createIndex(schema.localSongsAlbum);
+                await m.createIndex(schema.localSongsArtist);
+                await m.createView(schema.localAlbums);
+                await m.createView(schema.localArtists);
+              },
+              from15To16: (m, schema) async {
+                await m.addColumn(
+                  schema.localSongs,
+                  schema.localSongs.serverSongId,
+                );
+                await m.createIndex(schema.localSongsServerSong);
+              },
+              from16To17: (m, schema) async {
+                await m.addColumn(
+                  schema.localSongs,
+                  schema.localSongs.matchKey,
+                );
+                await m.createIndex(schema.localSongsMatchKey);
+                await m.createTable(schema.songLinks);
+                await m.createIndex(schema.songLinksServerSong);
+                await m.createIndex(schema.songLinksLocal);
+              },
+              from17To18: (m, schema) async {
+                // Cover bytes move into the table on web, where the table is the
+                // persistent store. Native keeps bytes in cache files and the
+                // column stays null.
+                await m.addColumn(schema.coverCache, schema.coverCache.bytes);
+              },
+              from18To19: (m, schema) async {
+                // Folder art: one cover.jpg per managed album directory, with the
+                // ownership record that lets a rewrite tell app art from user art.
+                await m.createTable(schema.syncAlbumCovers);
+              },
+            ),
           ),
-        ),
-      );
-
-      if (kDebugMode) {
-        // Fail if the migration broke foreign keys
-        final wrongForeignKeys = await customSelect('PRAGMA foreign_key_check')
-            .get();
-        assert(
-          wrongForeignKeys.isEmpty,
-          '${wrongForeignKeys.map((e) => e.data)}',
         );
-      }
 
-      await customStatement("PRAGMA foreign_keys = ON");
+        if (kDebugMode) {
+          // Fail if the migration broke foreign keys
+          final wrongForeignKeys = await customSelect(
+            'PRAGMA foreign_key_check',
+          ).get();
+          assert(
+            wrongForeignKeys.isEmpty,
+            '${wrongForeignKeys.map((e) => e.data)}',
+          );
+        }
+      } finally {
+        await customStatement("PRAGMA foreign_keys = ON");
+      }
     },
     beforeOpen: (details) async {
       await customStatement("PRAGMA foreign_keys = ON");

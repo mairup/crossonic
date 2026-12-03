@@ -519,10 +519,13 @@ void main() {
     },
   );
 
-  test('a missing root yields an empty list', () async {
+  test('a missing root throws so a scan never wipes the index', () async {
     final source = FileSystemTreeSource(p.join(temp.path, 'does-not-exist'));
 
-    expect(await source.list(), isEmpty);
+    // An unmounted/removed folder must not look like an empty library: a
+    // returned [] would let the scanner delete every indexed row. Signalling a
+    // failure keeps the previous index intact until the folder is back.
+    await expectLater(source.list(), throwsA(isA<FileSystemException>()));
   });
 
   test('treeSourceFor resolves the source for a stored folder', () {

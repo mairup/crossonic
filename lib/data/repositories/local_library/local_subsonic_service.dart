@@ -87,7 +87,7 @@ class LocalSubsonicService extends SubsonicService {
     duration: (row.durationMs / 1000).round(),
     created: row.created,
     changed: row.changed,
-    coverArt: row.coverArt,
+    coverArt: row.coverArt == null ? null : scopeRawId(row.coverArt!),
     allowedUser: null,
     entry: entry,
   );
@@ -135,14 +135,30 @@ class LocalSubsonicService extends SubsonicService {
     while (rawLines.isNotEmpty && rawLines.last.trim().isEmpty) {
       rawLines.removeLast();
     }
-    final pattern = RegExp(r"^\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]");
-    final lines = <StructuredLyricsLine>[];
+    final timestampPattern = RegExp(r"^\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]");
+    final offsetPattern = RegExp(
+      r"^\[offset:\s*([+-]?\d+)\s*\]$",
+      caseSensitive: false,
+    );
+    final metadataPattern = RegExp(r"^\[[a-zA-Z][a-zA-Z0-9_-]*:[^\]]*\]$");
+
+    var offsetMs = 0.0;
+    final parsed = <StructuredLyricsLine>[];
+
     for (final raw in rawLines) {
       final text = raw.endsWith("\r") ? raw.substring(0, raw.length - 1) : raw;
+      final trimmed = text.trim();
+
+      final offsetMatch = offsetPattern.firstMatch(trimmed);
+      if (offsetMatch != null) {
+        offsetMs = double.parse(offsetMatch.group(1)!);
+        continue;
+      }
+
       final starts = <double>[];
       var remaining = text;
       while (true) {
-        final match = pattern.firstMatch(remaining);
+        final match = timestampPattern.firstMatch(remaining);
         if (match == null) break;
         final minutes = int.parse(match.group(1)!);
         final seconds = int.parse(match.group(2)!);
@@ -153,15 +169,33 @@ class LocalSubsonicService extends SubsonicService {
         starts.add(((minutes * 60 + seconds) * 1000 + millis).toDouble());
         remaining = remaining.substring(match.end);
       }
+
       if (starts.isEmpty) {
-        lines.add((value: text, start: null));
+        if (metadataPattern.hasMatch(trimmed)) continue;
+        parsed.add((value: text, start: null));
       } else {
         for (final start in starts) {
-          lines.add((value: remaining.trimLeft(), start: start));
+          parsed.add((value: remaining.trimLeft(), start: start));
         }
       }
     }
-    return lines;
+
+    final adjusted = parsed.map((line) {
+      final start = line.start;
+      if (start == null) return line;
+      final shifted = start - offsetMs;
+      return (value: line.value, start: shifted < 0 ? 0.0 : shifted);
+    }).toList();
+
+    if (adjusted.any((line) => line.start != null)) {
+      final indexed = adjusted.asMap().entries.toList()
+        ..sort((a, b) {
+          final cmp = _compareNullable(a.value.start, b.value.start);
+          return cmp != 0 ? cmp : a.key.compareTo(b.key);
+        });
+      return [for (final entry in indexed) entry.value];
+    }
+    return adjusted;
   }
 
   Future<ScanStatusModel> _scanStatus({bool? fullScan}) async {
@@ -285,7 +319,7 @@ class LocalSubsonicService extends SubsonicService {
       track: row.trackNumber,
       year: row.year,
       genre: row.genre,
-      coverArt: row.hasCover ? row.coverId : null,
+      coverArt: row.hasCover ? (row.coverId ?? row.uuid) : null,
       size: row.fileSize,
       contentType: _contentTypeFor(row.codec),
       suffix: row.codec,
@@ -305,7 +339,7 @@ class LocalSubsonicService extends SubsonicService {
       created: row.lastModified,
       starred: starred,
       albumId: albumId,
-      artistId: artist == null ? null : localArtistId(artist),
+      artistId: artist == null || artist.isEmpty ? null : localArtistId(artist),
       type: "music",
       mediaType: "song",
       bookmarkPosition: null,
@@ -318,10 +352,13 @@ class LocalSubsonicService extends SubsonicService {
       musicBrainzId: null,
       genres: row.genre == null ? null : [(name: row.genre!)],
       artists: row.artists
+          .where((name) => name.isNotEmpty)
           .map((name) => (id: localArtistId(name), name: name))
           .toList(),
       displayArtist: artist,
-      albumArtists: [(id: localArtistId(albumArtist), name: albumArtist)],
+      albumArtists: albumArtist.isEmpty
+          ? null
+          : [(id: localArtistId(albumArtist), name: albumArtist)],
       displayAlbumArtist: row.albumArtist,
       contributors: null,
       displayComposer: null,
@@ -333,8 +370,10 @@ class LocalSubsonicService extends SubsonicService {
     );
   }
 
-  List<ChildModel> _children(Iterable<LocalSongsTableData> rows) =>
-      rows.map(_child).toList();
+  List<ChildModel> _children(
+    Iterable<LocalSongsTableData> rows, {
+    Map<String, DateTime> starredSongs = const {},
+  }) => [for (final row in rows) _child(row, starred: starredSongs[row.uuid])];
 
   Map<String, List<LocalSongsTableData>> _albumRows(
     Iterable<LocalSongsTableData> rows,
@@ -349,21 +388,36 @@ class LocalSubsonicService extends SubsonicService {
     return groups;
   }
 
-  String? _coverSource(Iterable<LocalSongsTableData> rows) {
-    for (final row in rows) {
-      if (row.hasCover) return row.uuid;
+  Map<String, List<MapEntry<String, List<LocalSongsTableData>>>>
+  _albumsByArtistId(Map<String, List<LocalSongsTableData>> albums) {
+    final grouped =
+        <String, List<MapEntry<String, List<LocalSongsTableData>>>>{};
+    for (final entry in albums.entries) {
+      final albumArtist = _albumArtistOf(entry.value.first);
+      if (albumArtist.isEmpty) continue;
+      grouped.putIfAbsent(localArtistId(albumArtist), () => []).add(entry);
     }
-    return null;
+    return grouped;
+  }
+
+  String? _coverSource(Iterable<LocalSongsTableData> rows) {
+    String? fallback;
+    for (final row in rows) {
+      if (!row.hasCover) continue;
+      if (row.coverId != null) return row.coverId;
+      fallback ??= row.uuid;
+    }
+    return fallback;
   }
 
   int? _albumYear(Iterable<LocalSongsTableData> rows) {
     int? year;
     for (final row in rows) {
       final value = row.year;
-      if (value == null) continue;
+      if (value == null || value <= 0) continue;
       if (year == null || value < year) year = value;
     }
-    return year == 0 ? null : year;
+    return year;
   }
 
   String? _mostCommonGenre(Iterable<LocalSongsTableData> rows) {
@@ -384,17 +438,22 @@ class LocalSubsonicService extends SubsonicService {
     return best;
   }
 
-  int _compareNullableInt(int? a, int? b) {
+  int _compareNullable<T extends Comparable<Object>>(
+    T? a,
+    T? b, {
+    bool desc = false,
+  }) {
     if (a == null && b == null) return 0;
     if (a == null) return 1;
     if (b == null) return -1;
-    return a.compareTo(b);
+    final result = a.compareTo(b);
+    return desc ? -result : result;
   }
 
   int _compareTracks(LocalSongsTableData a, LocalSongsTableData b) {
-    final disc = _compareNullableInt(a.discNumber, b.discNumber);
+    final disc = _compareNullable(a.discNumber, b.discNumber);
     if (disc != 0) return disc;
-    final track = _compareNullableInt(a.trackNumber, b.trackNumber);
+    final track = _compareNullable(a.trackNumber, b.trackNumber);
     if (track != 0) return track;
     return (a.title ?? "").compareTo(b.title ?? "");
   }
@@ -404,12 +463,16 @@ class LocalSubsonicService extends SubsonicService {
     String? coverSource,
     DateTime? starredDate, {
     bool withSongs = true,
+    Map<String, DateTime> starredSongs = const {},
   }) {
     final first = rows.first;
     final album = first.album ?? "";
     final albumArtist = _albumArtistOf(first);
     final albumId = localAlbumId(album, albumArtist);
-    final songs = _children(rows.toList()..sort(_compareTracks));
+    final songs = _children(
+      rows.toList()..sort(_compareTracks),
+      starredSongs: starredSongs,
+    );
     final duration = songs.fold<int>(
       0,
       (sum, song) => sum + (song.duration ?? 0),
@@ -421,8 +484,8 @@ class LocalSubsonicService extends SubsonicService {
       id: albumId,
       name: album,
       version: null,
-      artist: albumArtist,
-      artistId: localArtistId(albumArtist),
+      artist: albumArtist.isEmpty ? null : albumArtist,
+      artistId: albumArtist.isEmpty ? null : localArtistId(albumArtist),
       coverArt: coverSource,
       songCount: rows.length,
       duration: duration,
@@ -439,7 +502,7 @@ class LocalSubsonicService extends SubsonicService {
       releaseMbid: null,
       genres: null,
       artists: null,
-      displayArtist: albumArtist,
+      displayArtist: albumArtist.isEmpty ? null : albumArtist,
       releaseTypes: null,
       moods: null,
       sortName: null,
@@ -452,45 +515,43 @@ class LocalSubsonicService extends SubsonicService {
     );
   }
 
-  Set<String> _artistNames(Iterable<LocalSongsTableData> rows) {
-    final names = <String>{};
-    for (final row in rows) {
-      final artist = row.artist;
-      if (artist != null && artist.isNotEmpty) names.add(artist);
-      for (final name in row.artists) {
-        if (name.isNotEmpty) names.add(name);
-      }
+  Map<String, String> _artistNamesById(
+    Iterable<LocalSongsTableData> rows, {
+    bool onlyAlbumArtists = false,
+  }) {
+    final byId = <String, String>{};
+    void add(String? name) {
+      if (name == null || name.isEmpty) return;
+      byId.putIfAbsent(localArtistId(name), () => name);
     }
-    return names;
-  }
 
-  Set<String> _artistCandidates(Iterable<LocalSongsTableData> rows) {
-    final names = _artistNames(rows);
     for (final row in rows) {
-      final albumArtist = row.albumArtist;
-      if (albumArtist != null && albumArtist.isNotEmpty) {
-        names.add(albumArtist);
+      if (onlyAlbumArtists) {
+        add(row.albumArtist);
+      } else {
+        add(row.artist);
+        for (final name in row.artists) {
+          add(name);
+        }
+        add(row.albumArtist);
       }
     }
-    return names;
+    return byId;
   }
 
   ArtistID3Model _artistModel(
+    String id,
     String name,
-    Iterable<LocalSongsTableData> rows,
-    Map<String, List<LocalSongsTableData>> albums,
+    List<MapEntry<String, List<LocalSongsTableData>>> ownedEntries,
     Map<String, DateTime> starredAlbums,
     DateTime? starred,
   ) {
-    final owned =
-        albums.entries
-            .where((entry) => _albumArtistOf(entry.value.first) == name)
-            .toList()
-          ..sort(
-            (a, b) => (a.value.first.album ?? "")
-                .toLowerCase()
-                .compareTo((b.value.first.album ?? "").toLowerCase()),
-          );
+    final owned = ownedEntries.toList()
+      ..sort(
+        (a, b) => (a.value.first.album ?? "").toLowerCase().compareTo(
+          (b.value.first.album ?? "").toLowerCase(),
+        ),
+      );
     final artistAlbums = owned
         .map(
           (entry) => _albumModel(
@@ -505,7 +566,7 @@ class LocalSubsonicService extends SubsonicService {
     // matches the album list the artist page shows and is stable across rescans
     final cover = owned.isEmpty ? null : _coverSource(owned.first.value);
     return ArtistID3Model(
-      id: localArtistId(name),
+      id: id,
       name: name,
       coverArt: cover,
       artistImageUrl: null,
@@ -678,11 +739,16 @@ class LocalSubsonicService extends SubsonicService {
         : await (database.select(database.localSongsTable)
                 ..where((t) => t.uuid.isIn(rawIds) & t.state.equals("indexed")))
               .get();
+    final starredSongs = await _favoritesOfType("song");
     final byId = {for (final song in indexed) song.uuid: song};
     final entries = <ChildModel>[];
     for (final song in songs) {
       final indexedSong = byId[scopeRawId(song.songId)];
-      if (indexedSong != null) entries.add(_child(indexedSong));
+      if (indexedSong != null) {
+        entries.add(
+          _child(indexedSong, starred: starredSongs[indexedSong.uuid]),
+        );
+      }
     }
     return Result.ok(_playlistModel(row, entry: entries));
   }
@@ -711,34 +777,55 @@ class LocalSubsonicService extends SubsonicService {
     final rowId = _localScopedId(rawId);
     final songs = songIds.toList();
     final durations = await _durationsFor(songs);
+    final totalDurationMs = _playlistDurationMs(songs, durations);
     final now = DateTime.now();
-    await database
-        .into(database.playlistTable)
-        .insert(
-          PlaylistTableCompanion.insert(
-            id: rowId,
-            name: playlistName ?? "Playlist",
-            songCount: songs.length,
-            durationMs: _playlistDurationMs(songs, durations),
-            created: now,
-            changed: now,
-          ),
-        );
-    if (songs.isNotEmpty) {
-      final foreignKeys = await _disableForeignKeys();
-      try {
-        await database.managers.playlistSongTable.bulkCreate(
-          (o) => songs.asMap().entries.map(
-            (entry) => o(
-              playlistId: rowId,
-              index: entry.key,
-              songId: _localScopedId(entry.value),
+    // PRAGMA foreign_keys must be toggled outside any transaction in SQLite.
+    final foreignKeys = songs.isNotEmpty ? await _disableForeignKeys() : false;
+    try {
+      await database.transaction(() async {
+        final existing = await _playlistRow(rawId);
+        if (existing != null) {
+          await database.managers.playlistTable
+              .filter((f) => f.id(rowId))
+              .update(
+                (o) => o(
+                  name: Value.absentIfNull(playlistName),
+                  songCount: Value(songs.length),
+                  durationMs: Value(totalDurationMs),
+                  changed: Value(now),
+                ),
+              );
+          await (database.delete(
+            database.playlistSongTable,
+          )..where((t) => t.playlistId.equals(rowId))).go();
+        } else {
+          await database
+              .into(database.playlistTable)
+              .insert(
+                PlaylistTableCompanion.insert(
+                  id: rowId,
+                  name: playlistName ?? "Playlist",
+                  songCount: songs.length,
+                  durationMs: totalDurationMs,
+                  created: now,
+                  changed: now,
+                ),
+              );
+        }
+        if (songs.isNotEmpty) {
+          await database.managers.playlistSongTable.bulkCreate(
+            (o) => songs.asMap().entries.map(
+              (entry) => o(
+                playlistId: rowId,
+                index: entry.key,
+                songId: _localScopedId(entry.value),
+              ),
             ),
-          ),
-        );
-      } finally {
-        await _restoreForeignKeys(foreignKeys);
-      }
+          );
+        }
+      });
+    } finally {
+      await _restoreForeignKeys(foreignKeys);
     }
     final row = await _playlistRow(rawId);
     return Result.ok(row == null ? null : _playlistModel(row));
@@ -752,16 +839,19 @@ class LocalSubsonicService extends SubsonicService {
         SubsonicException(SubsonicErrorCode.notFound, "Unknown song: $id"),
       );
     }
-    return Result.ok(_child(row));
+    final starredSongs = await _favoritesOfType("song");
+    return Result.ok(_child(row, starred: starredSongs[row.uuid]));
   }
 
   String _seededKey(String seed, String id) =>
       sha256.convert(utf8.encode("$seed$id")).toString();
 
   List<T> _page<T>(List<T> items, int size, int offset) {
-    if (offset >= items.length) return const [];
-    final end = offset + size;
-    return items.sublist(offset, end > items.length ? items.length : end);
+    final safeOffset = offset < 0 ? 0 : offset;
+    final safeSize = size < 0 ? 0 : size;
+    if (safeSize == 0 || safeOffset >= items.length) return const [];
+    final end = safeOffset + safeSize;
+    return items.sublist(safeOffset, end > items.length ? items.length : end);
   }
 
   String _normalizedAlbumName(String name) => normalize(name);
@@ -789,9 +879,7 @@ class LocalSubsonicService extends SubsonicService {
       return Result.ok(SongsModel(song: const []));
     }
     final rows = await _indexedRows();
-    final starredSongs = starred
-        ? await _favoritesOfType("song")
-        : const <String, DateTime>{};
+    final starredSongs = await _favoritesOfType("song");
     final genreSet = genres.map(normalize).toSet();
     final artistIdSet = artistIds.map(scopeRawId).toSet();
     final albumIdSet = albumIds.map(scopeRawId).toSet();
@@ -837,101 +925,44 @@ class LocalSubsonicService extends SubsonicService {
     int compare(LocalSongsTableData a, LocalSongsTableData b) {
       switch (orderBy) {
         case SongsSortMode.release:
-          return _compareNullableInt(a.year, b.year);
+          final aYear = a.year != null && a.year! > 0 ? a.year : null;
+          final bYear = b.year != null && b.year! > 0 ? b.year : null;
+          return _compareNullable(aYear, bYear, desc: orderDesc);
         case SongsSortMode.added:
-          return a.scannedAt.compareTo(b.scannedAt);
+          final result = a.scannedAt.compareTo(b.scannedAt);
+          return orderDesc ? -result : result;
         case SongsSortMode.starred:
-          final aStar = starredSongs[a.uuid];
-          final bStar = starredSongs[b.uuid];
-          if (aStar == null && bStar == null) return 0;
-          if (aStar == null) return 1;
-          if (bStar == null) return -1;
-          return aStar.compareTo(bStar);
+          return _compareNullable(
+            starredSongs[a.uuid],
+            starredSongs[b.uuid],
+            desc: orderDesc,
+          );
         case SongsSortMode.random:
           final aKey = _seededKey(seedValue, a.uuid);
           final bKey = _seededKey(seedValue, b.uuid);
-          return aKey.compareTo(bKey);
+          final result = aKey.compareTo(bKey);
+          return orderDesc ? -result : result;
         case SongsSortMode.title:
         case SongsSortMode.lastPlayed:
         case SongsSortMode.playCount:
         case SongsSortMode.bpm:
         case null:
-          return _compareNames(a.title ?? "", b.title ?? "");
+          final result = _compareNames(a.title ?? "", b.title ?? "");
+          return orderDesc ? -result : result;
       }
     }
 
     filtered.sort((a, b) {
       final result = compare(a, b);
-      if (result != 0) return orderDesc ? -result : result;
+      if (result != 0) return result;
       return a.uuid.compareTo(b.uuid);
     });
-    final songs = _children(filtered)
-        .map(
-          (song) => starredSongs.containsKey(song.id)
-              ? _withStarred(song, starredSongs[song.id])
-              : song,
-        )
-        .toList();
+    final songs = _children(filtered, starredSongs: starredSongs);
 
     return Result.ok(
       SongsModel(song: _page(songs, count ?? 10, offset ?? 0).toList()),
     );
   }
-
-  ChildModel _withStarred(ChildModel song, DateTime? starred) => ChildModel(
-    id: song.id,
-    parent: song.parent,
-    isDir: song.isDir,
-    title: song.title,
-    album: song.album,
-    artist: song.artist,
-    track: song.track,
-    year: song.year,
-    genre: song.genre,
-    coverArt: song.coverArt,
-    size: song.size,
-    contentType: song.contentType,
-    suffix: song.suffix,
-    transcodedContentType: song.transcodedContentType,
-    transcodedSuffix: song.transcodedSuffix,
-    duration: song.duration,
-    bitRate: song.bitRate,
-    bitDepth: song.bitDepth,
-    samplingRate: song.samplingRate,
-    channelCount: song.channelCount,
-    path: song.path,
-    isVideo: song.isVideo,
-    userRating: song.userRating,
-    averageRating: song.averageRating,
-    playCount: song.playCount,
-    discNumber: song.discNumber,
-    created: song.created,
-    starred: starred,
-    albumId: song.albumId,
-    artistId: song.artistId,
-    type: song.type,
-    mediaType: song.mediaType,
-    bookmarkPosition: song.bookmarkPosition,
-    originalWidth: song.originalWidth,
-    originalHeight: song.originalHeight,
-    played: song.played,
-    bpm: song.bpm,
-    comment: song.comment,
-    sortName: song.sortName,
-    musicBrainzId: song.musicBrainzId,
-    genres: song.genres,
-    artists: song.artists,
-    displayArtist: song.displayArtist,
-    albumArtists: song.albumArtists,
-    displayAlbumArtist: song.displayAlbumArtist,
-    contributors: song.contributors,
-    displayComposer: song.displayComposer,
-    moods: song.moods,
-    replayGain: song.replayGain,
-    explicitStatus: song.explicitStatus,
-    originalReleaseDate: song.originalReleaseDate,
-    releaseDate: song.releaseDate,
-  );
 
   @override
   Future<Result<SongsModel>> getSongsByGenre(
@@ -942,6 +973,7 @@ class LocalSubsonicService extends SubsonicService {
     List<int> musicFolderIds = const [],
   }) async {
     final rows = await _indexedRows();
+    final starredSongs = await _favoritesOfType("song");
     final target = normalize(genre);
     final filtered =
         rows
@@ -950,7 +982,7 @@ class LocalSubsonicService extends SubsonicService {
             )
             .toList()
           ..sort((a, b) => _compareNames(a.title ?? "", b.title ?? ""));
-    final songs = _children(filtered).toList();
+    final songs = _children(filtered, starredSongs: starredSongs);
     return Result.ok(
       SongsModel(song: _page(songs, count ?? 10, offset ?? 0).toList()),
     );
@@ -1002,13 +1034,14 @@ class LocalSubsonicService extends SubsonicService {
     if (row == null || text == null) {
       return Result.ok(LyricsListModel(structuredLyrics: const []));
     }
+    final lines = _parseLyrics(text);
     return Result.ok(
       LyricsListModel(
         structuredLyrics: [
           StructuredLyricsModel(
             lang: "zxx",
-            synced: true,
-            line: _parseLyrics(text),
+            synced: lines.any((line) => line.start != null),
+            line: lines,
             displayArtist: row.artist,
             displayTitle: row.title,
             offset: null,
@@ -1061,6 +1094,10 @@ class LocalSubsonicService extends SubsonicService {
     bool submission,
     bool includeListenDuration,
   ) async {
+    // "now playing" (submission: false) is a transient signal the Scrobbler
+    // already forwards; only a real listen (submission: true) becomes a row in
+    // the local server's listen history.
+    if (!submission) return const Result.ok(null);
     final items = scrobbles.toList();
     if (items.isEmpty) return const Result.ok(null);
     final durations = await _durationsFor(items.map((item) => item.songId));
@@ -1157,20 +1194,21 @@ class LocalSubsonicService extends SubsonicService {
   }) async {
     final rows = await _indexedRows();
     final albums = _albumRows(rows);
+    final albumsByArtist = _albumsByArtistId(albums);
     final starredAlbums = await _favoritesOfType("album");
     final starredArtists = await _favoritesOfType("artist");
-    final names = _artistNames(rows).toList()..sort(_compareNames);
+    final artists = _artistNamesById(rows).entries.toList()
+      ..sort((a, b) => _compareNames(a.value, b.value));
     final groups = <String, List<ArtistID3Model>>{};
-    for (final name in names) {
-      final artistId = localArtistId(name);
+    for (final entry in artists) {
       final model = _artistModel(
-        name,
-        rows,
-        albums,
+        entry.key,
+        entry.value,
+        albumsByArtist[entry.key] ?? const [],
         starredAlbums,
-        starredArtists[artistId],
+        starredArtists[entry.key],
       );
-      groups.putIfAbsent(_indexKey(name), () => []).add(model);
+      groups.putIfAbsent(_indexKey(entry.value), () => []).add(model);
     }
     final keys = groups.keys.toList()..sort(_compareIndexKeys);
     return Result.ok(
@@ -1198,6 +1236,7 @@ class LocalSubsonicService extends SubsonicService {
   }) async {
     final rows = await _indexedRows();
     final groups = _albumRows(rows);
+    final albumsByArtist = _albumsByArtistId(groups);
     final starredSongs = await _favoritesOfType("song");
     final starredAlbums = await _favoritesOfType("album");
     final starredArtists = await _favoritesOfType("artist");
@@ -1216,9 +1255,7 @@ class LocalSubsonicService extends SubsonicService {
             )
             .toList()
           ..sort((a, b) => _compareNames(a.title ?? "", b.title ?? ""));
-    final songs = filteredSongs
-        .map((row) => _withStarred(_child(row), starredSongs[row.uuid]))
-        .toList();
+    final songs = _children(filteredSongs, starredSongs: starredSongs);
 
     final filteredAlbums =
         groups.entries
@@ -1241,23 +1278,21 @@ class LocalSubsonicService extends SubsonicService {
         )
         .toList();
 
-    final artistNames = onlyAlbumArtists == true
-        ? {
-            for (final row in rows)
-              if (row.albumArtist != null && row.albumArtist!.isNotEmpty)
-                row.albumArtist!,
-          }
-        : _artistNames(rows);
-    final filteredArtists = artistNames.where(matches).toList()
-      ..sort(_compareNames);
+    final artistsById = _artistNamesById(
+      rows,
+      onlyAlbumArtists: onlyAlbumArtists == true,
+    );
+    final filteredArtists =
+        artistsById.entries.where((entry) => matches(entry.value)).toList()
+          ..sort((a, b) => _compareNames(a.value, b.value));
     final artists = [
-      for (final name in filteredArtists)
+      for (final entry in filteredArtists)
         _artistModel(
-          name,
-          rows,
-          groups,
+          entry.key,
+          entry.value,
+          albumsByArtist[entry.key] ?? const [],
           starredAlbums,
-          starredArtists[localArtistId(name)],
+          starredArtists[entry.key],
         ),
     ];
 
@@ -1291,25 +1326,23 @@ class LocalSubsonicService extends SubsonicService {
         .map((row) => row.scannedAt)
         .reduce((a, b) => a.isAfter(b) ? a : b);
 
-    int? yearOf(List<LocalSongsTableData> albumRows) {
-      int? year;
-      for (final row in albumRows) {
-        final value = row.year;
-        if (value == null) continue;
-        if (year == null || value < year) year = value;
-      }
-      return year == 0 ? null : year;
-    }
+    final byYearDesc = fromYear != null && toYear != null && fromYear > toYear;
+    final minYear = fromYear != null && toYear != null
+        ? (fromYear < toYear ? fromYear : toYear)
+        : fromYear;
+    final maxYear = fromYear != null && toYear != null
+        ? (fromYear > toYear ? fromYear : toYear)
+        : toYear;
 
     var entries = groups.entries.toList();
 
     switch (type) {
       case AlbumListType.byYear:
         entries = entries.where((entry) {
-          final year = yearOf(entry.value);
+          final year = _albumYear(entry.value);
           if (year == null) return false;
-          if (fromYear != null && year < fromYear) return false;
-          if (toYear != null && year > toYear) return false;
+          if (minYear != null && year < minYear) return false;
+          if (maxYear != null && year > maxYear) return false;
           return true;
         }).toList();
         break;
@@ -1354,7 +1387,12 @@ class LocalSubsonicService extends SubsonicService {
         case AlbumListType.recent:
           return scannedAt(b.value).compareTo(scannedAt(a.value));
         case AlbumListType.highest:
-          return _compareNullableInt(yearOf(b.value), yearOf(a.value));
+          final byYear = _compareNullable(
+            _albumYear(a.value),
+            _albumYear(b.value),
+            desc: true,
+          );
+          return byYear != 0 ? byYear : _compareNames(aName, bName);
         case AlbumListType.frequent:
         case AlbumListType.random:
           return _seededKey(
@@ -1366,7 +1404,12 @@ class LocalSubsonicService extends SubsonicService {
           final bStar = starredAlbums[b.key]!;
           return bStar.compareTo(aStar);
         case AlbumListType.byYear:
-          return _compareNullableInt(yearOf(b.value), yearOf(a.value));
+          final byYear = _compareNullable(
+            _albumYear(a.value),
+            _albumYear(b.value),
+            desc: byYearDesc,
+          );
+          return byYear != 0 ? byYear : _compareNames(aName, bName);
         case AlbumListType.byGenre:
           return _compareNames(aName, bName);
       }
@@ -1410,23 +1453,24 @@ class LocalSubsonicService extends SubsonicService {
   Future<Result<ArtistID3Model>> getArtist(Connection con, String id) async {
     final rawId = scopeRawId(id);
     final rows = await _indexedRows();
-    String? name;
-    for (final candidate in _artistCandidates(rows)) {
-      if (localArtistId(candidate) == rawId) {
-        name = candidate;
-        break;
-      }
-    }
+    final name = _artistNamesById(rows)[rawId];
     if (name == null) {
       return Result.error(
         SubsonicException(SubsonicErrorCode.notFound, "Unknown artist: $id"),
       );
     }
     final albums = _albumRows(rows);
+    final albumsByArtist = _albumsByArtistId(albums);
     final starredAlbums = await _favoritesOfType("album");
     final starredArtists = await _favoritesOfType("artist");
     return Result.ok(
-      _artistModel(name, rows, albums, starredAlbums, starredArtists[rawId]),
+      _artistModel(
+        rawId,
+        name,
+        albumsByArtist[rawId] ?? const [],
+        starredAlbums,
+        starredArtists[rawId],
+      ),
     );
   }
 
@@ -1442,11 +1486,18 @@ class LocalSubsonicService extends SubsonicService {
     final groups = _albumRows(rows);
     final entries =
         groups.entries.where((entry) {
-          if (localArtistId(_albumArtistOf(entry.value.first)) == rawId) {
+          final albumArtist = _albumArtistOf(entry.value.first);
+          if (albumArtist.isNotEmpty && localArtistId(albumArtist) == rawId) {
             return false;
           }
           return entry.value.any(
-            (row) => localArtistId(row.artist ?? "") == rawId,
+            (row) =>
+                (row.artist != null &&
+                    row.artist!.isNotEmpty &&
+                    localArtistId(row.artist!) == rawId) ||
+                row.artists.any(
+                  (name) => name.isNotEmpty && localArtistId(name) == rawId,
+                ),
           );
         }).toList()..sort(
           (a, b) => _compareNames(
@@ -1537,8 +1588,14 @@ class LocalSubsonicService extends SubsonicService {
       );
     }
     final starredAlbums = await _favoritesOfType("album");
+    final starredSongs = await _favoritesOfType("song");
     return Result.ok(
-      _albumModel(albumRows, _coverSource(albumRows), starredAlbums[rawId]),
+      _albumModel(
+        albumRows,
+        _coverSource(albumRows),
+        starredAlbums[rawId],
+        starredSongs: starredSongs,
+      ),
     );
   }
 
@@ -1600,6 +1657,7 @@ class LocalSubsonicService extends SubsonicService {
   }) async {
     final rows = await _indexedRows();
     final groups = _albumRows(rows);
+    final albumsByArtist = _albumsByArtistId(groups);
     final starredSongs = await _favoritesOfType("song");
     final starredAlbums = await _favoritesOfType("album");
     final starredArtists = await _favoritesOfType("artist");
@@ -1625,10 +1683,18 @@ class LocalSubsonicService extends SubsonicService {
     }
     albums.sort((a, b) => _compareNames(a.name, b.name));
     final artists = <ArtistID3Model>[];
-    for (final name in _artistCandidates(rows)) {
-      final starred = starredArtists[localArtistId(name)];
+    for (final entry in _artistNamesById(rows).entries) {
+      final starred = starredArtists[entry.key];
       if (starred != null) {
-        artists.add(_artistModel(name, rows, groups, starredAlbums, starred));
+        artists.add(
+          _artistModel(
+            entry.key,
+            entry.value,
+            albumsByArtist[entry.key] ?? const [],
+            starredAlbums,
+            starred,
+          ),
+        );
       }
     }
     artists.sort((a, b) => _compareNames(a.name, b.name));
@@ -1649,6 +1715,7 @@ class LocalSubsonicService extends SubsonicService {
     List<int> musicFolderIds = const [],
   }) async {
     final rows = await _indexedRows();
+    final starredSongs = await _favoritesOfType("song");
     final target = genre == null ? null : normalize(genre);
     final seedValue = seed ?? "crossonic";
     final filtered =
@@ -1671,7 +1738,7 @@ class LocalSubsonicService extends SubsonicService {
             a.uuid,
           ).compareTo(_seededKey(seedValue, b.uuid)),
         );
-    final songs = _children(filtered).toList();
+    final songs = _children(filtered, starredSongs: starredSongs);
     return Result.ok(
       RandomSongsModel(song: _page(songs, size ?? 10, offset ?? 0).toList()),
     );

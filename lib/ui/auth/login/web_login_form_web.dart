@@ -8,12 +8,29 @@
 
 import 'dart:js_interop';
 
+import 'package:flutter/foundation.dart';
 // web ships as a transitive dependency of flutter_web_plugins; the login form
 // needs real elements in the document so browser password managers find them
 // ignore: depend_on_referenced_packages
 import 'package:web/web.dart' as web;
 
 import 'package:crossonic/ui/auth/login/dom_login_form_spec.dart';
+
+VoidCallback? _boundsListener;
+
+void _applyBounds(web.HTMLElement form, DomLoginFormBounds? bounds) {
+  if (bounds == null || bounds.width <= 0 || bounds.height <= 0) {
+    form.style.visibility = 'hidden';
+    return;
+  }
+  form.style
+    ..visibility = 'visible'
+    ..left = '${bounds.left}px'
+    ..top = '${bounds.top}px'
+    ..width = '${bounds.width}px'
+    ..maxHeight = '${bounds.height}px'
+    ..transform = 'none';
+}
 
 /// Builds the real HTML login form in the document and wires its submit event
 /// to [onSubmit], so browser password managers can see and fill the inputs.
@@ -48,6 +65,9 @@ bool mountDomLoginForm({
 
   final loginForm = form;
   if (loginForm == null) return false;
+  _applyBounds(loginForm, domLoginFormBounds.value);
+  _boundsListener = () => _applyBounds(loginForm, domLoginFormBounds.value);
+  domLoginFormBounds.addListener(_boundsListener!);
   web.document.body?.append(loginForm);
 
   loginForm.addEventListener(
@@ -76,6 +96,10 @@ bool mountDomLoginForm({
 /// Removes the form and its style block, if they are currently in the
 /// document. Safe to call when nothing is mounted.
 void unmountDomLoginForm() {
+  if (_boundsListener != null) {
+    domLoginFormBounds.removeListener(_boundsListener!);
+    _boundsListener = null;
+  }
   web.document.querySelector('#crossonic-login-form')?.remove();
   web.document.querySelector('#crossonic-login-style')?.remove();
 }

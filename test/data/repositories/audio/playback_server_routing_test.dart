@@ -76,6 +76,9 @@ class FakeFavoritesRepository extends ChangeNotifier
   void updateAll(
     Iterable<({FavoriteType type, String id, DateTime? starred})> list,
   ) {}
+
+  @override
+  Future<void> load() async {}
 }
 
 Song makeSong(String id) => Song(
@@ -132,6 +135,7 @@ void main() {
     registerFallbackValue(makeSong(''));
     registerFallbackValue(FavoriteType.song);
     registerFallbackValue(Uri());
+    registerFallbackValue((Song s) => Uri());
     registerFallbackValue(<String, Iterable<String>>{});
     registerFallbackValue(MockSubsonicAuth());
     registerFallbackValue(Duration.zero);
@@ -175,8 +179,8 @@ void main() {
     when(() => player.supportsFilePlayback).thenReturn(false);
     when(
       () => player.configureServerURL(
-        streamUri: any(named: 'streamUri'),
-        coverUri: any(named: 'coverUri'),
+        streamUriFor: any(named: 'streamUriFor'),
+        coverUriFor: any(named: 'coverUriFor'),
         supportsTimeOffset: any(named: 'supportsTimeOffset'),
         supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
         maxBitRate: any(named: 'maxBitRate'),
@@ -265,20 +269,22 @@ void main() {
   );
 
   test(
-    'a next song namespaced to server B configures the player for B',
+    'a next song namespaced to server B resolves to B\'s stream base',
     () async {
-      final configured = <Uri>[];
+      final bases = <Uri Function(Song)>[];
       when(
         () => player.configureServerURL(
-          streamUri: any(named: 'streamUri'),
-          coverUri: any(named: 'coverUri'),
+          streamUriFor: any(named: 'streamUriFor'),
+          coverUriFor: any(named: 'coverUriFor'),
           supportsTimeOffset: any(named: 'supportsTimeOffset'),
           supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
           maxBitRate: any(named: 'maxBitRate'),
           format: any(named: 'format'),
         ),
       ).thenAnswer((invocation) async {
-        configured.add(invocation.namedArguments[#streamUri] as Uri);
+        bases.add(
+          invocation.namedArguments[#streamUriFor] as Uri Function(Song),
+        );
       });
 
       createManager();
@@ -291,10 +297,14 @@ void main() {
       ));
       await pumpEventQueue();
 
-      expect(configured, isNotEmpty);
-      final streamUri = configured.last;
-      expect(streamUri.host, "b.example");
-      expect(streamUri.path, "/rest/stream");
+      expect(bases, isNotEmpty);
+      // one resolver covers the whole queue: each song is signed by its owner
+      final resolver = bases.last;
+      final nextStream = resolver(makeSong(scopeId("srvB", "next")));
+      expect(nextStream.host, "b.example");
+      expect(nextStream.path, "/rest/stream");
+      final currentStream = resolver(makeSong(scopeId("srvA", "current")));
+      expect(currentStream.host, "a.example");
       verify(() => auth.connectionFor("srvB")).called(greaterThanOrEqualTo(1));
       verify(() => player.setNext(any())).called(1);
     },

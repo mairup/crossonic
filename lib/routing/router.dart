@@ -479,11 +479,17 @@ class AppRouter extends RootStackRouter {
     return DeepLink(rootedTabRoutes(link.matches));
   }
 
+  bool get _canBrowse =>
+      _authRepository.isAuthenticated ||
+      (!kIsWeb &&
+          (!_authRepository.hasServer ||
+              _authRepository.activeServerId == AuthRepository.localServerId));
+
   /// Routes for a share link, recording the target for after login when the
   /// user is not authenticated (the guard replaces the stack with login).
   List<PageRouteInfo>? resolveShareLink(String path) {
     final routes = shareLinkRoutes(path);
-    if (routes != null && !_authRepository.isAuthenticated) {
+    if (routes != null && !_canBrowse) {
       _pendingShareLink = routes;
     }
     return routes;
@@ -493,7 +499,7 @@ class AppRouter extends RootStackRouter {
   /// intent via app_links). Malformed links open home, as in the builder.
   void shareLinkDeepLink(Uri uri) {
     final routes = resolveShareLink(uri.path);
-    if (!_authRepository.isAuthenticated) {
+    if (!_canBrowse) {
       // the guard is already showing login/connect-server and
       // resolveShareLink has recorded the target for after login;
       // navigating would rebuild the auth page and drop typed credentials

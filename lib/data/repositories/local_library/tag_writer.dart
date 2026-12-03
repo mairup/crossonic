@@ -36,15 +36,7 @@ class EmbeddingMetadataWriter implements MetadataWriter {
   const EmbeddingMetadataWriter();
 
   /// File suffixes the server may report for the formats handled here.
-  static const _knownSuffixes = {
-    'mp3',
-    'flac',
-    'ogg',
-    'opus',
-    'm4a',
-    'mp4',
-    'aac',
-  };
+  static const _knownSuffixes = {'mp3', 'flac', 'ogg', 'opus', 'm4a', 'mp4'};
 
   @override
   void write(File source, File destination, Song song, {String? extension}) {
@@ -54,7 +46,7 @@ class EmbeddingMetadataWriter implements MetadataWriter {
         Id3v4Writer().writeContents(source, destination, _mp3Metadata(song));
       case 'flac':
         const FlacCommentWriter().write(source, destination, song);
-      case 'm4a' || 'mp4' || 'aac':
+      case 'm4a' || 'mp4':
         Mp4Writer().writeContents(source, destination, _mp4Metadata(song));
       case 'ogg' || 'opus':
         const OggCommentWriter().write(source, destination, song);
@@ -83,7 +75,7 @@ class EmbeddingMetadataWriter implements MetadataWriter {
         return 'opus';
       case 'audio/ogg':
         return 'ogg';
-      case 'audio/aac' || 'audio/mp4':
+      case 'audio/mp4':
         return 'm4a';
       case 'audio/mpeg' || 'audio/mp3' || 'audio/x-mpeg' || 'audio/mpeg3':
         return 'mp3';
@@ -178,6 +170,7 @@ class FlacCommentWriter {
     }
     final blocks = <_FlacBlock>[];
     var offset = 4;
+    var sawLast = false;
     while (offset + 4 <= data.length) {
       final header = data[offset];
       final last = (header & 0x80) != 0;
@@ -191,10 +184,16 @@ class FlacCommentWriter {
       }
       blocks.add(_FlacBlock(type, data.sublist(start, end)));
       offset = end;
-      if (last) break;
+      if (last) {
+        sawLast = true;
+        break;
+      }
     }
     if (blocks.isEmpty || blocks.first.type != _streamInfo) {
       throw const FormatException('FLAC stream has no STREAMINFO block');
+    }
+    if (!sawLast) {
+      throw const FormatException('FLAC stream has no last metadata block');
     }
     final audio = data.sublist(offset);
 
@@ -219,8 +218,11 @@ class FlacCommentWriter {
       final block = output[i];
       final isLast = i == output.length - 1;
       final length = block.data.length;
+      if (length > 0xFFFFFF) {
+        throw const FormatException('FLAC metadata block exceeds 24-bit limit');
+      }
       builder.add([
-        (isLast ? 0x80 : 0x00) | block.type,
+        (isLast ? 0x80 : 0x00) | (block.type & 0x7F),
         (length >> 16) & 0xFF,
         (length >> 8) & 0xFF,
         length & 0xFF,
@@ -264,13 +266,16 @@ enum OggCodec {
 }
 
 /// Rewrites the comment packet of an Ogg Vorbis or Opus stream, preserving
-/// every other page byte-for-byte.
+/// every other header packet (including Vorbis's setup header) and all audio
+/// pages byte-for-byte.
 ///
 /// Ogg is a sequence of pages. Packet 0 identifies the codec, packet 1 carries
-/// the comments (Vorbis comment header for Vorbis, `OpusTags` for Opus). The
-/// codec specification forces the comment packet to start a page, so the
-/// pages before it are copied verbatim and the audio pages after it are copied
-/// with only their sequence number and CRC recomputed.
+/// the comments (Vorbis comment header for Vorbis, `OpusTags` for Opus), and
+/// Vorbis adds a packet 2 setup header (`\x05vorbis`) that commonly shares a
+/// page with the comment packet. The header section from the start of the
+/// comment packet through the final header packet is re-packetized so only the
+/// comment packet changes, and subsequent audio pages are copied with only
+/// their sequence number and CRC recomputed.
 class OggCommentWriter {
   const OggCommentWriter();
 
@@ -291,8 +296,8 @@ class OggCommentWriter {
       throw const FormatException('Not a Vorbis or Opus stream');
     }
 
-    // The comment packet starts a page and is never continued from before it,
-    // but it may span several pages. Replace exactly the pages that carry it.
+    // Locate the header span starting at the comment packet through the end of
+    // the last header packet (\x05vorbis for Vorbis; OpusTags for Opus).
     final commentEnd = pages.indexWhere(
       (page) => page.packets.any((packet) => _isCommentPacket(codec, packet)),
     );
@@ -301,15 +306,44 @@ class OggCommentWriter {
     }
     var commentStart = commentEnd;
     while (commentStart > 0 &&
-        pages[commentStart - 1].startIndex == pages[commentEnd].startIndex) {
+        ((pages[commentStart].headerType & 0x01) != 0 ||
+            pages[commentStart - 1].startIndex ==
+                pages[commentEnd].startIndex)) {
       commentStart--;
     }
-    final commentPage = pages[commentEnd];
-    final oldPacket = commentPage.packets.firstWhere(
+    var headerEnd = commentEnd;
+    if (codec == OggCodec.vorbis) {
+      final setupEnd = pages.indexWhere(
+        (page) => page.packets.any(_isVorbisSetupPacket),
+        commentEnd,
+      );
+      if (setupEnd >= 0) {
+        headerEnd = setupEnd;
+      }
+    }
+    while (headerEnd + 1 < pages.length &&
+        pages[headerEnd].lacing.isNotEmpty &&
+        pages[headerEnd].lacing.last == 255) {
+      headerEnd++;
+    }
+
+    final headerPackets = <Uint8List>[];
+    for (var i = commentStart; i <= headerEnd; i++) {
+      headerPackets.addAll(pages[i].packets);
+    }
+    final commentIndex = headerPackets.indexWhere(
       (packet) => _isCommentPacket(codec, packet),
     );
-    final vendor = _readVendor(codec, oldPacket);
-    final newPacket = _buildCommentPacket(codec, song, vendor);
+    if (commentIndex < 0) {
+      throw const FormatException('Ogg stream has no comment packet');
+    }
+    final commentPage = pages[commentEnd];
+    final vendor = _readVendor(codec, headerPackets[commentIndex]);
+    headerPackets[commentIndex] = _buildCommentPacket(codec, song, vendor);
+
+    final preserveEos =
+        headerEnd == pages.length - 1 &&
+        (pages[headerEnd].headerType & 0x04) != 0;
 
     final builder = BytesBuilder(copy: false);
     var sequence = 0;
@@ -317,11 +351,18 @@ class OggCommentWriter {
       builder.add(_withSequenceAndCrc(pages[i], sequence));
       sequence++;
     }
-    for (final page in _commentPages(newPacket, commentPage.serial)) {
-      builder.add(_withSequenceAndCrc(page, sequence));
-      sequence++;
+    for (var i = 0; i < headerPackets.length; i++) {
+      final isLastPacket = i == headerPackets.length - 1;
+      for (final page in _commentPages(
+        headerPackets[i],
+        commentPage.serial,
+        isEos: preserveEos && isLastPacket,
+      )) {
+        builder.add(_withSequenceAndCrc(page, sequence));
+        sequence++;
+      }
     }
-    for (var i = commentEnd + 1; i < pages.length; i++) {
+    for (var i = headerEnd + 1; i < pages.length; i++) {
       builder.add(_withSequenceAndCrc(pages[i], sequence));
       sequence++;
     }
@@ -351,6 +392,11 @@ class OggCommentWriter {
         packet.length >= 8 && _asciiEquals(packet, 0, 'OpusTags'),
     };
   }
+
+  static bool _isVorbisSetupPacket(Uint8List packet) =>
+      packet.length >= 7 &&
+      packet[0] == 0x05 &&
+      _asciiEquals(packet, 1, 'vorbis');
 
   /// Reads the vendor string from [packet] when it is well-formed, else null.
   static String? _readVendor(OggCodec codec, Uint8List packet) {
@@ -404,13 +450,17 @@ class OggCommentWriter {
     return builder.takeBytes();
   }
 
-  /// Splits [packet] into the lacing values and one or more pages.
+  /// Splits [packet] into lacing values and one or more Ogg pages, each capped
+  /// at 255 segments.
   ///
-  /// The comment packet starts a page. If it grew beyond one page, the extra
-  /// pages carry the `continued` header flag and a granule position of zero;
-  /// the last page ends the packet with a lacing value below 255. A packet
+  /// Intermediate pages that do not finish a packet carry granule `-1`; the
+  /// final page that completes the header packet carries granule `0`. A packet
   /// whose length is an exact multiple of 255 needs a trailing 0 lacing value.
-  static List<_OggPage> _commentPages(Uint8List packet, int serial) {
+  static List<_OggPage> _commentPages(
+    Uint8List packet,
+    int serial, {
+    bool isEos = false,
+  }) {
     final lacing = <int>[];
     var remaining = packet.length;
     while (remaining >= 255) {
@@ -426,16 +476,20 @@ class OggCommentWriter {
     while (lacingIndex < lacing.length) {
       final segmentStart = lacingIndex;
       var payloadLength = 0;
-      while (lacingIndex < lacing.length) {
+      while (lacingIndex < lacing.length &&
+          (lacingIndex - segmentStart) < 255) {
         final value = lacing[lacingIndex];
         payloadLength += value;
         lacingIndex++;
         if (value < 255) break;
       }
+      final isLastPage = lacingIndex >= lacing.length;
+      final headerType =
+          (first ? 0x00 : 0x01) | (isLastPage && isEos ? 0x04 : 0x00);
       pages.add(
         _OggPage(
-          headerType: first ? 0x00 : 0x01,
-          granule: 0,
+          headerType: headerType,
+          granule: isLastPage ? 0 : -1,
           serial: serial,
           sequence: 0,
           lacing: lacing.sublist(segmentStart, lacingIndex),

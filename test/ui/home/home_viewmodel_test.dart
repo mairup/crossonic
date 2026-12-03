@@ -231,6 +231,30 @@ void main() {
       vm.dispose();
     });
 
+    test(
+      'the first-run folder card shows only where a folder can be picked',
+      () {
+        // web has no local library: localSyncSupported is false there, and the
+        // card must not sit at the top of home forever
+        when(() => sync.localSyncSupported).thenReturn(false);
+        when(() => sync.syncFolderIsDefault).thenReturn(true);
+        final web = buildViewModel();
+        expect(web.showFirstRunFolderCard, isFalse);
+        web.dispose();
+
+        when(() => sync.localSyncSupported).thenReturn(true);
+        when(() => sync.syncFolderIsDefault).thenReturn(true);
+        final fresh = buildViewModel();
+        expect(fresh.showFirstRunFolderCard, isTrue);
+        fresh.dispose();
+
+        when(() => sync.syncFolderIsDefault).thenReturn(false);
+        final picked = buildViewModel();
+        expect(picked.showFirstRunFolderCard, isFalse);
+        picked.dispose();
+      },
+    );
+
     test('a sync viewmodel change notifies home subscribers', () {
       when(() => sync.localSyncSupported).thenReturn(true);
       when(() => sync.syncFolderIsDefault).thenReturn(true);
@@ -268,32 +292,35 @@ void main() {
   });
 
   group('refreshAll', () {
-    test('one pull refreshes the sections, the local folder and downloads', () async {
-      when(() => supports.randomSeed).thenReturn(false);
-      when(() => library.folder).thenReturn('/music');
-      when(
-        () => library.scan(),
-      ).thenAnswer((_) async => const ScanReport(indexed: 2, removed: 1));
-      when(() => downloader.retryFailedDownloads()).thenAnswer((_) async => 3);
-      final vm = buildViewModel();
+    test(
+      'one pull refreshes the sections, the local folder and downloads',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.folder).thenReturn('/music');
+        when(() => library.scan())
+            .thenAnswer((_) async => const ScanReport(indexed: 2, removed: 1));
+        when(() => downloader.retryFailedDownloads())
+            .thenAnswer((_) async => 3);
+        final vm = buildViewModel();
 
-      final emitted = <bool>[];
-      final sub = vm.refreshStream.listen(emitted.add);
+        final emitted = <bool>[];
+        final sub = vm.refreshStream.listen(emitted.add);
 
-      final report = await vm.refreshAll();
+        final report = await vm.refreshAll();
 
-      expect(emitted, [true], reason: 'the server sections get the event');
-      verify(() => library.scan()).called(1);
-      verify(() => downloader.retryFailedDownloads()).called(1);
-      expect(report.sections, 0);
-      expect(report.local?.indexed, 2);
-      expect(report.local?.removed, 1);
-      expect(report.retried, 3);
-      expect(vm.lastRefreshReport, same(report));
-      expect(vm.refreshing, isFalse);
-      await sub.cancel();
-      vm.dispose();
-    });
+        expect(emitted, [true], reason: 'the server sections get the event');
+        verify(() => library.scan()).called(1);
+        verify(() => downloader.retryFailedDownloads()).called(1);
+        expect(report.sections, 0);
+        expect(report.local?.indexed, 2);
+        expect(report.local?.removed, 1);
+        expect(report.retried, 3);
+        expect(vm.lastRefreshReport, same(report));
+        expect(vm.refreshing, isFalse);
+        await sub.cancel();
+        vm.dispose();
+      },
+    );
 
     test('a pull without a folder does not scan', () async {
       when(() => supports.randomSeed).thenReturn(false);
@@ -372,21 +399,24 @@ void main() {
       vm.dispose();
     });
 
-    test('a resume whose folder changed rescans and reloads the home', () async {
-      when(() => supports.randomSeed).thenReturn(false);
-      when(() => library.scanIfChanged()).thenAnswer((_) async => true);
-      final vm = buildViewModel();
+    test(
+      'a resume whose folder changed rescans and reloads the home',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.scanIfChanged()).thenAnswer((_) async => true);
+        final vm = buildViewModel();
 
-      final emitted = <bool>[];
-      final sub = vm.refreshStream.listen(emitted.add);
+        final emitted = <bool>[];
+        final sub = vm.refreshStream.listen(emitted.add);
 
-      await vm.onResumed();
-      await Future<void>.delayed(Duration.zero);
+        await vm.onResumed();
+        await Future<void>.delayed(Duration.zero);
 
-      expect(emitted, [false]);
-      await sub.cancel();
-      vm.dispose();
-    });
+        expect(emitted, [false]);
+        await sub.cancel();
+        vm.dispose();
+      },
+    );
   });
 
   group('dispose', () {

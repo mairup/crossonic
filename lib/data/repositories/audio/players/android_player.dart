@@ -96,8 +96,8 @@ class AudioPlayerAndroid extends AudioPlayer {
 
   @override
   Future<void> configureServerURL({
-    required Uri streamUri,
-    required Uri coverUri,
+    required Uri Function(Song song) streamUriFor,
+    required Uri Function(Song song) coverUriFor,
     required bool supportsTimeOffset,
     required bool supportsTimeOffsetMs,
     int? maxBitRate,
@@ -105,8 +105,8 @@ class AudioPlayerAndroid extends AudioPlayer {
     bool updateCurrentMediaItem = false,
   }) async {
     await super.configureServerURL(
-      streamUri: streamUri,
-      coverUri: coverUri,
+      streamUriFor: streamUriFor,
+      coverUriFor: coverUriFor,
       supportsTimeOffset: supportsTimeOffset,
       supportsTimeOffsetMs: supportsTimeOffsetMs,
       maxBitRate: maxBitRate,

@@ -53,6 +53,9 @@ class _LoginPageState extends State<LoginPage> with RestorationMixin {
   @override
   void dispose() {
     viewModel.login.removeListener(_onResult);
+    viewModel.login.dispose();
+    viewModel.dispose();
+    _authType.dispose();
     super.dispose();
   }
 
@@ -92,36 +95,44 @@ class _LoginPageState extends State<LoginPage> with RestorationMixin {
                         .copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(width: 8),
-                  Text(viewModel.serverURL),
+                  Flexible(
+                    child: Text(
+                      viewModel.serverURL,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   IconButton(
+                    tooltip: "Change server",
                     onPressed: () async {
+                      final router = context.router;
                       await viewModel.resetServerUri();
+                      if (router.current.name != ConnectServerRoute.name) {
+                        await router.replaceAll([const ConnectServerRoute()]);
+                      }
                     },
                     icon: const Icon(Icons.edit),
                   ),
                 ],
               ),
               if (viewModel.supportedAuthTypes.length > 1)
-                DropdownMenu<AuthType>(
-                  initialSelection: _authType.value,
-                  expandedInsets: EdgeInsets.zero,
-                  requestFocusOnTap: false,
-                  enableSearch: false,
-                  label: const Text("Auth method"),
-                  leadingIcon: const Icon(Icons.login),
-                  dropdownMenuEntries: List.generate(
-                    viewModel.supportedAuthTypes.length,
-                    (index) {
-                      return DropdownMenuEntry(
-                        value: viewModel.supportedAuthTypes[index],
-                        label: switch (viewModel.supportedAuthTypes[index]) {
+                DropdownButtonFormField<AuthType>(
+                  initialValue: _authType.value,
+                  decoration: const InputDecoration(
+                    labelText: "Auth method",
+                    prefixIcon: Icon(Icons.login),
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final type in viewModel.supportedAuthTypes)
+                      DropdownMenuItem(
+                        value: type,
+                        child: Text(switch (type) {
                           AuthType.usernamePassword => "Username/Password",
                           AuthType.apiKey => "API Key",
-                        },
-                      );
-                    },
-                  ),
-                  onSelected: (value) => setState(() {
+                        }),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() {
                     _authType.value = value ?? viewModel.supportedAuthTypes[0];
                   }),
                 ),

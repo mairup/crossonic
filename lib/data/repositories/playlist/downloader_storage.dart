@@ -31,11 +31,15 @@ class DownloaderStorage implements PersistentStorage {
   static const typeResume = "resume";
   static const typeRecord = "record";
 
+  /// Task group used by `SongDownloader`. Completed records in this group act
+  /// as the ownership and format ledger for offline files and must not expire.
+  static const songDownloadGroup = "song_download";
+
   DownloaderStorage({required this._db});
 
   @override
   Future<void> initialize() async {
-    await _purgeOldRecords();
+    await purgeOldRecords();
   }
 
   @override
@@ -125,13 +129,24 @@ class DownloaderStorage implements PersistentStorage {
     );
   }
 
-  Future<void> _purgeOldRecords({
+  @visibleForTesting
+  Future<void> purgeOldRecords({
     Duration age = const Duration(days: 30),
   }) async {
     final cutOff = DateTime.now().subtract(age);
-    await _db.managers.downloadTask
-        .filter((f) => f.updated.isBefore(cutOff))
-        .delete();
+    // Keep completed `song_download` task records indefinitely so `_update()`
+    // never loses ownership/format metadata after 30 days and re-downloads the
+    // offline library.
+    await (_db.delete(_db.downloadTask)..where(
+          (t) =>
+              t.updated.isSmallerThanValue(cutOff) &
+              (t.group.isNull() |
+                  t.group.isNotValue(songDownloadGroup) |
+                  t.type.isNotValue(typeRecord) |
+                  t.status.isNull() |
+                  t.status.isNotValue(TaskStatus.complete.name)),
+        ))
+        .go();
   }
 
   Future<void> _remove(String type, String? taskId) async {

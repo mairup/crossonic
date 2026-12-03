@@ -104,8 +104,8 @@ class SonosPlayer extends AudioPlayer {
 
   @override
   Future<void> configureServerURL({
-    required Uri streamUri,
-    required Uri coverUri,
+    required Uri Function(Song song) streamUriFor,
+    required Uri Function(Song song) coverUriFor,
     required bool supportsTimeOffset,
     required bool supportsTimeOffsetMs,
     int? maxBitRate,
@@ -113,8 +113,8 @@ class SonosPlayer extends AudioPlayer {
     bool updateCurrentMediaItem = false,
   }) async {
     await super.configureServerURL(
-      streamUri: streamUri,
-      coverUri: coverUri,
+      streamUriFor: streamUriFor,
+      coverUriFor: coverUriFor,
       supportsTimeOffset: supportsTimeOffset,
       supportsTimeOffsetMs: supportsTimeOffsetMs,
       // TODO support transcoding
@@ -229,9 +229,8 @@ class SonosPlayer extends AudioPlayer {
 
     // delay set next after advance to make sure that sonos has transitioned aswell
     if (nextWasNull) {
-      Future.delayed(
-        const Duration(seconds: 3),
-      ).then((_) async => await setNextMediaItem());
+      Future.delayed(const Duration(seconds: 3))
+          .then((_) async => await setNextMediaItem());
       return;
     }
 

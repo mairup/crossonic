@@ -386,9 +386,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       try {
         final children = await _saf.listChildren(_dir!);
         for (final entry in children.entries) {
-          if (library.contains(entry.key)) {
-            _safFileUris[entry.key] = entry.value;
-            _downloadStatus[entry.key] = DownloadStatus.downloaded;
+          final id = songIdFromFlatFilename(entry.key);
+          if (library.contains(id)) {
+            _safFileUris[id] = entry.value;
+            _downloadStatus[id] = DownloadStatus.downloaded;
           }
         }
       } catch (e) {
@@ -510,14 +511,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     _downloadStatus.addEntries(
       await dir
           .list()
-          .where(
-            (f) =>
-                ids.contains(path.basename(f.path)) &&
-                !_downloadStatus.containsKey(path.basename(f.path)),
-          )
           .map(
-            (f) => MapEntry(path.basename(f.path), DownloadStatus.downloaded),
+            (f) => MapEntry(songIdFromFlatFilename(path.basename(f.path)), f),
           )
+          .where(
+            (e) => ids.contains(e.key) && !_downloadStatus.containsKey(e.key),
+          )
+          .map((e) => MapEntry(e.key, DownloadStatus.downloaded))
           .toList(),
     );
   }
@@ -586,6 +586,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   DownloadStatus getStatus(String songId) =>
       _downloadStatus[songId] ?? DownloadStatus.none;
 
+  /// The flat file name a scoped [id] is written under. Scoped ids carry `:`,
+  /// which Windows rejects and Android SAF rewrites to `_`, so the transfer
+  /// name is percent-encoded and recoverable with [songIdFromFlatFilename].
+  String _flatName(String id) => safeFlatFilename(id);
+
   /// Local sync exists only on native: the browser has no offline library, it
   /// hands single files to the platform. Every surface that shows local sync
   /// state gates on this flag, so the browser renders none of it.
@@ -597,7 +602,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (_isSafFolder) return _safFileUris[songId];
     final layout = _layoutPaths[songId];
     if (layout != null) return path.join(_dir!, layout);
-    final flat = path.join(_dir!, songId);
+    final flat = path.join(_dir!, _flatName(songId));
     return File(flat).existsSync() ? flat : null;
   }
 
@@ -677,7 +682,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           return;
         }
         for (final entry in children.entries) {
-          final id = entry.key;
+          final id = songIdFromFlatFilename(entry.key);
           final docUri = entry.value;
           if (!formatById.containsKey(id)) {
             Log.debug("leaving '$id' alone: not a file this app downloaded");
@@ -709,7 +714,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         }
 
         for (final f in await dir.list().toList()) {
-          final id = path.basename(f.path);
+          final id = songIdFromFlatFilename(path.basename(f.path));
           // the legacy flat names only: a directory is not a file this app
           // wrote, and its contents are the layout's, not the transfer's
           if (f is! File) continue;
@@ -808,7 +813,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         httpRequestMethod: "GET",
         allowPause: false,
         directoryUri: Uri.parse(_dir!),
-        filename: id,
+        filename: _flatName(id),
         requiresWiFi: true,
         taskId: id,
         updates: Updates.status,
@@ -822,7 +827,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       allowPause: true,
       baseDirectory: location!.base,
       directory: location.directory,
-      filename: id,
+      filename: _flatName(id),
       requiresWiFi: true,
       taskId: id,
       updates: Updates.status,
@@ -1065,14 +1070,14 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         final existing = await _saf.listChildren(to);
         for (final entry in Directory(from).listSync()) {
           if (entry is! File) continue;
-          final id = path.basename(entry.path);
+          final id = songIdFromFlatFilename(path.basename(entry.path));
           if (!owned.contains(id)) continue;
           try {
             final destUri = await _saf.copyFileToTree(
               sourcePath: entry.path,
               treeUri: to,
-              displayName: id,
-              existingDocUri: existing[id],
+              displayName: _flatName(id),
+              existingDocUri: existing[_flatName(id)],
             );
             newSafUris[id] = destUri;
             try {
@@ -1088,14 +1093,14 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         final srcChildren = await _saf.listChildren(from);
         final existing = await _saf.listChildren(to);
         for (final entry in srcChildren.entries) {
-          final id = entry.key;
+          final id = songIdFromFlatFilename(entry.key);
           if (!owned.contains(id)) continue;
           try {
             final destUri = await _saf.copyDocumentToTree(
               sourceDocUri: entry.value,
               destTreeUri: to,
-              displayName: id,
-              existingDocUri: existing[id],
+              displayName: _flatName(id),
+              existingDocUri: existing[_flatName(id)],
             );
             newSafUris[id] = destUri;
             await _saf.deleteDocument(entry.value);
@@ -1109,12 +1114,12 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         Directory(to).createSync(recursive: true);
         final srcChildren = await _saf.listChildren(from);
         for (final entry in srcChildren.entries) {
-          final id = entry.key;
+          final id = songIdFromFlatFilename(entry.key);
           if (!owned.contains(id)) continue;
           try {
             await _saf.copyDocumentToFile(
               sourceDocUri: entry.value,
-              destPath: path.join(to, id),
+              destPath: path.join(to, _flatName(id)),
             );
             await _saf.deleteDocument(entry.value);
             moved++;
@@ -1188,7 +1193,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
                 ? await _saf.listChildren(_dir!)
                 : const <String, String>{};
             for (final id in pruneIds) {
-              final uri = _safFileUris.remove(id) ?? children[id];
+              final uri = _safFileUris.remove(id) ?? children[_flatName(id)];
               if (uri != null) {
                 await _saf.deleteDocument(uri);
               }
@@ -1203,7 +1208,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           }
         } else if (_dir != null) {
           for (final id in pruneIds) {
-            final file = File(path.join(_dir!, id));
+            final file = File(path.join(_dir!, _flatName(id)));
             if (file.existsSync()) {
               try {
                 file.deleteSync();
@@ -1526,7 +1531,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (dir == null || !isSafTreeUri(dir)) return;
     try {
       final children = await _saf.listChildren(dir);
-      final uri = children[taskId];
+      final uri = children[_flatName(taskId)];
       if (uri != null && _dir == dir) {
         _safFileUris[taskId] = uri;
         notifyListeners();
@@ -1542,7 +1547,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     final dir = _dir;
     if (dir == null) return;
     try {
-      final flat = File(path.join(dir, id));
+      final flat = File(path.join(dir, _flatName(id)));
       if (!await flat.exists()) return;
       final song = await _cachedSong(id);
       if (song == null) return;
@@ -1581,7 +1586,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       }
       return;
     }
-    final file = File(path.join(_dir!, taskId));
+    final file = File(path.join(_dir!, _flatName(taskId)));
     if (file.existsSync()) {
       Log.trace("deleting partial download for song $taskId");
       unawaited(file.delete());
@@ -1602,12 +1607,12 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       if (_isSafFolder) {
         final uri =
             _safFileUris.remove(song.id) ??
-            (await _saf.listChildren(_dir!))[song.id];
+            (await _saf.listChildren(_dir!))[_flatName(song.id)];
         if (uri != null) {
           await _saf.deleteDocument(uri);
         }
       } else {
-        final file = File(path.join(_dir!, song.id));
+        final file = File(path.join(_dir!, _flatName(song.id)));
         if (file.existsSync()) {
           await file.delete();
         }
@@ -1703,7 +1708,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
               }
               _layoutPaths.remove(id);
             }
-            final file = File(path.join(_dir!, id));
+            final file = File(path.join(_dir!, _flatName(id)));
             if (file.existsSync()) {
               unawaited(file.delete());
             }

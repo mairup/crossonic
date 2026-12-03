@@ -9,6 +9,7 @@
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart';
+import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/models/starred2_model.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/exceptions.dart';
@@ -24,6 +25,8 @@ class FavoritesRepository extends ChangeNotifier {
   final Database _db;
 
   final Set<(FavoriteType, String)> _favoriteIDs = {};
+  int _mutationVersion = 0;
+  bool _disposed = false;
 
   FavoritesRepository({
     required this._auth,
@@ -33,14 +36,34 @@ class FavoritesRepository extends ChangeNotifier {
     _auth.addListener(_load);
   }
 
-  Future<void> _load() async {
+  /// Loads cached favorites from the local database on cold start so offline
+  /// and local-only sessions have favorite state before any auth notification.
+  /// Awaited from the DI wiring; must not run fire-and-forget from the
+  /// constructor, which would race a closing database.
+  Future<void> load() async {
+    final version = _mutationVersion;
     final favorites = await _db.managers.favoritesTable.get();
+    if (_disposed || _mutationVersion != version) return;
+    if (favorites.isEmpty) return;
     _favoriteIDs.addAll(
       favorites.map((f) => (FavoriteType.values.byName(f.type), f.id)),
     );
     notifyListeners();
+  }
+
+  Future<void> _load() async {
+    _mutationVersion++;
+    final favorites = await _db.managers.favoritesTable.get();
+    if (_disposed) return;
+    _favoriteIDs
+      ..clear()
+      ..addAll(
+        favorites.map((f) => (FavoriteType.values.byName(f.type), f.id)),
+      );
+    notifyListeners();
 
     for (final server in _auth.servers) {
+      if (_disposed) return;
       if (!_auth.isServerAuthenticated(server.id)) continue;
       await _syncServer(server.id);
     }
@@ -54,8 +77,10 @@ class FavoritesRepository extends ChangeNotifier {
       result = await _subsonic.getStarred2(_auth.connectionFor(serverId));
     } on Exception catch (_) {
       return;
+    } on ArgumentError catch (_) {
+      return;
     }
-    if (result is! Ok) return;
+    if (_disposed || result is! Ok) return;
 
     final songs = result.tryValue!.song ?? [];
     final albums = result.tryValue!.album ?? [];
@@ -110,7 +135,13 @@ class FavoritesRepository extends ChangeNotifier {
   ) {
     return _favoriteIDs
         .where((f) {
-          if (scopeServerId(f.$2) != serverId) return false;
+          final rowServer = scopeServerId(f.$2);
+          if (rowServer == null) {
+            // Legacy unscoped rows are superseded once a real server syncs
+            // its namespaced favorites.
+            return serverId != AuthRepository.localServerId;
+          }
+          if (rowServer != serverId) return false;
           final ids = switch (f.$1) {
             FavoriteType.song => starred.song,
             FavoriteType.album => starred.album,
@@ -136,27 +167,29 @@ class FavoritesRepository extends ChangeNotifier {
       return const Result.ok(null);
     }
 
+    // the id is namespaced; the server only ever sees the raw part, and the
+    // owning server (not necessarily the active one) gets the call
+    final serverId = scopeServerId(id) ?? _auth.activeServerId;
+    if (serverId == null) {
+      return Result.error(UnauthenticatedException());
+    }
+    final Connection con;
+    try {
+      con = _auth.connectionFor(serverId);
+    } on Exception catch (e) {
+      return Result.error(e);
+    } on Error catch (e) {
+      return Result.error(Exception(e.toString()));
+    }
+    final rawId = scopeRawId(id);
+
+    _mutationVersion++;
     if (favorite) {
       _favoriteIDs.add((type, id));
     } else {
       _favoriteIDs.remove((type, id));
     }
     notifyListeners();
-
-    // the id is namespaced; the server only ever sees the raw part, and the
-    // owning server (not necessarily the active one) gets the call
-    final serverId = scopeServerId(id) ?? _auth.activeServerId;
-    if (serverId == null) {
-      if (favorite) {
-        _favoriteIDs.remove((type, id));
-      } else {
-        _favoriteIDs.add((type, id));
-      }
-      notifyListeners();
-      return Result.error(UnauthenticatedException());
-    }
-    final con = _auth.connectionFor(serverId);
-    final rawId = scopeRawId(id);
 
     final Result<void> result;
     if (favorite) {
@@ -186,7 +219,9 @@ class FavoritesRepository extends ChangeNotifier {
       } else {
         _favoriteIDs.add((type, id));
       }
-      notifyListeners();
+      if (!_disposed) {
+        notifyListeners();
+      }
     }
 
     return result;
@@ -198,6 +233,7 @@ class FavoritesRepository extends ChangeNotifier {
   }
 
   void _setFavoriteState(FavoriteType type, String id, DateTime? starred) {
+    _mutationVersion++;
     if (starred != null) {
       _favoriteIDs.add((type, id));
       _db.managers.favoritesTable.create(
@@ -210,12 +246,15 @@ class FavoritesRepository extends ChangeNotifier {
           .filter((f) => f.id(id) & f.type(type.name))
           .delete();
     }
-    notifyListeners();
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   void updateAll(
     Iterable<({FavoriteType type, String id, DateTime? starred})> list,
   ) {
+    _mutationVersion++;
     bool changed = false;
     for (var e in list) {
       if (e.starred != null) {
@@ -252,12 +291,15 @@ class FavoritesRepository extends ChangeNotifier {
                     f.id.isIn(notFavoriteArtistIDs)),
           )
           .delete();
-      notifyListeners();
+      if (!_disposed) {
+        notifyListeners();
+      }
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _auth.removeListener(_load);
     super.dispose();
   }
