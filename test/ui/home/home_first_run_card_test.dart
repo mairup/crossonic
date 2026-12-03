@@ -12,8 +12,8 @@ import 'package:crossonic/ui/home/home_page.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
 import 'package:crossonic/utils/result.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
 
@@ -77,5 +77,18 @@ void main() {
     await tester.tap(find.text("Choose folder"));
 
     verify(() => sync.pickFolder()).called(1);
+  });
+
+  testWidgets('pulling the empty home refreshes every source', (tester) async {
+    when(
+      () => home.refreshAll(),
+    ).thenAnswer((_) async => (sections: 0, local: null, retried: 0));
+    when(() => home.refreshing).thenReturn(false);
+    await pump(tester, folderConfigured: true);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+
+    verify(() => home.refreshAll()).called(1);
   });
 }

@@ -47,7 +47,11 @@ class DownloadFailureCooldown {
   }
 
   /// Clears every marker: the library was reset, so nothing has failed.
-  void clearAll() {
+  /// Returns how many markers were cleared, so a retry can report how many
+  /// songs it tried again.
+  int clearAll() {
+    final count = _failedAt.length;
     _failedAt.clear();
+    return count;
   }
 }

@@ -44,19 +44,52 @@ class LocalLibrarySource implements LocalSongSource {
     return p.basename(folder);
   }
 
+  /// The fingerprint the last scan indexed, null before the first scan.
+  String? _fingerprint;
+
   /// Walks the configured folder and indexes it. An unconfigured folder yields
   /// an empty report.
   Future<ScanReport> scan() async {
     final source = treeSourceFor(folder);
     if (source == null) return const ScanReport();
+    final entries = await source.list();
+    return _scanWith(source, entries);
+  }
+
+  /// Rescans the folder only when it changed since the last scan.
+  ///
+  /// The app uses this when it comes back to the foreground: a full rescan is
+  /// a stat walk of the folder, and foregrounding happens far more often than
+  /// the folder changes. The fingerprint is taken from the same listing the
+  /// scan would walk, so a changed folder costs one walk, and a resume with no
+  /// change costs no database work at all. Returns whether a scan ran.
+  Future<bool> scanIfChanged() async {
+    final source = treeSourceFor(folder);
+    if (source == null) return false;
+    final entries = await source.list();
+    if (LocalLibraryScanner.fingerprintOf(entries) == _fingerprint) {
+      return false;
+    }
+    await _scanWith(source, entries);
+    return true;
+  }
+
+  Future<ScanReport> _scanWith(
+    LocalTreeSource source,
+    List<LocalTreeEntry> entries,
+  ) async {
     scanning = true;
     scanStart = DateTime.now();
     try {
-      return await LocalLibraryScanner(
+      final report = await LocalLibraryScanner(
         database: database,
         source: source,
         coverStore: coverStore,
-      ).scan();
+      ).scan(entries: entries);
+      // only a scan that returned indexed this listing: a throw above leaves
+      // the old fingerprint so the next resume asks again
+      _fingerprint = LocalLibraryScanner.fingerprintOf(entries);
+      return report;
     } finally {
       scanning = false;
       await refresh();

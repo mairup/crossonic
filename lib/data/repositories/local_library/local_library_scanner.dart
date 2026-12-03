@@ -54,6 +54,23 @@ class LocalLibraryScanner {
     this._tagReader = const AudioMetadataTagReader(),
   });
 
+  /// A cheap fingerprint of a listing: the number of audio files, the newest
+  /// modification time and the total size. A resume must tell "same files"
+  /// from "something changed" without reading tags or touching the database,
+  /// and the newest modification time alone misses a deletion.
+  static String fingerprintOf(Iterable<LocalTreeEntry> entries) {
+    var count = 0;
+    var newest = 0;
+    var totalSize = 0;
+    for (final entry in entries) {
+      count++;
+      final modified = entry.lastModified.millisecondsSinceEpoch;
+      if (modified > newest) newest = modified;
+      totalSize += entry.size;
+    }
+    return "$count:$newest:$totalSize";
+  }
+
   /// Fills the linking columns of a row indexed before they existed, without
   /// reading the file again: a missing match key is computed from the row's own
   /// tags, and a row the sync downloaded gets its exact link row. One-time per
@@ -76,9 +93,11 @@ class LocalLibraryScanner {
     );
   }
 
-  Future<ScanReport> scan() async {
-    final entries = await _source.list();
-    Log.debug("local library scan: ${entries.length} audio files found");
+  Future<ScanReport> scan({List<LocalTreeEntry>? entries}) async {
+    // a resume fingerprints the same listing the scan would walk, so a
+    // changed folder costs one walk instead of two
+    final listing = entries ?? await _source.list();
+    Log.debug("local library scan: ${listing.length} audio files found");
 
     var indexed = 0;
     var updated = 0;
@@ -93,7 +112,7 @@ class LocalLibraryScanner {
       final existingByPath = {for (final row in rows) row.path: row};
       final seenPaths = <String>{};
 
-      for (final entry in entries) {
+      for (final entry in listing) {
         seenPaths.add(entry.relativePath);
         final existing = existingByPath[entry.relativePath];
         if (existing != null &&

@@ -9,9 +9,13 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
+import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
+import 'package:crossonic/ui/home/home_refresh_coordinator.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
 import 'package:flutter/foundation.dart';
 
@@ -19,6 +23,8 @@ class HomeViewModel extends ChangeNotifier {
   final HomeLayoutSettings _settings;
   final SubsonicRepository _subsonic;
   final SyncViewModel _sync;
+  final LocalLibrarySource _library;
+  final SongDownloader _downloader;
 
   final StreamController<bool> _refreshStream = StreamController.broadcast();
   Stream<bool> get refreshStream => _refreshStream.stream;
@@ -37,12 +43,35 @@ class HomeViewModel extends ChangeNotifier {
 
   StreamSubscription? _musicFolderSub;
 
+  late final HomeRefreshCoordinator _refreshCoordinator;
+
+  final Set<Future<void>> _pendingSections = {};
+
+  /// Registers a running section reload so `refresh()` can wait for it. The
+  /// page's refresh indicator must stay up until the sections that the event
+  /// triggered have actually reloaded, not for a fixed delay.
+  void trackSectionRefresh(Future<void> future) {
+    _pendingSections.add(future);
+    future.whenComplete(() {
+      _pendingSections.remove(future);
+    }).ignore();
+  }
+
   HomeViewModel({
     required this._settings,
     required SubsonicRepository subsonicRepository,
     required MusicFoldersRepository musicFolders,
     required this._sync,
-  }) : _subsonic = subsonicRepository {
+    required LocalLibrarySource localLibrary,
+    required SongDownloader downloader,
+  }) : _subsonic = subsonicRepository,
+       _library = localLibrary,
+       _downloader = downloader {
+    _refreshCoordinator = HomeRefreshCoordinator(
+      sections: () => refresh(true),
+      local: _scanLocalLibrary,
+      retry: () => _downloader.retryFailedDownloads(),
+    );
     if (_subsonic.supports.randomSeed) {
       _seed = Random().nextDouble().toString();
     }
@@ -56,12 +85,61 @@ class HomeViewModel extends ChangeNotifier {
     });
   }
 
-  void refresh(bool refreshRandom) async {
+  /// Regenerates the random seed when asked, then waits for every section the
+  /// refresh event triggered to reload. Returns how many section loads were
+  /// awaited.
+  Future<int> refresh(bool refreshRandom) {
     if (refreshRandom && _subsonic.supports.randomSeed) {
       _seed = Random().nextDouble().toString();
       notifyListeners();
     }
     _refreshStream.add(refreshRandom);
+    return _awaitSections();
+  }
+
+  Future<int> _awaitSections() async {
+    // a broadcast stream delivers asynchronously: one microtask lets every
+    // section listener register its load before the first wait
+    await Future<void>.delayed(Duration.zero);
+    var settled = 0;
+    while (_pendingSections.isNotEmpty) {
+      final pending = List<Future<void>>.of(_pendingSections);
+      settled += pending.length;
+      await Future.wait(pending);
+    }
+    return settled;
+  }
+
+  Future<ScanReport?> _scanLocalLibrary() async {
+    final folder = _library.folder;
+    if (folder == null || folder.isEmpty) return null;
+    return await _library.scan();
+  }
+
+  /// A pull on the home page: refresh every source concurrently and complete
+  /// only when all of them settled.
+  Future<HomeRefreshReport> refreshAll() async {
+    final report = await _refreshCoordinator.run();
+    _lastReport = report;
+    return report;
+  }
+
+  /// Whether a gesture is in flight.
+  bool get refreshing => _refreshCoordinator.running;
+
+  /// The last gesture's report, for the desktop proof and the log.
+  HomeRefreshReport? get lastRefreshReport => _lastReport;
+
+  HomeRefreshReport? _lastReport;
+
+  /// The app came back to the foreground: rescan the local folders only when
+  /// something in them changed since the last scan, and reload the home
+  /// sections only when a scan actually ran.
+  Future<void> onResumed() async {
+    final scanned = await _library.scanIfChanged();
+    if (scanned) {
+      await refresh(false);
+    }
   }
 
   void _onChanged() {

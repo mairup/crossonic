@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
+import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/settings_repository.dart';
@@ -34,17 +35,17 @@ import 'package:sliding_up_panel/sliding_up_panel.dart';
 class MainPage extends StatefulWidget {
   const MainPage({super.key});
 
-  /// The hook the local library folder wiring calls after a folder scan
-  /// finished: it refreshes the home viewmodel that is currently alive. Set
-  /// when the home viewmodel is created, cleared when the page is disposed so a
-  /// stale closure never refreshes a dead viewmodel.
-  static void Function()? homeRefresh;
+  /// The home view model that is currently alive. Set when it is created and
+  /// cleared when the page is disposed, so callbacks that outlive a single
+  /// build (the local folder wiring, the resume check) never touch a dead
+  /// model.
+  static HomeViewModel? homeViewModel;
 
   @override
   State<MainPage> createState() => _MainPageState();
 }
 
-class _MainPageState extends State<MainPage> {
+class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
   late final NowPlayingViewModel _nowPlayingViewModel;
   late final LayoutModeManager _layoutModeManager;
 
@@ -63,6 +64,15 @@ class _MainPageState extends State<MainPage> {
       downloader: context.read(),
     );
     _layoutModeManager = LayoutModeManager();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // a resume is the moment a user expects the files they dropped in from
+    // another app to show up; the view model decides whether a scan is due
+    MainPage.homeViewModel?.onResumed();
   }
 
   // Back press while the panel is expanded closes it instead of navigating.
@@ -110,8 +120,10 @@ class _MainPageState extends State<MainPage> {
                   subsonicRepository: context.read(),
                   musicFolders: context.read(),
                   sync: context.read<SyncViewModel>(),
+                  localLibrary: context.read<LocalLibrarySource>(),
+                  downloader: context.read<SongDownloader>(),
                 );
-                MainPage.homeRefresh = () => viewModel.refresh(false);
+                MainPage.homeViewModel = viewModel;
                 return viewModel;
               },
               builder: (context, _) {
@@ -513,7 +525,8 @@ class _MainPageState extends State<MainPage> {
 
   @override
   void dispose() {
-    MainPage.homeRefresh = null;
+    WidgetsBinding.instance.removeObserver(this);
+    MainPage.homeViewModel = null;
     _nowPlayingViewModel.dispose();
     _layoutModeManager.dispose();
     super.dispose();

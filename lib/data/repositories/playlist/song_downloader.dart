@@ -602,17 +602,46 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (kIsWeb) return;
     _updateDebounce?.cancel();
     if (disableTimeout) {
-      _update();
+      unawaited(updateNow());
       return;
     }
-    _updateDebounce = Timer(const Duration(seconds: 5), _update);
+    _updateDebounce = Timer(
+      const Duration(seconds: 5),
+      () => unawaited(updateNow()),
+    );
   }
 
-  bool _updating = false;
+  /// The sync pass in flight. A pass already running is joined by
+  /// [updateNow] instead of started twice, so a caller can await the work the
+  /// sync is already doing.
+  Future<void>? _runningUpdate;
+
+  /// Runs one sync pass and completes when it settled.
+  ///
+  /// [update] is fire-and-forget (the UI only marks songs stale); this is the
+  /// awaited form the home page's pull-to-refresh uses. A pass already running
+  /// is joined.
+  Future<void> updateNow() {
+    if (kIsWeb || _dir == null) return Future<void>.value();
+    return _runningUpdate ??= _update();
+  }
+
+  /// Retries the downloads waiting for their failure cooldown now, then runs
+  /// one sync pass to completion.
+  ///
+  /// The cooldown keeps a failing song out of the queue for half an hour; a
+  /// deliberate refresh means the user wants everything tried again, so the
+  /// markers are cleared first. Returns the number of songs whose cooldown was
+  /// cleared.
+  Future<int> retryFailedDownloads() async {
+    if (kIsWeb) return 0;
+    _updateDebounce?.cancel();
+    final retried = _failures.clearAll();
+    await updateNow();
+    return retried;
+  }
 
   Future<void> _update() async {
-    if (kIsWeb || _updating || _dir == null) return;
-    _updating = true;
     try {
       Log.debug("updating download status of songs in the offline library");
       final songIds = await offlineSongIds();
@@ -758,7 +787,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
             .map((i) => MapEntry(i.$2, DownloadStatus.enqueued)),
       );
     } finally {
-      _updating = false;
+      _runningUpdate = null;
     }
   }
 

@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
+import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/server_support.dart';
@@ -20,12 +23,18 @@ class MockServerSupport extends Mock implements ServerSupport {}
 
 class MockSyncViewModel extends Mock implements SyncViewModel {}
 
+class MockLocalLibrarySource extends Mock implements LocalLibrarySource {}
+
+class MockSongDownloader extends Mock implements SongDownloader {}
+
 void main() {
   late MockHomeLayoutSettings settings;
   late MockSubsonicRepository subsonic;
   late MockMusicFoldersRepository musicFolders;
   late MockServerSupport supports;
   late MockSyncViewModel sync;
+  late MockLocalLibrarySource library;
+  late MockSongDownloader downloader;
   late StreamController<void> debouncedController;
 
   setUp(() {
@@ -34,6 +43,8 @@ void main() {
     musicFolders = MockMusicFoldersRepository();
     supports = MockServerSupport();
     sync = MockSyncViewModel();
+    library = MockLocalLibrarySource();
+    downloader = MockSongDownloader();
     debouncedController = StreamController<void>.broadcast();
 
     when(() => subsonic.supports).thenReturn(supports);
@@ -44,6 +55,8 @@ void main() {
         .thenAnswer((_) => debouncedController.stream);
     when(() => sync.localSyncSupported).thenReturn(true);
     when(() => sync.syncFolderIsDefault).thenReturn(true);
+    when(() => library.folder).thenReturn(null);
+    when(() => downloader.retryFailedDownloads()).thenAnswer((_) async => 0);
   });
 
   tearDown(() async {
@@ -55,6 +68,8 @@ void main() {
     subsonicRepository: subsonic,
     musicFolders: musicFolders,
     sync: sync,
+    localLibrary: library,
+    downloader: downloader,
   );
 
   group('constructor', () {
@@ -245,6 +260,128 @@ void main() {
 
       debouncedController.add(null);
       await Future.delayed(Duration.zero);
+
+      expect(emitted, [false]);
+      await sub.cancel();
+      vm.dispose();
+    });
+  });
+
+  group('refreshAll', () {
+    test('one pull refreshes the sections, the local folder and downloads', () async {
+      when(() => supports.randomSeed).thenReturn(false);
+      when(() => library.folder).thenReturn('/music');
+      when(
+        () => library.scan(),
+      ).thenAnswer((_) async => const ScanReport(indexed: 2, removed: 1));
+      when(() => downloader.retryFailedDownloads()).thenAnswer((_) async => 3);
+      final vm = buildViewModel();
+
+      final emitted = <bool>[];
+      final sub = vm.refreshStream.listen(emitted.add);
+
+      final report = await vm.refreshAll();
+
+      expect(emitted, [true], reason: 'the server sections get the event');
+      verify(() => library.scan()).called(1);
+      verify(() => downloader.retryFailedDownloads()).called(1);
+      expect(report.sections, 0);
+      expect(report.local?.indexed, 2);
+      expect(report.local?.removed, 1);
+      expect(report.retried, 3);
+      expect(vm.lastRefreshReport, same(report));
+      expect(vm.refreshing, isFalse);
+      await sub.cancel();
+      vm.dispose();
+    });
+
+    test('a pull without a folder does not scan', () async {
+      when(() => supports.randomSeed).thenReturn(false);
+      when(() => library.folder).thenReturn(null);
+      final vm = buildViewModel();
+
+      final report = await vm.refreshAll();
+
+      verifyNever(() => library.scan());
+      expect(report.local, isNull);
+      vm.dispose();
+    });
+
+    test('two pulls at once run the work once and both settle', () async {
+      when(() => supports.randomSeed).thenReturn(false);
+      when(() => library.folder).thenReturn('/music');
+      final gate = Completer<ScanReport>();
+      when(() => library.scan()).thenAnswer((_) => gate.future);
+      final vm = buildViewModel();
+
+      final first = vm.refreshAll();
+      final second = vm.refreshAll();
+      expect(vm.refreshing, isTrue);
+
+      gate.complete(const ScanReport(indexed: 5));
+      await Future.wait([first, second]);
+
+      verify(() => library.scan()).called(1);
+      verify(() => downloader.retryFailedDownloads()).called(1);
+      expect(vm.refreshing, isFalse);
+      vm.dispose();
+    });
+  });
+
+  group('refresh waits for the sections', () {
+    test('refresh completes only after the triggered section load', () async {
+      when(() => supports.randomSeed).thenReturn(false);
+      final vm = buildViewModel();
+
+      final gate = Completer<void>();
+      final sub = vm.refreshStream.listen((_) {
+        vm.trackSectionRefresh(gate.future);
+      });
+
+      final refresh = vm.refresh(true);
+      var done = false;
+      unawaited(refresh.then((_) => done = true));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(done, isFalse, reason: 'the section load is still running');
+
+      gate.complete();
+      final settled = await refresh;
+      expect(done, isTrue);
+      expect(settled, 1);
+      await sub.cancel();
+      vm.dispose();
+    });
+  });
+
+  group('resume', () {
+    test('a resume with no folder change does not reload the home', () async {
+      when(() => supports.randomSeed).thenReturn(false);
+      when(() => library.scanIfChanged()).thenAnswer((_) async => false);
+      final vm = buildViewModel();
+
+      final emitted = <bool>[];
+      final sub = vm.refreshStream.listen(emitted.add);
+
+      await vm.onResumed();
+      await Future<void>.delayed(Duration.zero);
+
+      verify(() => library.scanIfChanged()).called(1);
+      expect(emitted, isEmpty, reason: 'no change: no scan and no reload');
+      await sub.cancel();
+      vm.dispose();
+    });
+
+    test('a resume whose folder changed rescans and reloads the home', () async {
+      when(() => supports.randomSeed).thenReturn(false);
+      when(() => library.scanIfChanged()).thenAnswer((_) async => true);
+      final vm = buildViewModel();
+
+      final emitted = <bool>[];
+      final sub = vm.refreshStream.listen(emitted.add);
+
+      await vm.onResumed();
+      await Future<void>.delayed(Duration.zero);
 
       expect(emitted, [false]);
       await sub.cancel();

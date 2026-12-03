@@ -51,7 +51,12 @@ void main() {
   });
 
   tearDown(() async {
-    await database.close();
+    // the resume tests close the database themselves to prove a check that
+    // finds nothing changed never touches it
+    try {
+      await database.close();
+    } catch (_) {}
+
     if (temp.existsSync()) temp.deleteSync(recursive: true);
   });
 
@@ -93,4 +98,54 @@ void main() {
       expect(composite.getPath(scoped), p.join(music.path, openingPath));
     },
   );
+
+  group('rescan on resume', () {
+    test('the first check scans', () async {
+      final checked = LocalLibrarySource(database: database, folder: music.path);
+
+      expect(await checked.scanIfChanged(), isTrue);
+    });
+
+    test('a folder that did not change is not scanned again', () async {
+      // the library of setUp scanned, so it holds a fingerprint
+      await database.close();
+
+      expect(
+        await library.scanIfChanged(),
+        isFalse,
+        reason: 'an unchanged folder must not touch the database',
+      );
+    });
+
+    test('a changed folder is scanned and indexed', () async {
+      final checked = LocalLibrarySource(database: database, folder: music.path);
+      expect(await checked.scanIfChanged(), isTrue);
+
+      const addedPath = 'Test Artist/First Album (2019)/02 - Added Track.mp3';
+      File(
+        p.join(music.path, addedPath),
+      ).writeAsBytesSync(File(p.join(music.path, openingPath)).readAsBytesSync());
+
+      expect(await checked.scanIfChanged(), isTrue);
+
+      final row = await (database.select(
+        database.localSongsTable,
+      )..where((t) => t.path.equals(addedPath))).getSingleOrNull();
+      expect(row, isNotNull, reason: 'the added file must be indexed');
+      expect(row!.state, 'indexed');
+    });
+
+    test('a scan records the fingerprint of what it indexed', () async {
+      final checked = LocalLibrarySource(database: database, folder: music.path);
+      await checked.scan();
+
+      await database.close();
+
+      expect(
+        await checked.scanIfChanged(),
+        isFalse,
+        reason: 'a full scan must leave the folder known as scanned',
+      );
+    });
+  });
 }

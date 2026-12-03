@@ -60,9 +60,10 @@ void main() {
     final c = build();
     c.mark('s1', t0);
     c.mark('s2', t0);
-    c.clearAll();
+    expect(c.clearAll(), 2, reason: 'a retry reports how many songs it freed');
     expect(c.active('s1', t0), isFalse);
     expect(c.active('s2', t0), isFalse);
+    expect(c.clearAll(), 0);
   });
 
   test("the default window is the sync's 30 minute back-off", () {

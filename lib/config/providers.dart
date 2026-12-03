@@ -153,7 +153,7 @@ Future<List<SingleChildWidget>> createProviders({
     wireLocalLibraryToSyncFolder(
       downloader: songDownloader,
       library: localLibrary,
-      onScan: () => MainPage.homeRefresh?.call(),
+      onScan: () => MainPage.homeViewModel?.refresh(false),
     );
     Log.debug("resuming download tasks from background");
     await bd.FileDownloader().resumeFromBackground();

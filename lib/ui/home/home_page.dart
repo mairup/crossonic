@@ -40,13 +40,12 @@ class HomePage extends StatelessWidget {
     return Consumer<HomeViewModel>(
       builder: (context, viewModel, _) {
         return Material(
-          child: viewModel.content.isNotEmpty
-              ? RefreshScrollView(
-                  onRefresh: () async {
-                    viewModel.refresh(true);
-                    await Future.delayed(const Duration(milliseconds: 500));
-                  },
-                  slivers: [
+          child: RefreshScrollView(
+            onRefresh: () async {
+              await viewModel.refreshAll();
+            },
+            slivers: viewModel.content.isNotEmpty
+                ? [
                     if (!viewModel.folderConfigured)
                       const SliverPadding(
                         padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
@@ -63,30 +62,32 @@ class HomePage extends StatelessWidget {
                         ),
                       ),
                     ),
-                  ],
-                )
-              : Column(
-                  children: [
+                  ]
+                // the empty state is slivers inside the same scroll view too:
+                // a non-scrollable Column would leave a fresh install with no
+                // home layout unable to pull at all
+                : [
                     // a fresh install asks for the folder first, whatever the
                     // home layout says: the card must show with an empty page
                     if (!viewModel.folderConfigured)
-                      const Padding(
+                      const SliverPadding(
                         padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
-                        child: FirstRunFolderCard(),
+                        sliver: SliverToBoxAdapter(child: FirstRunFolderCard()),
                       ),
-                    const Expanded(
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
                       child: Center(
                         child: Padding(
                           padding: EdgeInsets.all(12),
                           child: Text(
-                            "Visit Settings‑>Home Layout to configure the content of this page.",
+                            "Visit Settings‑>Home Layout to configure the content of this page.",
                             textAlign: TextAlign.center,
                           ),
                         ),
                       ),
                     ),
                   ],
-                ),
+          ),
         );
       },
     );

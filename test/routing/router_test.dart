@@ -17,6 +17,7 @@ import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/models/server_features.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/models/playlist.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -66,6 +67,8 @@ class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 class MockPlaylistRepository extends Mock implements PlaylistRepository {}
 
 class MockSongDownloader extends Mock implements SongDownloader {}
+
+class MockLocalLibrarySource extends Mock implements LocalLibrarySource {}
 
 class MockPlaybackManager extends Mock implements PlaybackManager {}
 
@@ -189,6 +192,9 @@ List<SingleChildWidget> _appProviders(
   when(() => playlists.getPlaylist(any()))
       .thenAnswer((_) async => const Result.ok(null));
 
+  final localLibrary = MockLocalLibrarySource();
+  when(() => localLibrary.folder).thenReturn(null);
+
   final downloader = MockSongDownloader();
   when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
   when(() => downloader.localSyncSupported).thenReturn(true);
@@ -254,6 +260,7 @@ List<SingleChildWidget> _appProviders(
     Provider<FavoritesRepository>.value(value: favorites),
     Provider<PlaylistRepository>.value(value: playlists),
     Provider<SongDownloader>.value(value: downloader),
+    Provider<LocalLibrarySource>.value(value: localLibrary),
     Provider<PlaybackManager>.value(value: playback),
     Provider<VersionCheckerViewModel>.value(value: versionVM),
     Provider<VersionRepository>.value(value: MockVersionRepository()),

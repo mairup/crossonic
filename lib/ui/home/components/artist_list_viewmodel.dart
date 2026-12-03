@@ -33,15 +33,28 @@ class HomeArtistListViewModel extends ChangeNotifier {
     required this._homeViewModel,
   }) {
     load().then((_) {
-      _refreshStreamSub = refreshStream?.listen((_) => load());
+      _refreshStreamSub = refreshStream?.listen(
+        (_) => _homeViewModel.trackSectionRefresh(load()),
+      );
     });
   }
 
-  bool _loading = false;
-  Future<void> load() async {
-    if (_loading) return;
-    _loading = true;
+  Future<void>? _loading;
 
+  /// Reloads the list. A reload that arrives while one is running joins it
+  /// instead of being dropped: the pull gesture waits on this future, so a
+  /// dropped refresh would end the gesture before the data arrived.
+  Future<void> load() {
+    final running = _loading;
+    if (running != null) return running;
+    final future = _load();
+    _loading = future;
+    return future.whenComplete(() {
+      if (identical(_loading, future)) _loading = null;
+    });
+  }
+
+  Future<void> _load() async {
     if (_status != FetchStatus.success) {
       _status = FetchStatus.loading;
       _artists = null;
@@ -57,8 +70,6 @@ class HomeArtistListViewModel extends ChangeNotifier {
         _artists = result.value.toList();
     }
     notifyListeners();
-
-    _loading = false;
   }
 
   @override
