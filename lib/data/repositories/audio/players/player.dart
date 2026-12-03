@@ -13,6 +13,7 @@ import 'package:crossonic/data/repositories/audio/casting/device.dart';
 import 'package:crossonic/data/repositories/audio/casting/local_device.dart';
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:flutter/foundation.dart';
 import 'package:rxdart/rxdart.dart';
 
@@ -191,7 +192,7 @@ abstract class AudioPlayer {
     }
 
     final queryParams = {
-      "id": [s.id],
+      "id": [scopeRawId(s.id)],
       if (_format != null) "format": [_format],
       if (_maxBitRate != null) "maxBitRate": [_maxBitRate.toString()],
       if (pos != null && supportsTimeOffsetMs)
@@ -215,7 +216,7 @@ abstract class AudioPlayer {
   Uri? constructCoverUri(Song? s) {
     if (s == null) return null;
     final queryParams = {
-      "id": [s.coverId],
+      "id": [scopeRawId(s.coverId)],
       "size": ["512"],
       ..._coverUri.queryParametersAll,
     };

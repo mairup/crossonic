@@ -36,6 +36,8 @@ class TestAudioPlayer extends AudioPlayer {
   Uri? streamUri(Song? song, {Duration? pos}) =>
       constructStreamUri(song, pos: pos);
 
+  Uri? coverUri(Song? song) => constructCoverUri(song);
+
   @override
   Future<Duration> get position async => Duration.zero;
 
@@ -64,9 +66,9 @@ class TestAudioPlayer extends AudioPlayer {
   Future<void> seek(Duration pos) async {}
 }
 
-Song makeSong(String id) => Song(
+Song makeSong(String id, {String? coverId}) => Song(
   id: id,
-  coverId: "cover-$id",
+  coverId: coverId ?? "cover-$id",
   title: "Song $id",
   displayArtist: "Artist",
   artists: const [],
@@ -199,5 +201,69 @@ void main() {
     final p = await configured(filePlayback: false);
 
     expect(p.canPlayLocally(makeSong("downloaded")), isFalse);
+  });
+
+  test(
+    "a namespaced song id streams with the raw id on the owning server",
+    () async {
+      final p = player(filePlayback: false);
+      await p.configureServerURL(
+        streamUri: Uri.parse("https://b.example/rest/stream?c=crossonic"),
+        coverUri: Uri.parse("https://b.example/rest/getCoverArt"),
+        supportsTimeOffset: true,
+        supportsTimeOffsetMs: true,
+      );
+
+      final uri = p.streamUri(makeSong("srvB:123"));
+
+      expect(uri!.host, "b.example");
+      expect(uri.path, "/rest/stream");
+      expect(uri.queryParameters["id"], "123");
+    },
+  );
+
+  test("an unscoped song id streams unchanged", () async {
+    final p = player(filePlayback: false);
+    await p.configureServerURL(
+      streamUri: Uri.parse("https://b.example/rest/stream?c=crossonic"),
+      coverUri: Uri.parse("https://b.example/rest/getCoverArt"),
+      supportsTimeOffset: true,
+      supportsTimeOffsetMs: true,
+    );
+
+    final uri = p.streamUri(makeSong("123"));
+
+    expect(uri!.queryParameters["id"], "123");
+  });
+
+  test("a namespaced cover id requests the raw cover id", () async {
+    final p = player(filePlayback: false);
+    await p.configureServerURL(
+      streamUri: Uri.parse("https://b.example/rest/stream?c=crossonic"),
+      coverUri: Uri.parse("https://b.example/rest/getCoverArt"),
+      supportsTimeOffset: true,
+      supportsTimeOffsetMs: true,
+    );
+
+    final uri = p.coverUri(makeSong("srvB:123", coverId: "srvB:cov1"));
+
+    expect(uri!.host, "b.example");
+    expect(uri.queryParameters["id"], "cov1");
+    expect(uri.queryParameters["size"], "512");
+  });
+
+  test("an unscoped cover id requests the cover id unchanged", () async {
+    final p = player(filePlayback: false);
+    await p.configureServerURL(
+      streamUri: Uri.parse("https://b.example/rest/stream?c=crossonic"),
+      coverUri: Uri.parse("https://b.example/rest/getCoverArt"),
+      supportsTimeOffset: true,
+      supportsTimeOffsetMs: true,
+    );
+
+    final uri = p.coverUri(makeSong("123"));
+
+    expect(uri!.queryParameters["id"], "cover-123");
+    expect(uri.queryParameters["size"], "512");
   });
 }
