@@ -26,7 +26,10 @@ class AuthGuard extends AutoRouteGuard {
       return;
     }
     if (resolver.routeName == ConnectServerRoute.name) {
-      resolver.nextOrBack(!_authRepository.hasServer);
+      // ConnectServer is how a server is added, so it must be reachable both
+      // on a fresh install and once servers exist; bouncing it back when one
+      // is registered made "Add server" do nothing.
+      resolver.next(true);
       return;
     }
     if (!_authRepository.hasServer) {

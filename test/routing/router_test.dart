@@ -814,15 +814,30 @@ void main() {
       verify(() => resolver.next(true)).called(1);
       verifyNever(() => router.replaceAll(any()));
     }
-    // connect server is the way to add a server: nextOrBack admits it (true)
+    // connect server is the way to add a server, so it is admitted even with
+    // none registered yet
     final resolver = MockNavigationResolver();
     final router = MockStackRouter();
     when(() => resolver.routeName).thenReturn(ConnectServerRoute.name);
-    when(() => resolver.nextOrBack(any())).thenReturn(null);
+    when(() => resolver.next(any())).thenReturn(null);
 
     guard.onNavigation(resolver, router);
 
-    verify(() => resolver.nextOrBack(true)).called(1);
+    verify(() => resolver.next(true)).called(1);
+  });
+
+  test('with a server registered the guard still admits connect server', () {
+    final auth = _auth(authenticated: true, hasServer: true);
+    final guard = AuthGuard(authRepository: auth);
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(ConnectServerRoute.name);
+    when(() => resolver.next(any())).thenReturn(null);
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.next(true)).called(1);
+    verifyNever(() => router.replaceAll(any()));
   });
 
   test('with no real server the guard bounces login to the app root', () {
