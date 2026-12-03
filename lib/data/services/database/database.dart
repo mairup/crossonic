@@ -29,6 +29,7 @@ import 'package:crossonic/data/services/database/tables/scrobble.dart';
 import 'package:crossonic/data/services/database/tables/song_download.dart';
 import 'package:crossonic/data/services/database/tables/song_links.dart';
 import 'package:crossonic/data/services/database/tables/song_table.dart';
+import 'package:crossonic/data/services/database/tables/sync_album_covers.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/extensions/json1.dart';
 import 'package:drift_flutter/drift_flutter.dart';
@@ -57,6 +58,7 @@ part 'database.g.dart';
     CollectionDownloadTable,
     LocalSongsTable,
     SongLinksTable,
+    SyncAlbumCoversTable,
   ],
   include: {'views.drift'},
 )
@@ -64,7 +66,7 @@ class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 18;
+  int get schemaVersion => 19;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -189,6 +191,11 @@ class Database extends _$Database {
               // persistent store. Native keeps bytes in cache files and the
               // column stays null.
               await m.addColumn(schema.coverCache, schema.coverCache.bytes);
+            },
+            from18To19: (m, schema) async {
+              // Folder art: one cover.jpg per managed album directory, with the
+              // ownership record that lets a rewrite tell app art from user art.
+              await m.createTable(schema.syncAlbumCovers);
             },
           ),
         ),
