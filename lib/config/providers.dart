@@ -199,6 +199,9 @@ Future<List<SingleChildWidget>> createProviders({
         coverRepository.readCoverBytes(coverId, size),
   );
   localSubsonic.covers = coverRepository;
+  // the library scan writes the art it finds (embedded, or an album's
+  // cover.jpg) into the same cover store the UI reads
+  localLibrary.coverStore = coverRepository;
   // folder art: the sync layout writer writes the album's server cover into
   // the album directory as cover.jpg, so the art lives with the music
   songDownloader.coverBytes = (coverId) =>

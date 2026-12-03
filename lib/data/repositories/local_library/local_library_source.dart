@@ -21,7 +21,11 @@ import 'package:path/path.dart' as p;
 /// plain path), so there is no second "local library" setting.
 class LocalLibrarySource implements LocalSongSource {
   final db.Database database;
-  final LocalCoverStore? coverStore;
+
+  /// The cover sink a scan writes the extracted art into. Attached after
+  /// construction by the provider wiring, because the cover repository (the
+  /// app's only cover store) is created after this source.
+  LocalCoverStore? coverStore;
 
   /// The configured folder, null while the user has not picked one.
   String? folder;

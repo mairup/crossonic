@@ -354,6 +354,9 @@ void main() {
         isTrue,
         reason: 'the layout file is written',
       );
+      // the flat file is dropped once the whole finalize (layout write, album
+      // cover) has run, so poll for it instead of racing the write
+      await waitFor(() async => !flat.existsSync());
       expect(
         flat.existsSync(),
         isFalse,
