@@ -9,6 +9,7 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/web_config/web_server_config.dart';
+import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/auth/connect_server/connect_server_page.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter_form_builder/flutter_form_builder.dart';
@@ -50,6 +51,8 @@ void main() {
     router = MockStackRouter();
     when(() => auth.connect(any()))
         .thenAnswer((_) async => const Result.ok(null));
+    // connect completes and the page checks auth to pick the next route
+    when(() => auth.isAuthenticated).thenReturn(false);
     when(() => router.replaceAll(any())).thenAnswer((_) async {});
   });
 
@@ -118,6 +121,25 @@ void main() {
     final captured =
         verify(() => auth.connect(captureAny())).captured.single as Uri;
     expect(captured, Uri.parse('https://two.example.com'));
+  });
+
+  testWidgets('lock mode with a completed connect routes onward', (
+    tester,
+  ) async {
+    // a locked deployment auto-connects; once it finishes unauthenticated the
+    // page sends the user to login rather than staying on the connect screen
+    await pump(tester, config: _twoServers(lock: true));
+    await tester.pumpAndSettle();
+
+    verify(
+      () => router.replaceAll(
+        any(
+          that: predicate<List<PageRouteInfo>>(
+            (r) => r.any((p) => p.routeName == LoginRoute.name),
+          ),
+        ),
+      ),
+    ).called(1);
   });
 
   testWidgets('no config keeps the free-text field', (tester) async {

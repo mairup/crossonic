@@ -44,10 +44,7 @@ class _ServersPageRoute extends PageRouteInfo<void> {
   const _ServersPageRoute({List<PageRouteInfo>? children})
     : super(_ServersPageRoute.name, initialChildren: children);
   static const String name = 'ServersPageRoute';
-  static PageInfo page = PageInfo(
-    name,
-    builder: (data) => const ServersPage(),
-  );
+  static PageInfo page = PageInfo(name, builder: (data) => const ServersPage());
 }
 
 ServerConfig server(String id, String host) =>
@@ -147,7 +144,15 @@ void main() {
     stubServers(servers: [a, b], active: "A", authenticated: {"A", "B"});
     await pumpPage(tester);
 
-    await tester.tap(find.byIcon(Icons.delete_outline));
+    // every real server now has its own remove button, so target A's row
+    final deleteA = find.descendant(
+      of: find.ancestor(
+        of: find.text("music.example.com"),
+        matching: find.byType(ListTile),
+      ),
+      matching: find.byIcon(Icons.delete_outline),
+    );
+    await tester.tap(deleteA);
     await tester.pumpAndSettle();
     expect(find.text("Remove server?"), findsOneWidget);
 
@@ -155,6 +160,15 @@ void main() {
     await tester.pumpAndSettle();
 
     verify(() => auth.removeServer("A")).called(1);
+  });
+
+  testWidgets('every real server offers a remove button', (tester) async {
+    stubServers(servers: [a, b], active: "A", authenticated: {"A", "B"});
+    await pumpPage(tester);
+
+    // both real servers can be removed (only the last-server rule used to
+    // hide the button on the first row)
+    expect(find.byIcon(Icons.delete_outline), findsNWidgets(2));
   });
 
   testWidgets('Add server pushes the connect route', (tester) async {

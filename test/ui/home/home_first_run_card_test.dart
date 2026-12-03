@@ -37,15 +37,22 @@ void main() {
     when(() => sync.localSyncSupported).thenReturn(true);
     when(() => sync.syncFolderIsDefault).thenReturn(true);
     when(() => sync.busy).thenReturn(false);
-    when(() => sync.pickFolder()).thenAnswer((_) async => const Result.ok(false));
+    when(() => sync.pickFolder())
+        .thenAnswer((_) async => const Result.ok(false));
   });
 
   tearDown(() async {
     await refreshController.close();
   });
 
-  Future<void> pump(WidgetTester tester, {required bool folderConfigured}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    required bool folderConfigured,
+  }) async {
     when(() => home.folderConfigured).thenReturn(folderConfigured);
+    // the page keys the card off showFirstRunFolderCard: shown where a folder
+    // can be picked and none is configured yet
+    when(() => home.showFirstRunFolderCard).thenReturn(!folderConfigured);
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -57,7 +64,9 @@ void main() {
     );
   }
 
-  testWidgets('a fresh install shows the first-run card on home', (tester) async {
+  testWidgets('a fresh install shows the first-run card on home', (
+    tester,
+  ) async {
     await pump(tester, folderConfigured: false);
 
     expect(find.text("Choose your music folder"), findsOneWidget);
@@ -71,7 +80,9 @@ void main() {
     expect(find.text("Choose folder"), findsNothing);
   });
 
-  testWidgets('the card asks the sync viewmodel to pick a folder', (tester) async {
+  testWidgets('the card asks the sync viewmodel to pick a folder', (
+    tester,
+  ) async {
     await pump(tester, folderConfigured: false);
 
     await tester.tap(find.text("Choose folder"));
@@ -80,9 +91,8 @@ void main() {
   });
 
   testWidgets('pulling the empty home refreshes every source', (tester) async {
-    when(
-      () => home.refreshAll(),
-    ).thenAnswer((_) async => (sections: 0, local: null, retried: 0));
+    when(() => home.refreshAll())
+        .thenAnswer((_) async => (sections: 0, local: null, retried: 0));
     when(() => home.refreshing).thenReturn(false);
     await pump(tester, folderConfigured: true);
 

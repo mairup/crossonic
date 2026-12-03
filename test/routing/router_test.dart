@@ -200,7 +200,8 @@ List<SingleChildWidget> _appProviders(
   when(() => downloader.localSyncSupported).thenReturn(true);
   // MainPage builds the sync viewmodel for the home page's folder rule, so the
   // harness has to answer the settings reads it does
-  when(() => downloader.syncProgress()).thenAnswer((_) async => const SyncProgress());
+  when(() => downloader.syncProgress())
+      .thenAnswer((_) async => const SyncProgress());
   when(() => downloader.syncFolderIsDefault).thenReturn(true);
   // the album and artist page headers read the collection request, so the
   // harness has to answer it as the other mocks do
@@ -479,6 +480,9 @@ void main() {
   test('a share link while logged out is stored for after login', () {
     final auth = MockAuthRepository();
     when(() => auth.isAuthenticated).thenReturn(false);
+    // a server exists but is not signed in: the guard shows login, so the
+    // link waits for it
+    when(() => auth.hasServer).thenReturn(true);
     final r = AppRouter(authRepository: auth);
 
     r.resolveShareLink('/release/abc');
@@ -495,6 +499,7 @@ void main() {
   test('a share link while logged in is not stored as pending', () {
     final auth = MockAuthRepository();
     when(() => auth.isAuthenticated).thenReturn(true);
+    when(() => auth.hasServer).thenReturn(true);
     final r = AppRouter(authRepository: auth);
 
     expect(r.resolveShareLink('/release/abc'), isNotNull);
