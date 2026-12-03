@@ -445,5 +445,15 @@ void main() {
 
       verify(() => settings.removeListener(any())).called(1);
     });
+
+    test('a refresh after dispose does not add to the closed stream', () async {
+      when(() => supports.randomSeed).thenReturn(true);
+      final vm = buildViewModel();
+      vm.dispose();
+
+      final settled = await vm.refresh(true);
+
+      expect(settled, 0);
+    });
   });
 }

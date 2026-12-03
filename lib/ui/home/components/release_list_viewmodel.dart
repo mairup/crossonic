@@ -28,12 +28,18 @@ class HomeReleaseListViewModel extends ChangeNotifier {
 
   final HomeViewModel _homeViewModel;
 
+  bool _disposed = false;
+
   HomeReleaseListViewModel({
     Stream? refreshStream,
     required this._dataSource,
     required this._homeViewModel,
   }) {
     load().then((_) {
+      // the page can be popped before the first load settles, and dispose then
+      // has no subscription to cancel: subscribing afterwards would leave a
+      // listener on the home refresh stream that outlives the view model
+      if (_disposed) return;
       _refreshStreamSub = refreshStream?.listen(
         (_) => _homeViewModel.trackSectionRefresh(load()),
       );
@@ -63,6 +69,9 @@ class HomeReleaseListViewModel extends ChangeNotifier {
     }
 
     final result = await _dataSource.get(20, seed: _homeViewModel.seed);
+    // the page can be gone by now: notifying a disposed ChangeNotifier throws
+    // and there is nothing left to show the result to
+    if (_disposed) return;
     switch (result) {
       case Err():
         _status = FetchStatus.failure;
@@ -75,6 +84,7 @@ class HomeReleaseListViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _refreshStreamSub?.cancel();
     super.dispose();
   }

@@ -188,5 +188,29 @@ void main() {
       verifyNever(() => dataSource.get(any(), seed: any(named: 'seed')));
       await refreshController.close();
     });
+
+    test(
+      'a first load that settles after dispose does not subscribe to the '
+      'refresh stream',
+      () async {
+        final refreshController = StreamController<bool>.broadcast();
+        final gate = Completer<Result<Iterable<Album>>>();
+        when(() => dataSource.get(any(), seed: any(named: 'seed')))
+            .thenAnswer((_) => gate.future);
+
+        final vm = buildViewModel(refreshStream: refreshController.stream);
+        vm.dispose();
+
+        gate.complete(Result.ok([makeAlbum('a')]));
+        await Future.delayed(Duration.zero);
+        verify(() => dataSource.get(any(), seed: any(named: 'seed'))).called(1);
+
+        refreshController.add(false);
+        await Future.delayed(Duration.zero);
+
+        verifyNever(() => dataSource.get(any(), seed: any(named: 'seed')));
+        await refreshController.close();
+      },
+    );
   });
 }

@@ -53,6 +53,8 @@ class HomeViewModel extends ChangeNotifier {
 
   final Set<Future<void>> _pendingSections = {};
 
+  bool _disposed = false;
+
   /// Registers a running section reload so `refresh()` can wait for it. The
   /// page's refresh indicator must stay up until the sections that the event
   /// triggered have actually reloaded, not for a fixed delay.
@@ -95,6 +97,10 @@ class HomeViewModel extends ChangeNotifier {
   /// refresh event triggered to reload. Returns how many section loads were
   /// awaited.
   Future<int> refresh(bool refreshRandom) {
+    // a refresh can land after the page was dropped (the resume hook in
+    // MainPage reaches this through a static reference, so it outlives the
+    // page): the stream is closed and the notifier is disposed
+    if (_disposed) return Future.value(0);
     if (refreshRandom && _subsonic.supports.randomSeed) {
       _seed = Random().nextDouble().toString();
       notifyListeners();
@@ -143,6 +149,9 @@ class HomeViewModel extends ChangeNotifier {
   /// sections only when a scan actually ran.
   Future<void> onResumed() async {
     final scanned = await _library.scanIfChanged();
+    // the app can resume after the page was dropped: a scan result that lands
+    // now has no refresh to feed
+    if (_disposed) return;
     if (scanned) {
       await refresh(false);
     }
@@ -155,6 +164,7 @@ class HomeViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _musicFolderSub?.cancel();
     _settings.removeListener(_onChanged);
     _sync.removeListener(notifyListeners);
