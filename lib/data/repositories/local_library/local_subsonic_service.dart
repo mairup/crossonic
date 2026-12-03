@@ -1094,24 +1094,10 @@ class LocalSubsonicService extends SubsonicService {
     bool submission,
     bool includeListenDuration,
   ) async {
-    // "now playing" (submission: false) is a transient signal the Scrobbler
-    // already forwards; only a real listen (submission: true) becomes a row in
-    // the local server's listen history.
-    if (!submission) return const Result.ok(null);
-    final items = scrobbles.toList();
-    if (items.isEmpty) return const Result.ok(null);
-    final durations = await _durationsFor(items.map((item) => item.songId));
-    await database.managers.scrobbleTable.bulkCreate(
-      (o) => items.map(
-        (item) => o(
-          songId: _localScopedId(item.songId),
-          startTime: item.time,
-          listenDurationMs: item.listenDuration.inMilliseconds,
-          songDurationMs: Value(durations[scopeRawId(item.songId)]),
-        ),
-      ),
-      mode: InsertMode.replace,
-    );
+    // The local source has no stats endpoint, so a scrobble to it is a no-op.
+    // The Scrobbler owns the scrobble queue and deletes rows after a
+    // successful flush, so writing a queue row here duplicated the queue
+    // owner's row for every local play.
     return const Result.ok(null);
   }
 

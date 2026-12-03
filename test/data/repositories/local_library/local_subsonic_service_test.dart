@@ -1109,9 +1109,11 @@ void main() {
       emptyTemp.deleteSync(recursive: true);
     });
 
-    test('scrobble writes local scrobble rows', () async {
+    test('scrobble does not write to the scrobble queue', () async {
+      // The Scrobbler owns the scrobble queue: a local play must not add a
+      // row through the compatibility layer, which would duplicate the queue
+      // owner's row and be deleted by the queue right after the flush.
       final alpha = await uuidFor(alphaPath);
-      final row = await rowFor(alphaPath);
       final time = DateTime(2026, 1, 2, 3, 4, 5);
       await service.scrobble(
         con,
@@ -1125,12 +1127,7 @@ void main() {
         true,
         true,
       );
-      final rows = await database.select(database.scrobbleTable).get();
-      expect(rows, hasLength(1));
-      expect(rows.single.songId, 'local:$alpha');
-      expect(rows.single.startTime, time);
-      expect(rows.single.listenDurationMs, 3000);
-      expect(rows.single.songDurationMs, row.durationMs);
+      expect(await database.select(database.scrobbleTable).get(), isEmpty);
     });
 
     test('ListenBrainz config defaults, connect and update', () async {
