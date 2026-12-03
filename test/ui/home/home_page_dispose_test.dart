@@ -13,6 +13,7 @@ import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
+import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -20,6 +21,8 @@ import 'package:crossonic/ui/home/components/artist_list.dart';
 import 'package:crossonic/ui/home/components/artist_list_viewmodel.dart';
 import 'package:crossonic/ui/home/components/release_list.dart';
 import 'package:crossonic/ui/home/components/release_list_viewmodel.dart';
+import 'package:crossonic/ui/home/components/song_list.dart';
+import 'package:crossonic/ui/home/components/song_list_viewmodel.dart';
 import 'package:crossonic/ui/home/home_page.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
@@ -160,6 +163,32 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
       gate.complete(const Result.ok(<Artist>[]));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        viewModel.status,
+        FetchStatus.loading,
+        reason: 'a disposed view model is not written to any more',
+      );
+    },
+  );
+
+  testWidgets(
+    'a song section load that lands after the page is gone leaves the '
+    'disposed view model alone',
+    (tester) async {
+      final gate = Completer<Result<Iterable<Song>>>();
+      when(() => subsonic.getStarredSongs()).thenAnswer((_) => gate.future);
+
+      await pumpHome(tester, HomeContentOption.favoriteSongs);
+      final viewModel = tester
+          .element(find.byType(HomeSongList))
+          .read<HomeSongListViewModel>();
+      expect(viewModel.status, FetchStatus.loading);
+
+      await tester.pumpWidget(const SizedBox());
+      gate.complete(const Result.ok(<Song>[]));
       await tester.pump();
 
       expect(tester.takeException(), isNull);
