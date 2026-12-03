@@ -12,6 +12,9 @@ import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/local_library/folder_source_platform.dart';
+import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
+import 'package:crossonic/data/repositories/local_library/sync_library_writer.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/download_failure_cooldown.dart';
@@ -20,6 +23,7 @@ import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
+import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
@@ -31,7 +35,6 @@ import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/save_file.dart';
 import 'package:drift/drift.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart'
     show KeyValueStore;
@@ -264,21 +267,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           if (uri == null || uri.scheme != 'file') return null;
           return uri.toFilePath();
         };
+    final folderPicker = defaultFolderPicker(saf: _saf);
     _pickDirectory =
         pickDirectory ??
-        ({String? initialSafUri}) async {
-          if (kIsWeb) return null;
-          if (defaultTargetPlatform == TargetPlatform.android) {
-            return _saf.pickDirectory(initialUri: initialSafUri);
-          }
-          if (defaultTargetPlatform == TargetPlatform.iOS) {
-            final picked = await FileDownloader().uri.pickDirectory(
-              persistedUriPermission: true,
-            );
-            return picked?.toString();
-          }
-          return FilePicker.getDirectoryPath(dialogTitle: "Sync folder");
-        };
+        ({String? initialSafUri}) => folderPicker(initialFolder: initialSafUri);
     // a song starred while favorites download is enabled belongs in the
     // offline library too, and no page has to be open for that to happen
     _favorites.addListener(_onFavoritesChanged);
@@ -287,6 +279,68 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   String? _dir;
 
   bool get _isSafFolder => _dir != null && isSafTreeUri(_dir!);
+
+  /// Whether the sync folder is a plain filesystem folder the app reads and
+  /// rewrites into the card-4 layout. A SAF tree keeps its own flat naming.
+  bool get _isNativeFolder => !kIsWeb && _dir != null && !_isSafFolder;
+
+  /// Server song id -> folder-relative layout path (forward slashes), for the
+  /// files the mapping says are on disk in a native folder.
+  final Map<String, String> _layoutPaths = {};
+
+  /// The `local_songs` rows this app wrote as downloads (a non-null
+  /// [db.LocalSongsTableData.serverSongId]), keyed by that id. Only these rows
+  /// are the sync's to move or delete; a file the user put in the folder has
+  /// no such row and is never touched.
+  Future<Map<String, db.LocalSongsTableData>> _nativeRows() async {
+    final rows = await (_db.select(
+      _db.localSongsTable,
+    )..where((t) => t.serverSongId.isNotNull())).get();
+    return {for (final row in rows) row.serverSongId!: row};
+  }
+
+  /// Every file under the current folder, as paths relative to the root with
+  /// forward slashes.
+  Future<Set<String>> _nativeFilesOnDisk() async {
+    final dir = _dir;
+    if (dir == null) return const {};
+    final files = <String>{};
+    await for (final entity in Directory(
+      dir,
+    ).list(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      files.add(
+        path.relative(entity.path, from: dir).replaceAll(path.separator, '/'),
+      );
+    }
+    return files;
+  }
+
+  /// Reads the layout state from the mapping: a row whose file is on disk
+  /// becomes a layout path, a row whose file vanished is left out so the next
+  /// sync pass re-fetches it.
+  Future<void> _refreshNativeLayout() async {
+    _layoutPaths.clear();
+    final dir = _dir;
+    if (!_isNativeFolder || dir == null) return;
+    final rows = await _nativeRows();
+    final onDisk = await _nativeFilesOnDisk();
+    for (final entry in rows.entries) {
+      if (onDisk.contains(entry.value.path)) {
+        _layoutPaths[entry.key] = entry.value.path;
+      }
+    }
+  }
+
+  /// The metadata the sync cached for [id] in the `song` table, without a
+  /// server request, or null when the row is not cached.
+  Future<Song?> _cachedSong(String id) async {
+    final row = await _db.managers.songTable
+        .filter((f) => f.id(id))
+        .getSingleOrNull();
+    if (row == null) return null;
+    return songFromDbRow(row);
+  }
 
   Future<void> init() async {
     if (kIsWeb) return;
@@ -336,16 +390,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         Log.debug("failed to list SAF sync folder '$_dir': $e");
       }
     } else {
-      final dir = await Directory(_dir!).create(recursive: true);
-      _downloadStatus.addEntries(
-        await dir
-            .list()
-            .where((f) => library.contains(path.basename(f.path)))
-            .map(
-              (f) => MapEntry(path.basename(f.path), DownloadStatus.downloaded),
-            )
-            .toList(),
-      );
+      await reconcileNativeFolder(library);
     }
     for (final t
         in await _db.managers.downloadTask
@@ -436,6 +481,93 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     }
   }
 
+  /// Reconciles a native folder on startup: migrates the flat files an older
+  /// build left as `<songId>` into the layout, then marks every library id
+  /// whose layout file is on disk as downloaded. A flat file whose metadata is
+  /// not cached yet stays marked downloaded, so a client mid-download before
+  /// the upgrade is not re-fetched. The seam a test drives without the download
+  /// plugin [init] continues into.
+  @visibleForTesting
+  Future<void> reconcileNativeFolder(Iterable<String> library) async {
+    final dir = await Directory(_dir!).create(recursive: true);
+    final ids = library.toSet();
+    await SyncLibraryMigrator(
+      database: _db,
+      folder: FileSystemSyncFolder(_dir!),
+      resolveSong: _cachedSong,
+    ).migrate(ids);
+    await _refreshNativeLayout();
+    for (final id in ids) {
+      if (_layoutPaths.containsKey(id)) {
+        _downloadStatus[id] = DownloadStatus.downloaded;
+      }
+    }
+    _downloadStatus.addEntries(
+      await dir
+          .list()
+          .where(
+            (f) =>
+                ids.contains(path.basename(f.path)) &&
+                !_downloadStatus.containsKey(path.basename(f.path)),
+          )
+          .map(
+            (f) => MapEntry(path.basename(f.path), DownloadStatus.downloaded),
+          )
+          .toList(),
+    );
+  }
+
+  /// Reconciles the layout rows of a native folder against the offline
+  /// library, in both directions: a row whose file vanished loses the row so
+  /// the song is fetched again; a row whose song left the library (or whose
+  /// stored format is no longer the wanted one) loses its file and row, while
+  /// a format change leaves the id queued for a fresh fetch. Kept ids are
+  /// removed from [songIds]. Returns the ids whose download task record the
+  /// caller must forget. Ownership is the row, so a file the user put in the
+  /// folder (no row) is never touched.
+  @visibleForTesting
+  Future<List<String>> reconcileNativeLayout(
+    Set<String> songIds,
+    Map<String, String> formatById,
+  ) async {
+    final forgotten = <String>[];
+    final dir = _dir;
+    if (dir == null || _isSafFolder) return forgotten;
+    await _refreshNativeLayout();
+    for (final entry in (await _nativeRows()).entries) {
+      final id = entry.key;
+      final row = entry.value;
+      if (!_layoutPaths.containsKey(id)) {
+        await (_db.delete(
+          _db.localSongsTable,
+        )..where((t) => t.uuid.equals(row.uuid))).go();
+        _downloadStatus.remove(id);
+        forgotten.add(id);
+        Log.debug("dropped the mapping row for vanished song $id");
+        continue;
+      }
+      if (songIds.contains(id) && await _formatMatches(formatById[id], id)) {
+        songIds.remove(id);
+        _downloadStatus[id] = DownloadStatus.downloaded;
+        Log.trace("found downloaded file for song $id");
+        continue;
+      }
+      final file = File(path.join(dir, row.path));
+      if (file.existsSync()) await file.delete();
+      await (_db.delete(
+        _db.localSongsTable,
+      )..where((t) => t.uuid.equals(row.uuid))).go();
+      _downloadStatus.remove(id);
+      _layoutPaths.remove(id);
+      forgotten.add(id);
+      // a song still in the library (a format change) keeps its id in
+      // songIds, so the wanted format is fetched again; one that left the
+      // library is simply no longer enqueued
+      Log.debug("deleted downloaded file for song $id");
+    }
+    return forgotten;
+  }
+
   @override
   bool isDownloaded(String songId) =>
       _downloadStatus[songId] == DownloadStatus.downloaded;
@@ -458,7 +590,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   String? getPath(String songId) {
     if (kIsWeb || _dir == null || !isDownloaded(songId)) return null;
     if (_isSafFolder) return _safFileUris[songId];
-    return path.join(_dir!, songId);
+    final layout = _layoutPaths[songId];
+    if (layout != null) return path.join(_dir!, layout);
+    final flat = path.join(_dir!, songId);
+    return File(flat).existsSync() ? flat : null;
   }
 
   Timer? _updateDebounce;
@@ -531,8 +666,24 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       } else {
         final dir = await Directory(_dir!).create(recursive: true);
 
+        // the mapping rows the app wrote are the authority for the layout
+        // files; the task records of what it dropped are forgotten here, where
+        // the download plugin is available
+        final forgotten = await reconcileNativeLayout(songIds, formatById);
+        for (final id in forgotten) {
+          FileDownloader().database.deleteRecordWithId(id);
+        }
+
         for (final f in await dir.list().toList()) {
           final id = path.basename(f.path);
+          // the legacy flat names only: a directory is not a file this app
+          // wrote, and its contents are the layout's, not the transfer's
+          if (f is! File) continue;
+          // a song the mapping already holds is done: its flat file is the
+          // transfer this pass is looking at, and the layout write is about to
+          // delete it. Reading it as a file that left the library would drop
+          // the song's task record and re-download it.
+          if (_layoutPaths.containsKey(id)) continue;
           // a file the app did not write has no task record, and the folder may be
           // one the user already kept other files in: those are not the sync's to
           // delete, however the library changes
@@ -555,6 +706,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           _downloadStatus.remove(id);
           Log.debug("deleted downloaded file for song $id");
         }
+
+        // the layout map must not name the files the pass just deleted
+        await _refreshNativeLayout();
       }
 
       for (final id in songIds.toList()) {
@@ -788,9 +942,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       // already hold their own files, which are none of the sync's business
       final owned = {...await offlineSongIds(), ..._downloadStatus.keys};
       if (!oldIsSaf && !targetIsSaf) {
+        // the layout files are nested, so they move by their mapping row's
+        // relative path; only rows (files this app wrote) ever move
+        final layoutCounts = await _moveLayoutFiles(old, activeDir);
+        Log.debug(
+          "moved ${layoutCounts.moved} layout files to '$activeDir', ${layoutCounts.failed} left behind",
+        );
         final counts = await moveSyncLibraryFiles(old, activeDir, owned);
         Log.debug(
-          "moved ${counts.moved} synced files to '$activeDir', ${counts.failed} left behind",
+          "moved ${counts.moved} flat synced files to '$activeDir', ${counts.failed} left behind",
         );
       } else {
         final counts = await _moveBetweenSafAndLocal(
@@ -816,6 +976,43 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     notifyListeners();
     _syncPass();
     return const Result.ok(null);
+  }
+
+  /// Moves the native layout files to [to] by their mapping row's relative
+  /// path. Only rows move, never an arbitrary file: a folder the user picked
+  /// may already hold their own music. A copy-then-delete handles a folder on
+  /// another filesystem; a file that cannot move is counted as failed and left
+  /// for the sync pass to re-fetch.
+  Future<({int moved, int failed})> _moveLayoutFiles(
+    String from,
+    String to,
+  ) async {
+    var moved = 0;
+    var failed = 0;
+    if (path.equals(from, to) || !Directory(from).existsSync()) {
+      return (moved: 0, failed: 0);
+    }
+    for (final row in (await _nativeRows()).values) {
+      final source = File(path.join(from, path.joinAll(row.path.split('/'))));
+      if (!source.existsSync()) continue;
+      final destination = File(
+        path.join(to, path.joinAll(row.path.split('/'))),
+      );
+      try {
+        await destination.parent.create(recursive: true);
+        await source.copy(destination.path);
+        await source.delete();
+        // the map follows the file: the relative path is the same under the
+        // new root, so no directory walk is needed here
+        final id = row.serverSongId;
+        if (id != null) _layoutPaths[id] = row.path;
+        moved++;
+      } on Exception catch (e) {
+        Log.debug("failed to move layout file '${row.path}': $e");
+        failed++;
+      }
+    }
+    return (moved: moved, failed: failed);
   }
 
   Future<({int moved, int failed})> _moveBetweenSafAndLocal({
@@ -1251,6 +1448,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
             !_safFileUris.containsKey(status.task.taskId)) {
           unawaited(_refreshSafUri(status.task.taskId));
         }
+        if (_isNativeFolder) {
+          unawaited(_finalizeNativeDownload(status.task.taskId));
+        }
       case TaskStatus.notFound || TaskStatus.failed || TaskStatus.canceled:
         // a deliberate cancel (the song left the library) is not a failure;
         // only a transfer the server refused keeps the song out of the queue
@@ -1300,6 +1500,38 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     } catch (_) {}
   }
 
+  /// Rewrites a completed native transfer into the card-4 layout with tags,
+  /// then drops the flat transfer file. A song whose metadata is not cached
+  /// (or a file that never landed) is left exactly as it is: the next scan or
+  /// the startup migration picks it up with the metadata it has.
+  Future<void> _finalizeNativeDownload(String id) async {
+    final dir = _dir;
+    if (dir == null) return;
+    try {
+      final flat = File(path.join(dir, id));
+      if (!await flat.exists()) return;
+      final song = await _cachedSong(id);
+      if (song == null) return;
+      final target = syncFolderTargetFor(dir);
+      if (target == null) return;
+      final written = await SyncLibraryWriter(
+        database: _db,
+        folder: target,
+      ).writeSong(song, flat, extension: detectAudioExtension(flat));
+      if (await flat.exists()) await flat.delete();
+      _layoutPaths[id] = written.relativePath;
+      Log.debug(
+        "moved the downloaded song $id into the layout at '${written.relativePath}'",
+      );
+    } catch (e, st) {
+      // the flat file stays where the transfer put it: a migration at the
+      // next start retries the same write with the cached metadata. The write
+      // is fire-and-forget from the transfer callback, so nothing may escape
+      // here — a closed database (a test, a logout racing the write) included.
+      Log.debug("could not write the layout file for $id", e: e, st: st);
+    }
+  }
+
   void _deletePartialFile(String taskId, {Task? task}) {
     if (_dir == null) return;
     if (_isSafFolder) {
@@ -1344,6 +1576,19 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         if (file.existsSync()) {
           await file.delete();
         }
+        // the layout is where a native folder actually stores the song; drop
+        // the file and its mapping row so nothing points at the deleted bytes
+        final layoutRow = (await _nativeRows())[song.id];
+        if (layoutRow != null) {
+          final layoutFile = File(path.join(_dir!, layoutRow.path));
+          if (layoutFile.existsSync()) {
+            await layoutFile.delete();
+          }
+          await (_db.delete(
+            _db.localSongsTable,
+          )..where((t) => t.uuid.equals(layoutRow.uuid))).go();
+        }
+        _layoutPaths.remove(song.id);
       }
       _downloadStatus.remove(song.id);
       notifyListeners();
@@ -1412,10 +1657,28 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         } else {
           // the user picked this folder: the app deletes the files it wrote
           // there (named by song id), never the folder it does not own
+          await _refreshNativeLayout();
+          final rows = await _nativeRows();
           for (final id in library) {
+            final layout = _layoutPaths[id];
+            if (layout != null) {
+              final layoutFile = File(path.join(_dir!, layout));
+              if (layoutFile.existsSync()) {
+                unawaited(layoutFile.delete());
+              }
+              _layoutPaths.remove(id);
+            }
             final file = File(path.join(_dir!, id));
             if (file.existsSync()) {
               unawaited(file.delete());
+            }
+            final row = rows[id];
+            if (row != null) {
+              unawaited(
+                (_db.delete(
+                  _db.localSongsTable,
+                )..where((t) => t.uuid.equals(row.uuid))).go(),
+              );
             }
           }
         }
