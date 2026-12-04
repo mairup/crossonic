@@ -115,4 +115,17 @@ void main() {
       verifyNever(() => auth.connectionFor("srvB"));
     },
   );
+
+  test('a local-library song yields no download URL', () async {
+    final downloader = makeDownloader();
+    await downloader.setSyncQuality(SyncQuality.best);
+
+    final uri = await downloader.downloadUriFor(
+      scopeId(AuthRepository.localServerId, "abc"),
+    );
+
+    expect(uri, isNull);
+    verifyNever(() => auth.connectionFor(any()));
+    verifyNever(() => repo.getSong(any()));
+  });
 }

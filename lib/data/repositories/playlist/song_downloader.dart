@@ -283,6 +283,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// created after this object.
   CoverBytesLoader? coverBytes;
 
+  /// Notifies the local library index when synced layout files/rows change
+  /// outside of a scan, so its cached path map stays up to date.
+  Future<void> Function()? onLayoutChanged;
+
   bool get _isSafFolder => _dir != null && isSafTreeUri(_dir!);
 
   /// Whether the sync folder is a plain filesystem folder the app reads and
@@ -557,7 +561,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         Log.trace("found downloaded file for song $id");
         continue;
       }
-      final file = File(path.join(dir, row.path));
+      final file = File(path.join(dir, path.joinAll(row.path.split('/'))));
       if (file.existsSync()) await file.delete();
       await (_db.delete(
         _db.localSongsTable,
@@ -601,7 +605,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (kIsWeb || _dir == null || !isDownloaded(songId)) return null;
     if (_isSafFolder) return _safFileUris[songId];
     final layout = _layoutPaths[songId];
-    if (layout != null) return path.join(_dir!, layout);
+    if (layout != null) {
+      return path.join(_dir!, path.joinAll(layout.split('/')));
+    }
     final flat = path.join(_dir!, _flatName(songId));
     return File(flat).existsSync() ? flat : null;
   }
@@ -652,6 +658,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   }
 
   Future<void> _update() async {
+    var changed = false;
     try {
       Log.debug("updating download status of songs in the offline library");
       final songIds = await offlineSongIds();
@@ -691,15 +698,20 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           if (songIds.contains(id) &&
               await _formatMatches(formatById[id], id)) {
             songIds.remove(id);
+            if (_safFileUris[id] != docUri ||
+                _downloadStatus[id] != DownloadStatus.downloaded) {
+              changed = true;
+            }
             _safFileUris[id] = docUri;
             _downloadStatus[id] = DownloadStatus.downloaded;
             Log.trace("found downloaded file for song $id");
             continue;
           }
           await _saf.deleteDocument(docUri);
-          _safFileUris.remove(id);
+          final hadUri = _safFileUris.remove(id) != null;
           FileDownloader().database.deleteRecordWithId(id);
-          _downloadStatus.remove(id);
+          final hadStatus = _downloadStatus.remove(id) != null;
+          if (hadUri || hadStatus) changed = true;
           Log.debug("deleted downloaded file for song $id");
         }
       } else {
@@ -711,6 +723,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         final forgotten = await reconcileNativeLayout(songIds, formatById);
         for (final id in forgotten) {
           FileDownloader().database.deleteRecordWithId(id);
+        }
+        if (forgotten.isNotEmpty) {
+          changed = true;
+          await onLayoutChanged?.call();
         }
 
         for (final f in await dir.list().toList()) {
@@ -733,6 +749,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           if (songIds.contains(id) &&
               await _formatMatches(formatById[id], id)) {
             songIds.remove(id);
+            if (_downloadStatus[id] != DownloadStatus.downloaded) {
+              changed = true;
+            }
             _downloadStatus[id] = DownloadStatus.downloaded;
             Log.trace("found downloaded file for song $id");
             continue;
@@ -742,7 +761,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           // in songIds, so the wanted format is fetched again
           File(f.path).delete();
           FileDownloader().database.deleteRecordWithId(id);
-          _downloadStatus.remove(id);
+          if (_downloadStatus.remove(id) != null) changed = true;
           Log.debug("deleted downloaded file for song $id");
         }
 
@@ -755,7 +774,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         if (record != null) {
           if (record.status.isFinalState) {
             await FileDownloader().database.deleteRecordWithId(id);
-            _downloadStatus.remove(id);
+            if (_downloadStatus.remove(id) != null) changed = true;
           } else {
             songIds.remove(id);
           }
@@ -778,7 +797,13 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           // cooldown expires and the next update() retries it
           continue;
         }
-        final uri = await downloadUriFor(id);
+        final Uri? uri;
+        try {
+          uri = await downloadUriFor(id);
+        } on Object catch (e, st) {
+          Log.debug("can't build download uri for song $id", e: e, st: st);
+          continue;
+        }
         // a song whose metadata can't be resolved this round is skipped;
         // the next update() retries it
         if (uri == null) {
@@ -789,13 +814,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       }
 
       final result = await FileDownloader().enqueueAll(tasks);
-      _downloadStatus.addEntries(
+      for (final i in taskIds.indexed) {
         // taskIds is built alongside tasks, so the enqueue result indexes line
         // up with the ids; indexing songIds would shift after a skipped song.
-        taskIds.indexed
-            .where((i) => result[i.$1] && !_downloadStatus.containsKey(i.$2))
-            .map((i) => MapEntry(i.$2, DownloadStatus.enqueued)),
-      );
+        if (result[i.$1] && !_downloadStatus.containsKey(i.$2)) {
+          _downloadStatus[i.$2] = DownloadStatus.enqueued;
+          changed = true;
+        }
+      }
+      if (changed) notifyListeners();
     } finally {
       _runningUpdate = null;
     }
@@ -1068,10 +1095,45 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       if (!fromIsSaf && toIsSaf) {
         if (!Directory(from).existsSync()) return (moved: 0, failed: 0);
         final existing = await _saf.listChildren(to);
+        for (final row in (await _nativeRows()).values) {
+          final id = row.serverSongId;
+          if (id == null || !owned.contains(id)) continue;
+          final source = File(
+            path.join(from, path.joinAll(row.path.split('/'))),
+          );
+          if (!source.existsSync()) continue;
+          try {
+            final flat = _flatName(id);
+            final destUri = await _saf.copyFileToTree(
+              sourcePath: source.path,
+              treeUri: to,
+              displayName: flat,
+              existingDocUri: existing[flat],
+            );
+            newSafUris[id] = destUri;
+            await (_db.delete(
+              _db.localSongsTable,
+            )..where((t) => t.uuid.equals(row.uuid))).go();
+            _layoutPaths.remove(id);
+            try {
+              source.deleteSync();
+            } on Exception catch (_) {}
+            moved++;
+          } on Exception catch (_) {
+            _downloadStatus.remove(id);
+            failed++;
+          }
+        }
         for (final entry in Directory(from).listSync()) {
           if (entry is! File) continue;
           final id = songIdFromFlatFilename(path.basename(entry.path));
           if (!owned.contains(id)) continue;
+          if (newSafUris.containsKey(id)) {
+            try {
+              entry.deleteSync();
+            } on Exception catch (_) {}
+            continue;
+          }
           try {
             final destUri = await _saf.copyFileToTree(
               sourcePath: entry.path,
@@ -1183,9 +1245,14 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (_customFolder != null) {
       await _cancelGroup();
       final keep = await offlineSongIds();
-      final pruneIds = _downloadStatus.keys
-          .where((id) => !keep.contains(id))
-          .toList();
+      final layoutRows = (!_isSafFolder && _dir != null)
+          ? await _nativeRows()
+          : const <String, db.LocalSongsTableData>{};
+      final pruneIds = <String>{
+        ..._downloadStatus.keys.where((id) => !keep.contains(id)),
+        ...layoutRows.keys.where((id) => !keep.contains(id)),
+      };
+      var dbChanged = false;
       if (pruneIds.isNotEmpty) {
         if (_isSafFolder) {
           try {
@@ -1208,6 +1275,24 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           }
         } else if (_dir != null) {
           for (final id in pruneIds) {
+            final layoutRel = _layoutPaths.remove(id) ?? layoutRows[id]?.path;
+            if (layoutRel != null) {
+              final layoutFile = File(
+                path.join(_dir!, path.joinAll(layoutRel.split('/'))),
+              );
+              if (layoutFile.existsSync()) {
+                try {
+                  layoutFile.deleteSync();
+                } on Exception catch (_) {}
+              }
+            }
+            final row = layoutRows[id];
+            if (row != null) {
+              await (_db.delete(
+                _db.localSongsTable,
+              )..where((t) => t.uuid.equals(row.uuid))).go();
+              dbChanged = true;
+            }
             final file = File(path.join(_dir!, _flatName(id)));
             if (file.existsSync()) {
               try {
@@ -1215,6 +1300,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
               } on Exception catch (_) {}
             }
             _downloadStatus.remove(id);
+          }
+          if (dbChanged) {
+            await onLayoutChanged?.call();
           }
         }
       }
@@ -1378,15 +1466,21 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       songIds.addAll(await _artistSongIds(artistIds));
     }
 
-    if (!_downloadFavorites) return songIds;
+    if (_downloadFavorites) {
+      songIds.addAll(
+        (await (_db.selectOnly(_db.favoritesTable)
+                  ..addColumns([_db.favoritesTable.id])
+                  ..where(
+                    _db.favoritesTable.type.equals(FavoriteType.song.name),
+                  ))
+                .map((row) => row.read(_db.favoritesTable.id))
+                .get())
+            .nonNulls,
+      );
+    }
 
-    songIds.addAll(
-      (await (_db.selectOnly(_db.favoritesTable)
-                ..addColumns([_db.favoritesTable.id])
-                ..where(_db.favoritesTable.type.equals(FavoriteType.song.name)))
-              .map((row) => row.read(_db.favoritesTable.id))
-              .get())
-          .nonNulls,
+    songIds.removeWhere(
+      (id) => scopeServerId(id) == AuthRepository.localServerId,
     );
     return songIds;
   }
@@ -1545,7 +1639,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// the startup migration picks it up with the metadata it has.
   Future<void> _finalizeNativeDownload(String id) async {
     final dir = _dir;
-    if (dir == null) return;
+    if (dir == null || _isSafFolder) return;
     try {
       final flat = File(path.join(dir, _flatName(id)));
       if (!await flat.exists()) return;
@@ -1558,8 +1652,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         folder: target,
         coverBytes: coverBytes,
       ).writeSong(song, flat, extension: detectAudioExtension(flat));
-      if (await flat.exists()) await flat.delete();
+      if (_dir != dir) return;
       _layoutPaths[id] = written.relativePath;
+      if (await flat.exists()) await flat.delete();
+      await onLayoutChanged?.call();
+      notifyListeners();
       Log.debug(
         "moved the downloaded song $id into the layout at '${written.relativePath}'",
       );
@@ -1620,13 +1717,16 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         // the file and its mapping row so nothing points at the deleted bytes
         final layoutRow = (await _nativeRows())[song.id];
         if (layoutRow != null) {
-          final layoutFile = File(path.join(_dir!, layoutRow.path));
+          final layoutFile = File(
+            path.join(_dir!, path.joinAll(layoutRow.path.split('/'))),
+          );
           if (layoutFile.existsSync()) {
             await layoutFile.delete();
           }
           await (_db.delete(
             _db.localSongsTable,
           )..where((t) => t.uuid.equals(layoutRow.uuid))).go();
+          await onLayoutChanged?.call();
         }
         _layoutPaths.remove(song.id);
       }
@@ -1702,7 +1802,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           for (final id in library) {
             final layout = _layoutPaths[id];
             if (layout != null) {
-              final layoutFile = File(path.join(_dir!, layout));
+              final layoutFile = File(
+                path.join(_dir!, path.joinAll(layout.split('/'))),
+              );
               if (layoutFile.existsSync()) {
                 unawaited(layoutFile.delete());
               }
@@ -1765,6 +1867,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// with no metadata round-trip. Returns null when the song metadata can't be
   /// resolved from the server.
   Future<Uri?> downloadUriFor(String id, {DownloadChoice? choice}) async {
+    if (scopeServerId(id) == AuthRepository.localServerId) return null;
     if (choice != null) {
       return _downloadUri(id, choice.mode, choice.params);
     }
@@ -1886,7 +1989,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       final tempDir = await getTemporaryDirectory();
       tempPath = path.join(
         tempDir.path,
-        "crossonic-save-${song.id}-${DateTime.now().microsecondsSinceEpoch}",
+        "crossonic-save-${safeFlatFilename(song.id)}-${DateTime.now().microsecondsSinceEpoch}",
       );
       final response = await _client.send(http.Request("GET", uri));
       if (response.statusCode != 200) {

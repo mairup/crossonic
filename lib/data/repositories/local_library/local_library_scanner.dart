@@ -228,7 +228,10 @@ class LocalLibraryScanner {
   Future<ScanReport> scan({
     List<LocalTreeEntry>? entries,
     List<LocalTreeEntry>? folderImages,
+    DateTime? listingStartedAt,
   }) async {
+    final startedAt =
+        listingStartedAt ?? (entries == null ? DateTime.now() : null);
     // a resume fingerprints the same listing the scan would walk, so a
     // changed folder costs one walk instead of two
     final listing = entries ?? await _source.list();
@@ -497,8 +500,15 @@ class LocalLibraryScanner {
 
     await flushBatch();
 
-    final stale = existingByPath.keys
-        .where((path) => !seenPaths.contains(path))
+    final stale = existingByPath.entries
+        .where(
+          (entry) =>
+              !seenPaths.contains(entry.key) &&
+              (startedAt == null ||
+                  entry.value.scannedAt.microsecondsSinceEpoch <=
+                      startedAt.microsecondsSinceEpoch),
+        )
+        .map((entry) => entry.key)
         .toList();
     if (stale.isNotEmpty) {
       for (var i = 0; i < stale.length; i += _deleteChunkSize) {

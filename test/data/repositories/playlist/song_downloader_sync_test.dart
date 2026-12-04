@@ -6,9 +6,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -17,9 +21,11 @@ import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/data/services/database/converters/artist_ref_list_converter.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -33,37 +39,97 @@ class MockSubsonicAuth extends Mock implements SubsonicAuth {}
 
 class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
+class _DelegatingStorage implements PersistentStorage {
+  late PersistentStorage delegate;
+
+  @override
+  Future<void> initialize() => delegate.initialize();
+
+  @override
+  Future<void> storeTaskRecord(TaskRecord record) =>
+      delegate.storeTaskRecord(record);
+
+  @override
+  Future<TaskRecord?> retrieveTaskRecord(String taskId) =>
+      delegate.retrieveTaskRecord(taskId);
+
+  @override
+  Future<List<TaskRecord>> retrieveAllTaskRecords() =>
+      delegate.retrieveAllTaskRecords();
+
+  @override
+  Future<void> removeTaskRecord(String? taskId) =>
+      delegate.removeTaskRecord(taskId);
+
+  @override
+  Future<void> storePausedTask(Task task) => delegate.storePausedTask(task);
+
+  @override
+  Future<Task?> retrievePausedTask(String taskId) =>
+      delegate.retrievePausedTask(taskId);
+
+  @override
+  Future<List<Task>> retrieveAllPausedTasks() =>
+      delegate.retrieveAllPausedTasks();
+
+  @override
+  Future<void> removePausedTask(String? taskId) =>
+      delegate.removePausedTask(taskId);
+
+  @override
+  Future<void> storeResumeData(ResumeData resumeData) =>
+      delegate.storeResumeData(resumeData);
+
+  @override
+  Future<ResumeData?> retrieveResumeData(String taskId) =>
+      delegate.retrieveResumeData(taskId);
+
+  @override
+  Future<List<ResumeData>> retrieveAllResumeData() =>
+      delegate.retrieveAllResumeData();
+
+  @override
+  Future<void> removeResumeData(String? taskId) =>
+      delegate.removeResumeData(taskId);
+
+  @override
+  Future<(String, int)> get storedDatabaseVersion =>
+      delegate.storedDatabaseVersion;
+
+  @override
+  (String, int) get currentDatabaseVersion => delegate.currentDatabaseVersion;
+}
+
 Song makeSong(
   String id, {
   String? contentType,
   int? bitRate,
   String title = 'test',
   String displayArtist = '',
-}) =>
-    Song(
-      id: id,
-      coverId: '',
-      title: title,
-      displayArtist: displayArtist,
-      artists: [],
-      album: null,
-      genres: [],
-      duration: null,
-      bpm: null,
-      trackNr: null,
-      discNr: null,
-      trackGain: null,
-      albumGain: null,
-      fallbackGain: null,
-      originalDate: null,
-      releaseDate: null,
-      contentType: contentType,
-      sampleRate: null,
-      bitDepth: null,
-      bitRate: bitRate,
-      size: null,
-      suffix: null,
-    );
+}) => Song(
+  id: id,
+  coverId: '',
+  title: title,
+  displayArtist: displayArtist,
+  artists: [],
+  album: null,
+  genres: [],
+  duration: null,
+  bpm: null,
+  trackNr: null,
+  discNr: null,
+  trackGain: null,
+  albumGain: null,
+  fallbackGain: null,
+  originalDate: null,
+  releaseDate: null,
+  contentType: contentType,
+  sampleRate: null,
+  bitDepth: null,
+  bitRate: bitRate,
+  size: null,
+  suffix: null,
+);
 
 void main() {
   // The state API a native surface subscribes to: the global favorites sync
@@ -72,7 +138,10 @@ void main() {
   // the next update enqueues, so the settings display cannot show a library
   // the downloader does not act on.
 
+  final storageDelegate = _DelegatingStorage();
+
   setUpAll(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
     registerFallbackValue(MockSubsonicAuth());
     registerFallbackValue(
       Connection(
@@ -93,10 +162,11 @@ void main() {
 
   setUp(() {
     database = db.Database(NativeDatabase.memory());
+    storageDelegate.delegate = DownloaderStorage(db: database);
+    keyValue = KeyValueRepository(database: database);
     auth = MockAuthRepository();
     subsonic = MockSubsonicService();
     repo = MockSubsonicRepository();
-    keyValue = KeyValueRepository(database: database);
     favorites = MockFavoritesRepository();
     when(() => auth.con).thenReturn(
       Connection(
@@ -105,9 +175,8 @@ void main() {
         supportsPost: false,
       ),
     );
-    when(
-      () => repo.getStarredSongs(),
-    ).thenAnswer((_) async => const Result.ok(<Song>[]));
+    when(() => repo.getStarredSongs())
+        .thenAnswer((_) async => const Result.ok(<Song>[]));
     // generateQuery passes the requested parameters through unchanged
     when(
       () => subsonic.generateQuery(
@@ -127,6 +196,7 @@ void main() {
   SongDownloader makeDownloader({
     FavoritesRepository? favoritesRepository,
     Future<bool> Function(DownloadTask)? enqueue,
+    Future<String> Function()? defaultDir,
   }) => SongDownloader(
     db: database,
     auth: auth,
@@ -135,6 +205,13 @@ void main() {
     keyValue: keyValue,
     favorites: favoritesRepository ?? favorites,
     enqueue: enqueue,
+    defaultDir: defaultDir,
+    taskLocation: defaultDir != null
+        ? () async => (
+            base: BaseDirectory.applicationSupport,
+            directory: 'downloaded_songs',
+          )
+        : null,
   );
 
   Future<void> addSong(String id) => database.managers.songTable.create(
@@ -161,13 +238,12 @@ void main() {
 
   /// The task the platform reports for a song: the task id is the song id,
   /// as the sync builds it.
-  DownloadTask taskFor(String id) =>
-      DownloadTask(
-        group: "song_download",
-        url: "http://music.example:4533/rest/download?id=$id",
-        filename: id,
-        taskId: id,
-      );
+  DownloadTask taskFor(String id) => DownloadTask(
+    group: "song_download",
+    url: "http://music.example:4533/rest/download?id=$id",
+    filename: id,
+    taskId: id,
+  );
 
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
@@ -178,7 +254,10 @@ void main() {
     await settle();
   }
 
-  Future<void> unstar(FavoritesRepository favoritesRepository, String id) async {
+  Future<void> unstar(
+    FavoritesRepository favoritesRepository,
+    String id,
+  ) async {
     favoritesRepository.update(FavoriteType.song, id, null);
     await settle();
   }
@@ -214,7 +293,9 @@ void main() {
         subsonic: subsonic,
         database: database,
       );
-      final downloader = makeDownloader(favoritesRepository: favoritesRepository);
+      final downloader = makeDownloader(
+        favoritesRepository: favoritesRepository,
+      );
       await addSong("fav1");
       await addSong("fav2");
       await star(favoritesRepository, "fav1");
@@ -238,7 +319,9 @@ void main() {
         subsonic: subsonic,
         database: database,
       );
-      final downloader = makeDownloader(favoritesRepository: favoritesRepository);
+      final downloader = makeDownloader(
+        favoritesRepository: favoritesRepository,
+      );
       await addSong("fav1");
       await star(favoritesRepository, "fav1");
       await downloader.setFavoritesDownload(true);
@@ -264,7 +347,9 @@ void main() {
         subsonic: subsonic,
         database: database,
       );
-      final downloader = makeDownloader(favoritesRepository: favoritesRepository);
+      final downloader = makeDownloader(
+        favoritesRepository: favoritesRepository,
+      );
       await addSong("fav1");
       await addSong("fav2");
       await star(favoritesRepository, "fav1");
@@ -291,8 +376,9 @@ void main() {
 
     test('a failed enqueue leaves no library', () async {
       when(() => repo.getSong('mp31')).thenAnswer(
-        (_) async =>
-            Result.ok(makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192)),
+        (_) async => Result.ok(
+          makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+        ),
       );
       final downloader = makeDownloader(enqueue: (task) async => false);
 
@@ -305,22 +391,25 @@ void main() {
       expect(progress.total, 0);
     });
 
-    test('a status entry for a song that left the library is not counted', () async {
-      final downloader = enqueueing();
-      await downloader.toggleDownload(
-        makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
-      );
+    test(
+      'a status entry for a song that left the library is not counted',
+      () async {
+        final downloader = enqueueing();
+        await downloader.toggleDownload(
+          makeSong('mp31', contentType: 'audio/mpeg', bitRate: 192),
+        );
 
-      // the row is the library membership; deleting it leaves the status map
-      // holding an entry the next update prunes
-      await database.managers.songDownloadTable
-          .filter((f) => f.songId('mp31'))
-          .delete();
+        // the row is the library membership; deleting it leaves the status map
+        // holding an entry the next update prunes
+        await database.managers.songDownloadTable
+            .filter((f) => f.songId('mp31'))
+            .delete();
 
-      final progress = await downloader.syncProgress();
-      expect(progress.total, 0);
-      expect(progress.queued, 0);
-    });
+        final progress = await downloader.syncProgress();
+        expect(progress.total, 0);
+        expect(progress.queued, 0);
+      },
+    );
 
     test('a paused task counts as paused, and running clears it', () async {
       final downloader = enqueueing();
@@ -477,31 +566,33 @@ void main() {
       expect(rows.single.type, SyncCollectionType.album.name);
     });
 
-    test('a recorded request loads back on restart, an unknown type does not',
-        () async {
-      final downloader = collectionDownloader();
-      await downloader.setCollectionSync(SyncCollectionType.album, 'alb1');
+    test(
+      'a recorded request loads back on restart, an unknown type does not',
+      () async {
+        final downloader = collectionDownloader();
+        await downloader.setCollectionSync(SyncCollectionType.album, 'alb1');
 
-      final rows = await database.managers.collectionDownloadTable.get();
-      final restarted = collectionDownloader();
-      restarted.loadSyncedCollections([
-        ...rows,
-        db.CollectionDownloadTableData(
-          id: 'pl1',
-          added: DateTime.now(),
-          type: 'playlist',
-        ),
-      ]);
+        final rows = await database.managers.collectionDownloadTable.get();
+        final restarted = collectionDownloader();
+        restarted.loadSyncedCollections([
+          ...rows,
+          db.CollectionDownloadTableData(
+            id: 'pl1',
+            added: DateTime.now(),
+            type: 'playlist',
+          ),
+        ]);
 
-      expect(
-        restarted.isCollectionSynced(SyncCollectionType.album, 'alb1'),
-        isTrue,
-      );
-      expect(
-        restarted.isCollectionSynced(SyncCollectionType.artist, 'pl1'),
-        isFalse,
-      );
-    });
+        expect(
+          restarted.isCollectionSynced(SyncCollectionType.album, 'alb1'),
+          isTrue,
+        );
+        expect(
+          restarted.isCollectionSynced(SyncCollectionType.artist, 'pl1'),
+          isFalse,
+        );
+      },
+    );
 
     test('an artist sync matches the songs that name the artist', () async {
       await addCollectionSong(
@@ -591,5 +682,102 @@ void main() {
 
     expect(changes, 1);
     expect(downloader.downloadFavorites, isTrue);
+  });
+
+  test('offlineSongIds excludes local:<uuid> songs even when starred with downloadFavorites enabled', () async {
+    final favoritesRepository = FavoritesRepository(
+      auth: auth,
+      subsonic: subsonic,
+      database: database,
+    );
+    final downloader = makeDownloader(favoritesRepository: favoritesRepository);
+    await addSong('srv1:s1');
+    await addSong('local:local-uuid-1');
+    await star(favoritesRepository, 'srv1:s1');
+    await star(favoritesRepository, 'local:local-uuid-1');
+    await downloader.setFavoritesDownload(true);
+
+    final ids = await downloader.offlineSongIds();
+    expect(ids, {'srv1:s1'});
+  });
+
+  test('updateNow skips a song whose downloadUriFor throws without aborting other valid songs', () async {
+    final temp = Directory.systemTemp.createTempSync('sync-batch-test');
+    addTearDown(() => temp.deleteSync(recursive: true));
+
+    final enqueuedTaskIds = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+          (call) async => ['wifi'],
+        );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('com.bbflight.background_downloader'),
+          (call) async {
+            if (call.method == 'enqueueAll') {
+              final args = call.arguments as List<dynamic>;
+              final list = jsonDecode(args[0] as String) as List<dynamic>;
+              for (final item in list) {
+                enqueuedTaskIds.add(
+                  (item as Map<String, dynamic>)['taskId'] as String,
+                );
+              }
+              return List<bool>.filled(list.length, true);
+            }
+            if (call.method == 'cancelTasksWithIds') {
+              return true;
+            }
+            return null;
+          },
+        );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('com.bbflight.background_downloader'),
+            null,
+          );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+            null,
+          );
+    });
+
+    FileDownloader(persistentStorage: storageDelegate);
+
+    when(() => auth.connectionFor('srvGone'))
+        .thenThrow(UnauthenticatedException());
+    when(() => auth.connectionFor('srvOk')).thenReturn(
+      Connection(
+        baseUri: Uri.parse('http://ok.example:4533'),
+        auth: MockSubsonicAuth(),
+        supportsPost: false,
+      ),
+    );
+    when(() => repo.getSong('srvGone:s1')).thenAnswer(
+      (_) async => Result.ok(
+        makeSong('srvGone:s1', contentType: 'audio/mpeg', bitRate: 192),
+      ),
+    );
+    when(() => repo.getSong('srvOk:s2')).thenAnswer(
+      (_) async => Result.ok(
+        makeSong('srvOk:s2', contentType: 'audio/mpeg', bitRate: 192),
+      ),
+    );
+
+    await database.managers.songDownloadTable.create(
+      (o) => o(songId: 'srvGone:s1', added: DateTime.now()),
+    );
+    await database.managers.songDownloadTable.create(
+      (o) => o(songId: 'srvOk:s2', added: DateTime.now()),
+    );
+
+    final downloader = makeDownloader(defaultDir: () async => temp.path);
+    await downloader.resolveSyncFolder();
+    await downloader.updateNow();
+
+    expect(enqueuedTaskIds, ['srvOk:s2']);
+    expect(downloader.getStatus('srvOk:s2'), DownloadStatus.enqueued);
   });
 }

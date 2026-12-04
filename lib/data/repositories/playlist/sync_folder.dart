@@ -3,11 +3,12 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
 import 'dart:io';
 
+import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:path/path.dart' as path;
@@ -50,9 +51,7 @@ Future<Result<String>> validateSyncFolder(
   try {
     Directory(dir).createSync(recursive: true);
   } on Exception catch (e) {
-    return Result.error(
-      AppException("Cannot create '$dir': ${e.toString()}"),
-    );
+    return Result.error(AppException("Cannot create '$dir': ${e.toString()}"));
   }
   final probe = File(path.join(dir, ".crossonic-write-probe"));
   try {
@@ -95,8 +94,9 @@ Future<({int moved, int failed})> moveSyncLibraryFiles(
   for (final entry in Directory(from).listSync()) {
     if (entry is! File) continue;
     final name = path.basename(entry.path);
+    final id = songIdFromFlatFilename(name);
     // not a file the app wrote: the folder is the user's, not the library's
-    if (!library.contains(name)) continue;
+    if (!library.contains(id) && !library.contains(name)) continue;
     final target = path.join(to, name);
     try {
       entry.renameSync(target);

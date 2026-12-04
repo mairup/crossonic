@@ -93,13 +93,20 @@ class LocalLibrarySource implements LocalSongSource {
     try {
       final source = treeSourceFor(folder);
       if (source == null) return const ScanReport();
+      final listingStartedAt = DateTime.now();
       final entries = await source.list();
       final folderImages = await _safeListFolderImages(source);
       final fingerprint = LocalLibraryScanner.fingerprintOf(
         entries,
         folderImages: folderImages,
       );
-      return await _scanWith(source, entries, folderImages, fingerprint);
+      return await _scanWith(
+        source,
+        entries,
+        folderImages,
+        fingerprint,
+        listingStartedAt: listingStartedAt,
+      );
     } finally {
       _activeScan = null;
     }
@@ -120,6 +127,7 @@ class LocalLibrarySource implements LocalSongSource {
     }
     final source = treeSourceFor(folder);
     if (source == null) return false;
+    final listingStartedAt = DateTime.now();
     final entries = await source.list();
     final folderImages = await _safeListFolderImages(source);
     final fingerprint = LocalLibraryScanner.fingerprintOf(
@@ -134,7 +142,13 @@ class LocalLibrarySource implements LocalSongSource {
       await raced;
       return false;
     }
-    final future = _runScanWith(source, entries, folderImages, fingerprint);
+    final future = _runScanWith(
+      source,
+      entries,
+      folderImages,
+      fingerprint,
+      listingStartedAt: listingStartedAt,
+    );
     _activeScan = future;
     await future;
     return true;
@@ -144,10 +158,17 @@ class LocalLibrarySource implements LocalSongSource {
     LocalTreeSource source,
     List<LocalTreeEntry> entries,
     List<LocalTreeEntry> folderImages,
-    String fingerprint,
-  ) async {
+    String fingerprint, {
+    required DateTime listingStartedAt,
+  }) async {
     try {
-      return await _scanWith(source, entries, folderImages, fingerprint);
+      return await _scanWith(
+        source,
+        entries,
+        folderImages,
+        fingerprint,
+        listingStartedAt: listingStartedAt,
+      );
     } finally {
       _activeScan = null;
     }
@@ -157,16 +178,22 @@ class LocalLibrarySource implements LocalSongSource {
     LocalTreeSource source,
     List<LocalTreeEntry> entries,
     List<LocalTreeEntry> folderImages,
-    String fingerprint,
-  ) async {
+    String fingerprint, {
+    required DateTime listingStartedAt,
+  }) async {
     scanning = true;
     scanStart = DateTime.now();
     try {
-      final report = await LocalLibraryScanner(
-        database: database,
-        source: source,
-        coverStore: coverStore,
-      ).scan(entries: entries, folderImages: folderImages);
+      final report =
+          await LocalLibraryScanner(
+            database: database,
+            source: source,
+            coverStore: coverStore,
+          ).scan(
+            entries: entries,
+            folderImages: folderImages,
+            listingStartedAt: listingStartedAt,
+          );
       // only a scan that returned indexed this listing: a throw above leaves
       // the old fingerprint so the next resume asks again
       _fingerprint = fingerprint;

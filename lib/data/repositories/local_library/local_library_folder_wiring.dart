@@ -25,6 +25,7 @@ void wireLocalLibraryToSyncFolder({
   required LocalLibrarySource library,
   void Function()? onScan,
 }) {
+  downloader.onLayoutChanged = library.refresh;
   var lastFolder = downloader.syncFolder;
   downloader.addListener(() {
     final folder = downloader.syncFolder;

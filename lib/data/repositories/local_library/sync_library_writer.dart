@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
@@ -16,6 +17,7 @@ import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
 import 'package:crossonic/data/repositories/linking/match_key.dart';
 import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/sync_layout.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -96,20 +98,44 @@ class SyncLibraryWriter {
     File source, {
     String? extension,
   }) async {
-    final relativePath = syncRelativePath(song, extension: extension);
+    final baseRelativePath = syncRelativePath(song, extension: extension);
     final tagged = File(
       '${source.path}.crossonic-tagged-${DateTime.now().microsecondsSinceEpoch}',
     );
     try {
       _tagWriter.write(source, tagged, song, extension: extension);
-      final existing = await _findExisting(song.id, relativePath);
-      final uuid = existing?.uuid ?? _newUuid();
-      final written = await _folder.writeFile(
-        relativePath,
-        tagged,
-        existingLocation: existing?.contentUri,
+      final byServer = await _findByServer(song.id);
+      final targetPath = await _resolveTargetPath(
+        song,
+        baseRelativePath,
+        byServer,
       );
-      await _upsert(uuid, song, relativePath, written, extension);
+      final existingAtTarget = byServer != null
+          ? (byServer.path == targetPath ? byServer : null)
+          : await _findByPath(targetPath);
+      final uuid = byServer?.uuid ?? existingAtTarget?.uuid ?? _newUuid();
+      final written = await _folder.writeFile(
+        targetPath,
+        tagged,
+        existingLocation: existingAtTarget?.contentUri,
+      );
+      await _upsert(uuid, song, targetPath, written, extension);
+      if (byServer != null && byServer.path != targetPath) {
+        try {
+          final oldLocation =
+              byServer.contentUri ??
+              (await _folder.fileAt(byServer.path))?.location;
+          if (oldLocation != null) {
+            await _folder.delete(oldLocation);
+          }
+        } catch (e, st) {
+          Log.debug(
+            "could not delete old sync file '${byServer.path}' for ${song.id}",
+            e: e,
+            st: st,
+          );
+        }
+      }
       try {
         await _writeAlbumCover(song, source);
       } catch (e, st) {
@@ -124,7 +150,7 @@ class SyncLibraryWriter {
       );
       return SyncWriteResult(
         uuid: uuid,
-        relativePath: relativePath,
+        relativePath: targetPath,
         location: written.location,
       );
     } finally {
@@ -136,19 +162,55 @@ class SyncLibraryWriter {
     }
   }
 
-  /// The existing row for [serverSongId] or for the same layout [relativePath],
-  /// so a re-sync reuses the local identity instead of adding a second row.
-  Future<db.LocalSongsTableData?> _findExisting(
-    String serverSongId,
-    String relativePath,
+  Future<db.LocalSongsTableData?> _findByServer(String serverSongId) =>
+      (_database.select(
+        _database.localSongsTable,
+      )..where((t) => t.serverSongId.equals(serverSongId))).getSingleOrNull();
+
+  Future<db.LocalSongsTableData?> _findByPath(String relativePath) =>
+      (_database.select(
+        _database.localSongsTable,
+      )..where((t) => t.path.equals(relativePath))).getSingleOrNull();
+
+  /// Resolves a collision-free relative path for [song]. Reuses [byServer]'s
+  /// path or an untracked file at [basePath], while disambiguating when another
+  /// downloaded song (or a tracked/user file) already occupies [basePath].
+  Future<String> _resolveTargetPath(
+    Song song,
+    String basePath,
+    db.LocalSongsTableData? byServer,
   ) async {
-    final byServer = await (_database.select(
-      _database.localSongsTable,
-    )..where((t) => t.serverSongId.equals(serverSongId))).getSingleOrNull();
-    if (byServer != null) return byServer;
-    return (_database.select(
-      _database.localSongsTable,
-    )..where((t) => t.path.equals(relativePath))).getSingleOrNull();
+    var candidate = basePath;
+    for (var attempt = 0; ; attempt++) {
+      if (attempt > 0) {
+        candidate = _disambiguatedPath(basePath, song.id, attempt);
+      }
+      final atPath = await _findByPath(candidate);
+      if (atPath == null) {
+        if (await _folder.fileAt(candidate) == null) {
+          return candidate;
+        }
+        continue;
+      }
+      if (byServer != null && atPath.uuid == byServer.uuid) {
+        return candidate;
+      }
+      if (byServer == null && atPath.serverSongId == null && attempt == 0) {
+        return candidate;
+      }
+    }
+  }
+
+  String _disambiguatedPath(String basePath, String songId, int attempt) {
+    final suffix = attempt == 1 ? '' : '-$attempt';
+    final hash = sha256.convert(utf8.encode(songId)).toString().substring(0, 6);
+    final dir = p.posix.dirname(basePath);
+    final name = p.posix.basename(basePath);
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final ext = dot > 0 ? name.substring(dot) : '';
+    final fileName = '$stem [$hash$suffix]$ext';
+    return dir == '.' || dir.isEmpty ? fileName : '$dir/$fileName';
   }
 
   Future<void> _upsert(
@@ -162,56 +224,68 @@ class SyncLibraryWriter {
     final albumArtist = song.artists.isEmpty
         ? song.displayArtist
         : song.artists.first.name;
-    await _database
-        .into(_database.localSongsTable)
-        .insertOnConflictUpdate(
-          db.LocalSongsTableCompanion.insert(
-            uuid: uuid,
-            path: relativePath,
-            contentUri: Value(
-              _folder.storesContentUri ? written.location : null,
-            ),
-            serverSongId: Value(song.id),
-            matchKey: Value(
-              computeMatchKey(
-                artist: song.displayArtist,
-                album: song.album?.name,
-                title: song.title,
-                durationMs: song.duration?.inMilliseconds,
+    await _database.transaction(() async {
+      final atPath = await _findByPath(relativePath);
+      if (atPath != null &&
+          atPath.uuid != uuid &&
+          atPath.serverSongId == null) {
+        await (_database.delete(
+          _database.localSongsTable,
+        )..where((t) => t.uuid.equals(atPath.uuid))).go();
+      }
+      await _database
+          .into(_database.localSongsTable)
+          .insertOnConflictUpdate(
+            db.LocalSongsTableCompanion.insert(
+              uuid: uuid,
+              path: relativePath,
+              contentUri: Value(
+                _folder.storesContentUri ? written.location : null,
               ),
+              serverSongId: Value(song.id),
+              matchKey: Value(
+                computeMatchKey(
+                  artist: song.displayArtist,
+                  album: song.album?.name,
+                  title: song.title,
+                  durationMs: song.duration?.inMilliseconds,
+                ),
+              ),
+              title: Value(song.title),
+              artist: Value(song.displayArtist),
+              artists: Value(
+                song.artists.map((artist) => artist.name).toList(),
+              ),
+              album: Value(song.album?.name),
+              albumArtist: Value(albumArtist),
+              discNumber: Value(song.discNr),
+              trackNumber: Value(song.trackNr),
+              year: Value(year),
+              genre: Value(song.genres.isEmpty ? null : song.genres.first),
+              durationMs: Value(song.duration?.inMilliseconds),
+              codec: Value(_codecOf(relativePath, extension)),
+              bitrate: Value(song.bitRate),
+              sampleRate: Value(song.sampleRate),
+              hasCover: const Value(false),
+              coverId: const Value(null),
+              state: const Value('indexed'),
+              lastModified: written.lastModified,
+              fileSize: Value(written.size),
+              scannedAt: DateTime.now(),
             ),
-            title: Value(song.title),
-            artist: Value(song.displayArtist),
-            artists: Value(song.artists.map((artist) => artist.name).toList()),
-            album: Value(song.album?.name),
-            albumArtist: Value(albumArtist),
-            discNumber: Value(song.discNr),
-            trackNumber: Value(song.trackNr),
-            year: Value(year),
-            genre: Value(song.genres.isEmpty ? null : song.genres.first),
-            durationMs: Value(song.duration?.inMilliseconds),
-            codec: Value(_codecOf(relativePath, extension)),
-            bitrate: Value(song.bitRate),
-            sampleRate: Value(song.sampleRate),
-            hasCover: const Value(false),
-            coverId: const Value(null),
-            state: const Value('indexed'),
-            lastModified: written.lastModified,
-            fileSize: Value(written.size),
-            scannedAt: DateTime.now(),
-          ),
+          );
+      // the download mapping is an exact link; it is written alongside the
+      // serverSongId column so the link table stays the single linking surface
+      final serverConfigId = scopeServerId(song.id);
+      if (serverConfigId != null &&
+          serverConfigId != AuthRepository.localServerId) {
+        await SongLinkRepository(database: _database).linkExact(
+          localUuid: uuid,
+          serverConfigId: serverConfigId,
+          serverSongId: scopeRawId(song.id),
         );
-    // the download mapping is an exact link; it is written alongside the
-    // serverSongId column so the link table stays the single linking surface
-    final serverConfigId = scopeServerId(song.id);
-    if (serverConfigId != null &&
-        serverConfigId != AuthRepository.localServerId) {
-      await SongLinkRepository(database: _database).linkExact(
-        localUuid: uuid,
-        serverConfigId: serverConfigId,
-        serverSongId: scopeRawId(song.id),
-      );
-    }
+      }
+    });
   }
 
   /// Writes the album directory's single `cover.jpg`, from the server cover of
@@ -324,8 +398,12 @@ class SyncLibraryMigrator {
   /// place, so a later pass can retry it rather than lose the bytes.
   Future<SyncMigrationReport> migrate(Iterable<String> songIds) async {
     final files = await _folder.listFiles();
-    final byName = <String, SyncFolderFile>{
-      for (final file in files) p.posix.basename(file.relativePath): file,
+    final byPath = <String, SyncFolderFile>{
+      for (final file in files) file.relativePath: file,
+    };
+    final rootByName = <String, SyncFolderFile>{
+      for (final file in files)
+        if (!file.relativePath.contains('/')) file.relativePath: file,
     };
     final locations = {for (final file in files) file.location};
     final rows = await _database.select(_database.localSongsTable).get();
@@ -333,6 +411,12 @@ class SyncLibraryMigrator {
       for (final row in rows)
         if (row.serverSongId != null) row.serverSongId!: row,
     };
+    final idList = songIds.toList();
+    final rawIdCount = <String, int>{};
+    for (final id in idList) {
+      final raw = scopeRawId(id);
+      rawIdCount[raw] = (rawIdCount[raw] ?? 0) + 1;
+    }
     final writer = SyncLibraryWriter(
       database: _database,
       folder: _folder,
@@ -343,15 +427,20 @@ class SyncLibraryMigrator {
     var migrated = 0;
     var skipped = 0;
     var failed = 0;
-    for (final id in songIds) {
+    for (final id in idList) {
       final row = byServer[id];
       if (row != null &&
-          (byName.containsKey(row.path) ||
+          (byPath.containsKey(row.path) ||
               (row.contentUri != null && locations.contains(row.contentUri)))) {
         skipped++;
         continue;
       }
-      final legacy = byName[id];
+      final encoded = safeFlatFilename(id);
+      final raw = scopeRawId(id);
+      final legacy =
+          rootByName[encoded] ??
+          rootByName[id] ??
+          (id != raw && rawIdCount[raw] == 1 ? rootByName[raw] : null);
       if (legacy == null) {
         skipped++;
         continue;
@@ -456,10 +545,14 @@ class SyncLibraryCleanup {
       }
       final name = p.posix.basename(file.relativePath);
       final directory = p.posix.dirname(file.relativePath);
+      final isRoot = directory == '.' || directory.isEmpty;
       // a flat, id-named file is the old build's own naming; an audio file in
       // a directory this app manages for a known album is one this app wrote.
       // Anything else may be the user's own file and is never touched.
-      final legacy = !name.contains('.') && ids.contains(name);
+      final legacy =
+          isRoot &&
+          !isLocalAudioFile(name) &&
+          (ids.contains(songIdFromFlatFilename(name)) || ids.contains(name));
       final managedLayoutFile =
           isLocalAudioFile(name) && managedDirectories.contains(directory);
       if (!legacy && !managedLayoutFile) continue;

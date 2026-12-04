@@ -3,11 +3,12 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
 import 'dart:io';
 
+import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/utils/result.dart';
@@ -148,7 +149,8 @@ void main() {
       expect(
         Directory(path.join(from.path, 'kept')).existsSync(),
         isTrue,
-        reason: 'the app writes files, not directories, so it does not move them',
+        reason:
+            'the app writes files, not directories, so it does not move them',
       );
     });
 
@@ -167,10 +169,14 @@ void main() {
       expect(
         mine.existsSync(),
         isTrue,
-        reason: 'the folder may be one the user already kept other files in, '
+        reason:
+            'the folder may be one the user already kept other files in, '
             'and a file the app did not write is none of its business',
       );
-      expect(File(path.join(to.path, 'My own track.mp3')).existsSync(), isFalse);
+      expect(
+        File(path.join(to.path, 'My own track.mp3')).existsSync(),
+        isFalse,
+      );
     });
 
     test('the same folder moves nothing', () async {
@@ -178,9 +184,7 @@ void main() {
       await dir.create();
       await File(path.join(dir.path, 'song1')).writeAsString('x');
 
-      final counts = await moveSyncLibraryFiles(dir.path, dir.path, {
-        'song1',
-      });
+      final counts = await moveSyncLibraryFiles(dir.path, dir.path, {'song1'});
 
       expect(counts.moved, 0);
       expect(File(path.join(dir.path, 'song1')).existsSync(), isTrue);
@@ -199,6 +203,32 @@ void main() {
       expect(counts.moved, 0);
       expect(counts.failed, 0);
     });
+
+    test(
+      'moves percent-encoded scoped flat files for owned song ids',
+      () async {
+        final from = Directory(path.join(temp.path, 'old'))..createSync();
+        final to = Directory(path.join(temp.path, 'new'))..createSync();
+        final ownedFlat = safeFlatFilename('srvA:song1');
+        final unownedFlat = safeFlatFilename('srvA:other');
+        await File(path.join(from.path, ownedFlat)).writeAsString('scoped');
+        await File(path.join(from.path, unownedFlat)).writeAsString('stay');
+
+        final counts = await moveSyncLibraryFiles(from.path, to.path, {
+          'srvA:song1',
+        });
+
+        expect(counts.moved, 1);
+        expect(counts.failed, 0);
+        expect(
+          File(path.join(to.path, ownedFlat)).readAsStringSync(),
+          'scoped',
+        );
+        expect(File(path.join(from.path, ownedFlat)).existsSync(), isFalse);
+        expect(File(path.join(from.path, unownedFlat)).existsSync(), isTrue);
+        expect(File(path.join(to.path, unownedFlat)).existsSync(), isFalse);
+      },
+    );
   });
 
   group('sync folder helpers', () {

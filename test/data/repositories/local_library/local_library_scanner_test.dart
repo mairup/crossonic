@@ -18,6 +18,7 @@ import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -538,5 +539,43 @@ void main() {
     if (kIsWeb) {
       expect(treeSourceFor(music.path), isNull);
     }
+  });
+
+  test('scan preserves rows written after listingStartedAt while pruning older stale rows', () async {
+    final listingStartedAt = DateTime(2025, 6, 1, 12, 0, 0);
+    final beforeListing = listingStartedAt.subtract(const Duration(seconds: 5));
+    final afterListing = listingStartedAt.add(const Duration(seconds: 5));
+
+    await database
+        .into(database.localSongsTable)
+        .insert(
+          db.LocalSongsTableCompanion.insert(
+            uuid: 'uuid-older-stale',
+            path: 'Artist/Album/01 - Stale.mp3',
+            lastModified: beforeListing,
+            scannedAt: beforeListing,
+          ),
+        );
+    await database
+        .into(database.localSongsTable)
+        .insert(
+          db.LocalSongsTableCompanion.insert(
+            uuid: 'uuid-concurrent-write',
+            path: 'Artist/Album/02 - Concurrent.mp3',
+            serverSongId: const Value('srvA:s1'),
+            lastModified: afterListing,
+            scannedAt: afterListing,
+          ),
+        );
+
+    final report = await scannerFor(null).scan(
+      entries: const [],
+      folderImages: const [],
+      listingStartedAt: listingStartedAt,
+    );
+
+    expect(report.removed, 1);
+    final remaining = await allRows();
+    expect(remaining.map((r) => r.uuid), ['uuid-concurrent-write']);
   });
 }

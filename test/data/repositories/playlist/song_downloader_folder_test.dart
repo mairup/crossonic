@@ -3,7 +3,7 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at https://mozilla.org/MPL/2.0/
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
 import 'dart:io';
@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
@@ -764,6 +765,59 @@ void main() {
       expect(downloader.isDownloaded('mp31'), isTrue);
       expect(downloader.getPath('mp31'), docUri);
     });
+
+    test('migrates native layout files to SAF, deletes local_songs rows, and resolves SAF URIs', () async {
+      const songId = 'srvA:song1';
+      final saf = FakeSyncFolderSafClient()..addTree(safTreeA);
+      final old = Directory(appDir)..createSync(recursive: true);
+
+      const layoutRel = 'Artist/Album (2024)/01 - Track.mp3';
+      final layoutFile = File(
+        path.join(old.path, 'Artist', 'Album (2024)', '01 - Track.mp3'),
+      );
+      layoutFile.parent.createSync(recursive: true);
+      await layoutFile.writeAsString('layout-bytes');
+      await File(path.join(old.path, safeFlatFilename(songId)))
+          .writeAsString('stale-flat');
+
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: songId, added: DateTime.now()),
+      );
+      await database
+          .into(database.localSongsTable)
+          .insert(
+            db.LocalSongsTableCompanion.insert(
+              uuid: 'uuid-layout-1',
+              path: layoutRel,
+              serverSongId: const Value(songId),
+              lastModified: DateTime.now(),
+              scannedAt: DateTime.now(),
+            ),
+          );
+
+      final downloader = makeDownloader(saf: saf);
+      await downloader.resolveSyncFolder();
+      downloader.taskStatusUpdate(
+        TaskStatusUpdate(
+          DownloadTask(url: 'http://music.example/$songId', taskId: songId),
+          TaskStatus.complete,
+        ),
+      );
+
+      final result = await downloader.setSyncFolder(safTreeA);
+
+      expect(result, isA<Ok>());
+      expect(layoutFile.existsSync(), isFalse);
+      expect(
+        File(path.join(old.path, safeFlatFilename(songId))).existsSync(),
+        isFalse,
+      );
+      expect(await database.select(database.localSongsTable).get(), isEmpty);
+      final expectedUri = saf.trees[safTreeA]![safeFlatFilename(songId)];
+      expect(expectedUri, isNotNull);
+      expect(String.fromCharCodes(saf.docBytes[expectedUri]!), 'layout-bytes');
+      expect(downloader.getPath(songId), expectedUri);
+    });
   });
 
   group('pickSyncFolder', () {
@@ -881,6 +935,92 @@ void main() {
         File(path.join(customDir.path, 'My own track.mp3')).existsSync(),
         isTrue,
       );
+    });
+
+    test('prunes favorite-only nested layout files and local_songs rows even without in-memory status', () async {
+      when(() => repo.getStarredSongs())
+          .thenAnswer((_) async => const Result.ok(<Song>[]));
+
+      final customDir = Directory(path.join(temp.path, 'custom-layout'))
+        ..createSync();
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: 'keep1', added: DateTime.now()),
+      );
+      await database.managers.favoritesTable.create(
+        (o) => o(
+          id: 'fav1',
+          type: FavoriteType.song.name,
+          starred: DateTime.now(),
+        ),
+      );
+
+      const keepRel = 'Artist/Keep Album/01 - Keep.mp3';
+      const favRel = 'Artist/Fav Album/02 - Fav.mp3';
+      final keepFile = File(
+        path.join(customDir.path, 'Artist', 'Keep Album', '01 - Keep.mp3'),
+      )..parent.createSync(recursive: true);
+      await keepFile.writeAsString('keep-layout');
+      final favFile = File(
+        path.join(customDir.path, 'Artist', 'Fav Album', '02 - Fav.mp3'),
+      )..parent.createSync(recursive: true);
+      await favFile.writeAsString('fav-layout');
+      await File(path.join(customDir.path, 'My own track.mp3'))
+          .writeAsString('mine');
+
+      await database
+          .into(database.localSongsTable)
+          .insert(
+            db.LocalSongsTableCompanion.insert(
+              uuid: 'uuid-keep',
+              path: keepRel,
+              serverSongId: const Value('keep1'),
+              lastModified: DateTime.now(),
+              scannedAt: DateTime.now(),
+            ),
+          );
+      await database
+          .into(database.localSongsTable)
+          .insert(
+            db.LocalSongsTableCompanion.insert(
+              uuid: 'uuid-fav',
+              path: favRel,
+              serverSongId: const Value('fav1'),
+              lastModified: DateTime.now(),
+              scannedAt: DateTime.now(),
+            ),
+          );
+
+      final downloader = makeDownloader();
+      var layoutChanges = 0;
+      downloader.onLayoutChanged = () async {
+        layoutChanges++;
+      };
+      await downloader.resolveSyncFolder();
+      await downloader.setFavoritesDownload(true);
+      await downloader.setSyncFolder(customDir.path);
+      // Intentionally do NOT populate _downloadStatus for fav1.
+
+      final result = await downloader.resetSyncSettings();
+
+      expect(result, isA<Ok>());
+      expect(layoutChanges, 1);
+      expect(favFile.existsSync(), isFalse);
+      expect(
+        File(path.join(appDir, 'Artist', 'Fav Album', '02 - Fav.mp3'))
+            .existsSync(),
+        isFalse,
+      );
+      expect(
+        File(path.join(appDir, 'Artist', 'Keep Album', '01 - Keep.mp3'))
+            .readAsStringSync(),
+        'keep-layout',
+      );
+      expect(
+        File(path.join(customDir.path, 'My own track.mp3')).existsSync(),
+        isTrue,
+      );
+      final remaining = await database.select(database.localSongsTable).get();
+      expect(remaining.map((r) => r.serverSongId), ['keep1']);
     });
   });
 }

@@ -13,6 +13,7 @@ import 'package:crossonic/data/repositories/local_library/local_tree_source.dart
 import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
 import 'package:crossonic/data/repositories/local_library/sync_library_writer.dart';
 import 'package:crossonic/data/repositories/local_library/tag_reader.dart';
+import 'package:crossonic/data/repositories/playlist/download_filename.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/models/date.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -41,13 +42,13 @@ const fixturesByTrack = {
 };
 
 /// A [Song] as the server reports it for one of the fixture tracks.
-Song songFor(int track) {
+Song songFor(int track, {String? id, String? title}) {
   const titles = {1: 'Alpha', 2: 'Beta', 3: 'Gamma', 4: 'Delta', 5: 'Epsilon'};
   const suffixes = {1: 'mp3', 2: 'ogg', 3: 'flac', 4: 'opus', 5: 'm4a'};
   return Song(
-    id: 'server-song-$track',
+    id: id ?? 'server-song-$track',
     coverId: '',
-    title: titles[track]!,
+    title: title ?? titles[track]!,
     displayArtist: 'Test Artist',
     artists: const [(id: 'artist-1', name: 'Test Artist')],
     album: const (id: 'album-1', name: 'Second Album'),
@@ -329,6 +330,86 @@ void main() {
         }
       },
     );
+
+    test(
+      'updating metadata reuses uuid and removes the previous file',
+      () async {
+        final sources = Directory.systemTemp.createTempSync('writer_rename');
+        addTearDown(() => sources.deleteSync(recursive: true));
+        final writer = SyncLibraryWriter(database: database, folder: folder);
+
+        final first = await writer.writeSong(
+          songFor(1),
+          copiedFixture(1, directory: sources),
+          extension: '.mp3',
+        );
+        final second = await writer.writeSong(
+          songFor(1, title: 'Alpha Remix'),
+          copiedFixture(1, directory: sources),
+          extension: '.mp3',
+        );
+
+        expect(second.uuid, first.uuid);
+        expect(
+          second.relativePath,
+          'Test Artist/Second Album (2021)/01 - Alpha Remix.mp3',
+        );
+        expect(
+          File(p.join(root.path, first.relativePath)).existsSync(),
+          isFalse,
+        );
+        expect(
+          File(p.join(root.path, second.relativePath)).existsSync(),
+          isTrue,
+        );
+        final rows = await database.select(database.localSongsTable).get();
+        expect(rows, hasLength(1));
+        expect(rows.single.path, second.relativePath);
+      },
+    );
+
+    test(
+      'disambiguates path collisions between distinct songs with matching tags',
+      () async {
+        final sources = Directory.systemTemp.createTempSync('writer_collide');
+        addTearDown(() => sources.deleteSync(recursive: true));
+        final writer = SyncLibraryWriter(database: database, folder: folder);
+
+        final first = await writer.writeSong(
+          songFor(1, id: 'srvA:s1'),
+          copiedFixture(1, directory: sources),
+          extension: '.mp3',
+        );
+        final second = await writer.writeSong(
+          songFor(1, id: 'srvB:s1'),
+          copiedFixture(1, directory: sources),
+          extension: '.mp3',
+        );
+
+        expect(first.uuid, isNot(second.uuid));
+        expect(
+          first.relativePath,
+          'Test Artist/Second Album (2021)/01 - Alpha.mp3',
+        );
+        expect(
+          second.relativePath,
+          matches(
+            r'^Test Artist/Second Album \(2021\)/01 - Alpha \[[0-9a-f]{6}\]\.mp3$',
+          ),
+        );
+        expect(
+          File(p.join(root.path, first.relativePath)).existsSync(),
+          isTrue,
+        );
+        expect(
+          File(p.join(root.path, second.relativePath)).existsSync(),
+          isTrue,
+        );
+        final rows = await database.select(database.localSongsTable).get();
+        expect(rows, hasLength(2));
+        expect(rows.map((r) => r.serverSongId).toSet(), {'srvA:s1', 'srvB:s1'});
+      },
+    );
   });
 
   group('SyncLibraryMigrator', () {
@@ -391,6 +472,95 @@ void main() {
       expect(report.failed, 1);
       expect(File(p.join(root.path, 'server-song-9')).existsSync(), isTrue);
     });
+
+    test(
+      'skips songs already mapped to an existing nested layout file',
+      () async {
+        final sources = Directory.systemTemp.createTempSync('migrator_nested');
+        addTearDown(() => sources.deleteSync(recursive: true));
+        final writer = SyncLibraryWriter(database: database, folder: folder);
+        final written = await writer.writeSong(
+          songFor(1, id: 'srvA:s1'),
+          copiedFixture(1, directory: sources),
+          extension: '.mp3',
+        );
+
+        final migrator = SyncLibraryMigrator(
+          database: database,
+          folder: folder,
+          resolveSong: (_) async => throw StateError('should skip'),
+        );
+        final report = await migrator.migrate(['srvA:s1']);
+
+        expect(report.migrated, 0);
+        expect(report.skipped, 1);
+        expect(report.failed, 0);
+        expect(
+          File(p.join(root.path, written.relativePath)).existsSync(),
+          isTrue,
+        );
+      },
+    );
+
+    test('migrates percent-encoded scoped flat filenames', () async {
+      final flatName = safeFlatFilename('srvA:song1');
+      expect(flatName, 'srvA%3Asong1');
+      final legacy = File(p.join(root.path, flatName))
+        ..writeAsBytesSync(fixture(1).readAsBytesSync());
+
+      final migrator = SyncLibraryMigrator(
+        database: database,
+        folder: folder,
+        resolveSong: (id) async =>
+            id == 'srvA:song1' ? songFor(1, id: id) : null,
+      );
+      final report = await migrator.migrate(['srvA:song1']);
+
+      expect(report.migrated, 1);
+      expect(report.failed, 0);
+      expect(legacy.existsSync(), isFalse);
+      final target = File(
+        p.join(root.path, 'Test Artist/Second Album (2021)/01 - Alpha.mp3'),
+      );
+      expect(target.existsSync(), isTrue);
+      final rows = await database.select(database.localSongsTable).get();
+      expect(rows.single.serverSongId, 'srvA:song1');
+    });
+
+    test(
+      'migrates unique raw id flat file but leaves ambiguous raw id in place',
+      () async {
+        final uniqueRaw = File(p.join(root.path, 'unique-raw'))
+          ..writeAsBytesSync(fixture(1).readAsBytesSync());
+        final ambiguousRaw = File(p.join(root.path, 'shared-raw'))
+          ..writeAsBytesSync(fixture(2).readAsBytesSync());
+
+        final migrator = SyncLibraryMigrator(
+          database: database,
+          folder: folder,
+          resolveSong: (id) async {
+            if (id == 'srvA:unique-raw') return songFor(1, id: id);
+            if (id == 'srvA:shared-raw') return songFor(2, id: id);
+            if (id == 'srvB:shared-raw') return songFor(2, id: id);
+            return null;
+          },
+        );
+
+        final report = await migrator.migrate([
+          'srvA:unique-raw',
+          'srvA:shared-raw',
+          'srvB:shared-raw',
+        ]);
+
+        expect(report.migrated, 1);
+        expect(report.skipped, 2);
+        expect(report.failed, 0);
+        expect(uniqueRaw.existsSync(), isFalse);
+        expect(ambiguousRaw.existsSync(), isTrue);
+        final rows = await database.select(database.localSongsTable).get();
+        expect(rows.single.serverSongId, 'srvA:unique-raw');
+      },
+    );
   });
 
   group('SyncLibraryCleanup', () {
@@ -440,6 +610,36 @@ void main() {
         await database.select(database.localSongsTable).get(),
         hasLength(1),
       );
+    });
+
+    test('deletes percent-encoded flat orphans without touching kept or user files', () async {
+      final sources = Directory.systemTemp.createTempSync('cleanup_flat');
+      addTearDown(() => sources.deleteSync(recursive: true));
+      final writer = SyncLibraryWriter(database: database, folder: folder);
+      final kept = await writer.writeSong(
+        songFor(1, id: 'srvA:kept'),
+        copiedFixture(1, directory: sources),
+        extension: '.mp3',
+      );
+
+      final flatOrphan = File(
+        p.join(root.path, safeFlatFilename('srvA:orphan')),
+      )..writeAsBytesSync(fixture(1).readAsBytesSync());
+      final userFile = File(p.join(root.path, 'notes.txt'))
+        ..writeAsStringSync('mine');
+
+      final cleanup = SyncLibraryCleanup(
+        database: database,
+        folder: folder,
+        resolveSong: (id) async =>
+            id == 'srvA:kept' ? songFor(1, id: id) : null,
+      );
+      final report = await cleanup.cleanup(['srvA:kept', 'srvA:orphan']);
+
+      expect(report.deletedFiles, 1);
+      expect(flatOrphan.existsSync(), isFalse);
+      expect(File(p.join(root.path, kept.relativePath)).existsSync(), isTrue);
+      expect(userFile.existsSync(), isTrue);
     });
   });
 
