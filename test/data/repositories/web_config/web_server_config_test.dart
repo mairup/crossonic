@@ -153,4 +153,36 @@ void main() {
       expect(config!.servers.map((s) => s.label), ['Two']);
     });
   });
+
+  group('nativeServerConfig', () {
+    test('offers every claimed host as https, first as the default', () {
+      final config = nativeServerConfig([
+        'crossonic.example.com',
+        'music.example.com',
+      ]);
+
+      expect(config, isNotNull);
+      expect(config!.servers.map((s) => s.url), [
+        'https://crossonic.example.com',
+        'https://music.example.com',
+      ]);
+      expect(config.servers.map((s) => s.label), [
+        'crossonic.example.com',
+        'music.example.com',
+      ]);
+      expect(config.defaultServer.url, 'https://crossonic.example.com');
+      expect(config.lock, isFalse);
+    });
+
+    test('a build with no claimed host keeps the free-text field', () {
+      expect(nativeServerConfig(const []), isNull);
+      expect(nativeServerConfig(const ['']), isNull);
+    });
+
+    test('a host that cannot make a URL is skipped', () {
+      final config = nativeServerConfig(['', 'music.example.com']);
+
+      expect(config!.servers.map((s) => s.url), ['https://music.example.com']);
+    });
+  });
 }

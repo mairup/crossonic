@@ -31,6 +31,7 @@
 // A build with no defines has no canonical host. The Android manifest falls
 // back to the dev config, and share_link.dart produces no link on native.
 const String _appHost = String.fromEnvironment('APP_HOST');
+const String _altHost = String.fromEnvironment('ALT_HOST');
 const String _shareHost = String.fromEnvironment('SHARE_HOST');
 
 /// The host every share link carries: the canonical user-facing deployment.
@@ -38,3 +39,15 @@ const String _shareHost = String.fromEnvironment('SHARE_HOST');
 /// Falls back to [APP_HOST] for a build configured the pre-split way, so such
 /// a build still links a host it claims instead of dropping its shares.
 const String appShareHost = _shareHost != '' ? _shareHost : _appHost;
+
+/// The hosts this build claims, in claim order and without a scheme: the
+/// primary [APP_HOST], then [ALT_HOST] when it names a different host. Empty
+/// for a build made with no defines. The native server picker offers these.
+List<String> get appClaimedHosts {
+  final hosts = <String>[];
+  for (final host in [_appHost, _altHost]) {
+    if (host.isEmpty || hosts.contains(host)) continue;
+    hosts.add(host);
+  }
+  return hosts;
+}

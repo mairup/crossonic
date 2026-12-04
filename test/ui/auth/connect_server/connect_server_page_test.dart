@@ -149,4 +149,34 @@ void main() {
     expect(find.byType(DropdownMenu<PredefinedServer>), findsNothing);
     expect(find.text('Connect'), findsOneWidget);
   });
+
+  testWidgets('a native build lists its claimed hosts and a custom server', (
+    tester,
+  ) async {
+    // what loadWebServerConfig hands the page off web: the build's own hosts
+    final config = nativeServerConfig([
+      'crossonic.example.com',
+      'music.example.com',
+    ]);
+    await pump(tester, config: config);
+
+    final menu = find.byType(DropdownMenu<PredefinedServer>);
+    expect(menu, findsOneWidget);
+    expect(find.byType(FormBuilderTextField), findsNothing);
+    final dropdown = tester.widget<DropdownMenu<PredefinedServer>>(menu);
+    expect(dropdown.dropdownMenuEntries.map((entry) => entry.label), [
+      'crossonic.example.com',
+      'music.example.com',
+    ]);
+    expect(
+      dropdown.initialSelection?.url,
+      'https://crossonic.example.com',
+      reason: 'the primary host is preselected',
+    );
+
+    await tester.tap(find.text('Use another server'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FormBuilderTextField), findsOneWidget);
+    expect(find.text('Choose predefined server'), findsOneWidget);
+  });
 }

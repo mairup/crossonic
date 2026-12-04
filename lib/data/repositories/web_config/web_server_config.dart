@@ -8,6 +8,7 @@
 
 import 'dart:convert';
 
+import 'package:crossonic/utils/app_host.dart';
 import 'package:crossonic/utils/web_base.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -77,15 +78,18 @@ WebServerConfig? parseWebServerConfig(Object? json) {
   return WebServerConfig(servers: servers, lock: json['lock'] == true);
 }
 
-/// Fetches config.json at the app's serving root on web. Returns null off web,
-/// when the fetch fails, and when the body is not a usable config — the app
-/// keeps its free-text server field in every one of those cases.
+/// Resolves the server picker the login page offers.
 ///
-/// The root is the deployment root index.html was served from (its <base
-/// href>), never the route in the address bar, so a deep link does not fold
-/// the route into the fetch path.
+/// On web it fetches config.json at the app's serving root; the root is the
+/// deployment root index.html was served from (its `<base href>`), never the
+/// route in the address bar, so a deep link does not fold the route into the
+/// fetch path. Off web there is no served config, so the build's own hosts
+/// ([appClaimedHosts]) are the picker: the deployments this build knows about,
+/// with "Use another server" beside them. Returns null when nothing is
+/// offered — a failed fetch, an unusable body, or a build with no defines —
+/// and the app keeps its free-text server field.
 Future<WebServerConfig?> loadWebServerConfig() async {
-  if (!kIsWeb) return null;
+  if (!kIsWeb) return nativeServerConfig(appClaimedHosts);
   try {
     final response = await http.get(webAppBaseUri().resolve('config.json'));
     if (response.statusCode != 200) return null;
@@ -93,4 +97,26 @@ Future<WebServerConfig?> loadWebServerConfig() async {
   } catch (_) {
     return null;
   }
+}
+
+/// The picker a native build shows for [hosts] (the build's claimed hosts,
+/// see [appClaimedHosts]): each becomes an https server labelled by its host,
+/// and the first one is the default. Null when no host is usable, which is
+/// the case for a build made with no defines.
+@visibleForTesting
+WebServerConfig? nativeServerConfig(Iterable<String> hosts) {
+  final servers = <PredefinedServer>[];
+  for (final host in hosts) {
+    final uri = Uri.tryParse('https://$host');
+    if (uri == null || uri.host.isEmpty) continue;
+    servers.add(
+      PredefinedServer(
+        url: uri.toString(),
+        label: uri.host,
+        isDefault: servers.isEmpty,
+      ),
+    );
+  }
+  if (servers.isEmpty) return null;
+  return WebServerConfig(servers: servers);
 }
