@@ -139,7 +139,8 @@ class PlaylistRepository extends ChangeNotifier {
                           _db.playlistSongTable.songId,
                         ),
                       ),
-                    ]))
+                    ])
+                    ..where(_db.playlistSongTable.playlistId.equals(id)))
                   .map((row) => row.read(_db.songTable.coverId))
                   .get();
           _coverRepository.downloadCovers(songs);
@@ -240,7 +241,11 @@ class PlaylistRepository extends ChangeNotifier {
           songCount: result.value!.songCount,
           name: result.value!.name,
           comment: Value(result.value!.comment),
-          coverArt: Value(result.value!.coverArt),
+          coverArt: Value(
+            result.value!.coverArt != null
+                ? _scoped(server, result.value!.coverArt!)
+                : null,
+          ),
         ),
       );
       notifyListeners();
@@ -654,6 +659,8 @@ class PlaylistRepository extends ChangeNotifier {
       final server = _auth.activeServerId;
       String scoped(String rawId) =>
           server != null ? _scoped(server, rawId) : rawId;
+      String? scopedOptional(String? rawId) =>
+          rawId == null ? null : scoped(rawId);
 
       final toUpdate = <PlaylistModel>[];
 
@@ -748,7 +755,7 @@ class PlaylistRepository extends ChangeNotifier {
         for (var p in toUpdate) {
           // TODO properly check if the cover has changed
           // this only checks whether the status of having/not having a cover has changed
-          if (p.coverArt != oldCoverIds[scoped(p.id)]) {
+          if (scopedOptional(p.coverArt) != oldCoverIds[scoped(p.id)]) {
             Log.trace(
               "detected cover change for playlist ${p.id}, evicting old cover from cache...",
             );
@@ -774,7 +781,7 @@ class PlaylistRepository extends ChangeNotifier {
               name: p.name,
               songCount: p.songCount,
               comment: Value(p.comment),
-              coverArt: Value(p.coverArt),
+              coverArt: Value(scopedOptional(p.coverArt)),
             ),
           ),
           mode: InsertMode.replace,
@@ -878,8 +885,9 @@ class PlaylistRepository extends ChangeNotifier {
   Future<Result<Iterable<Song>>> _loadPlaylistSongs(String playlistId) async {
     // the app namespaces playlist ids; the server only ever sees the raw part,
     // requested from the server that owns it
+    final serverId = _serverOf(null, playlistId);
     final result = await _subsonic.getPlaylist(
-      _con(null, playlistId),
+      _con(serverId, playlistId),
       scopeRawId(playlistId),
     );
     switch (result) {
@@ -887,7 +895,10 @@ class PlaylistRepository extends ChangeNotifier {
         return Result.error(result.error);
       case Ok():
         return Result.ok(
-          await _songRepo.songsFromChildModels(result.value.entry ?? []),
+          await _songRepo.songsFromChildModels(
+            result.value.entry ?? [],
+            serverId: serverId,
+          ),
         );
     }
   }
@@ -924,14 +935,64 @@ class PlaylistRepository extends ChangeNotifier {
   }
 
   bool _authenticated = false;
+  String? _lastActiveServerId;
+  Set<String> _authenticatedServerIds = {};
+
+  Set<String>? _tryCurrentAuthenticatedServers() {
+    try {
+      final servers = _auth.servers;
+      return {
+        for (final s in servers)
+          if (!s.isLocal && _auth.isServerAuthenticated(s.id)) s.id,
+      };
+    } on Object {
+      return null;
+    }
+  }
 
   void _onAuthChanged() {
-    if (_auth.isAuthenticated == _authenticated) return;
-    _authenticated = _auth.isAuthenticated;
-    if (_auth.isAuthenticated) {
+    final isAuth = _auth.isAuthenticated;
+    final wasAuthenticated = _authenticated;
+    _authenticated = isAuth;
+
+    String? activeServerId;
+    try {
+      activeServerId = _auth.activeServerId;
+    } on Object {
+      activeServerId = null;
+    }
+
+    if (isAuth &&
+        (!wasAuthenticated || activeServerId != _lastActiveServerId)) {
+      _lastActiveServerId = activeServerId;
       Log.trace("authenticated, force refreshing playlists...");
       refresh(forceRefresh: true);
     } else {
+      _lastActiveServerId = activeServerId;
+    }
+
+    final currentServers = _tryCurrentAuthenticatedServers();
+    if (currentServers != null) {
+      final removed = _authenticatedServerIds.difference(currentServers);
+      _authenticatedServerIds = currentServers;
+      if (removed.isNotEmpty) {
+        if (currentServers.isEmpty) {
+          Log.trace(
+            "no authenticated servers left, clearing song downloads...",
+          );
+          _songDownloader.clear();
+        } else {
+          Log.trace(
+            "servers logged out ($removed), updating song downloads...",
+          );
+          _songDownloader.update(true);
+          notifyListeners();
+        }
+      }
+      return;
+    }
+
+    if (wasAuthenticated && !isAuth) {
       Log.trace("unauthenticated, clearing song downloads...");
       _songDownloader.clear();
     }
