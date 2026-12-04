@@ -56,6 +56,9 @@ class FakeSyncFolderSafClient extends Fake implements SyncFolderSafClient {
 
   @override
   Future<Map<String, String>> listChildren(String treeUri) async => const {};
+
+  @override
+  Future<List<SafTreeEntry>> listTree(String treeUri) async => const [];
 }
 
 /// The acceptance surface: the favorites sync toggle, quality segments, folder

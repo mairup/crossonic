@@ -41,10 +41,13 @@ class MockSubsonicAuth extends Mock implements SubsonicAuth {}
 
 class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
-/// The in-memory SAF tree shared with the folder tests: it lists its files by
-/// display name and hands back the document URIs it assigned.
+/// The in-memory SAF tree shared with the folder tests: it keeps files by
+/// relative path, creates directories on demand, and assigns its own document
+/// URIs, so a caller that assumed the display name instead of reading the
+/// result back would store a wrong value.
 class FakeSyncFolderSafClient implements SyncFolderSafClient {
   final Set<String> validTrees = {};
+  final Set<String> directories = {};
   final Map<String, Map<String, String>> trees = {};
   final Map<String, List<int>> docBytes = {};
   Future<String?> Function({String? initialUri})? onPickDirectory;
@@ -61,7 +64,7 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
   }
 
   String _docUri(String treeUri, String name) =>
-      '$treeUri/document/${_nextId++}_$name';
+      '$treeUri/document/${_nextId++}_${Uri.encodeComponent(name)}';
 
   @override
   Future<String?> pickDirectory({String? initialUri}) async {
@@ -83,18 +86,17 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
 
   @override
   Future<Map<String, String>> listChildren(String treeUri) async {
-    if (!validTrees.contains(treeUri)) {
-      throw const AppException('Selected folder is not accessible');
-    }
-    return Map<String, String>.from(trees[treeUri] ?? const {});
+    _requireTree(treeUri);
+    return {
+      for (final entry in trees[treeUri]!.entries)
+        if (!entry.key.contains('/')) entry.key: entry.value,
+    };
   }
 
   @override
   Future<List<SafTreeEntry>> listTree(String treeUri) async {
-    if (!validTrees.contains(treeUri)) {
-      throw const AppException('Selected folder is not accessible');
-    }
-    return (trees[treeUri] ?? const {}).entries
+    _requireTree(treeUri);
+    return trees[treeUri]!.entries
         .map(
           (entry) => SafTreeEntry(
             relativePath: entry.key,
@@ -122,14 +124,9 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     required String displayName,
     String? existingDocUri,
   }) async {
-    if (!validTrees.contains(treeUri)) {
-      throw const AppException('Target SAF folder unavailable');
-    }
+    _requireTree(_rootOf(treeUri));
     final bytes = File(sourcePath).readAsBytesSync();
-    final destUri = existingDocUri ?? _docUri(treeUri, displayName);
-    trees[treeUri]![displayName] = destUri;
-    docBytes[destUri] = bytes;
-    return destUri;
+    return _store(treeUri, displayName, bytes, existingDocUri);
   }
 
   @override
@@ -153,14 +150,17 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     required String displayName,
     String? existingDocUri,
   }) async {
+    _requireTree(_rootOf(destTreeUri));
     final bytes = docBytes[sourceDocUri];
-    if (bytes == null || !validTrees.contains(destTreeUri)) {
+    if (bytes == null) {
       throw const AppException('Copy between SAF trees failed');
     }
-    final destUri = existingDocUri ?? _docUri(destTreeUri, displayName);
-    trees[destTreeUri]![displayName] = destUri;
-    docBytes[destUri] = List<int>.from(bytes);
-    return destUri;
+    return _store(
+      destTreeUri,
+      displayName,
+      List<int>.from(bytes),
+      existingDocUri,
+    );
   }
 
   @override
@@ -168,7 +168,54 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     required String treeUri,
     required String relativePath,
   }) async {
-    return treeUri;
+    _requireTree(treeUri);
+    directories.add(relativePath);
+    return '$treeUri/dir/${Uri.encodeComponent(relativePath)}';
+  }
+
+  void _requireTree(String treeUri) {
+    if (!validTrees.contains(treeUri)) {
+      throw const AppException('Selected folder is not accessible');
+    }
+  }
+
+  String _store(
+    String treeUri,
+    String displayName,
+    List<int> bytes,
+    String? existingDocUri,
+  ) {
+    final directory = _directoryOf(treeUri);
+    final relativePath = directory.isEmpty
+        ? displayName
+        : '$directory/$displayName';
+    final tree = trees[_rootOf(treeUri)]!;
+    if (existingDocUri != null && docBytes.containsKey(existingDocUri)) {
+      tree.removeWhere((_, uri) => uri == existingDocUri);
+      docBytes[existingDocUri] = bytes;
+      tree[relativePath] = existingDocUri;
+      return existingDocUri;
+    }
+    final uri = _docUri(treeUri, relativePath);
+    tree[relativePath] = uri;
+    docBytes[uri] = bytes;
+    return uri;
+  }
+
+  /// The tree root of [treeUri], which may be a directory token
+  /// `ensureDirectory` returned rather than the tree itself.
+  String _rootOf(String treeUri) {
+    const marker = '/dir/';
+    final index = treeUri.indexOf(marker);
+    if (index < 0) return treeUri;
+    return treeUri.substring(0, index);
+  }
+
+  String _directoryOf(String treeUri) {
+    const marker = '/dir/';
+    final index = treeUri.indexOf(marker);
+    if (index < 0) return '';
+    return Uri.decodeComponent(treeUri.substring(index + marker.length));
   }
 }
 
@@ -262,6 +309,7 @@ void main() {
       },
       enqueue: (task) async => true,
       saf: saf,
+      tempDirectory: () async => temp,
     );
     downloaderFolder = () => downloader.syncFolder ?? appDir;
     return downloader;
@@ -417,7 +465,7 @@ void main() {
     // the startup path without the download plugin: the folder resolves, then
     // the reconciliation the real init() runs right after it
     await downloader.resolveSyncFolder();
-    await downloader.reconcileNativeFolder({'song1'});
+    await downloader.reconcileSyncFolder({'song1'});
 
     expect(layoutFile.existsSync(), isTrue, reason: 'migrated into the layout');
     expect(flat.existsSync(), isFalse, reason: 'the flat file is gone');
@@ -451,7 +499,7 @@ void main() {
         .delete();
     // the sync pass's reconciliation, without the download plugin: no library
     // ids and no task records left, so the row is taken as gone
-    final forgotten = await downloader.reconcileNativeLayout(<String>{}, {});
+    final forgotten = await downloader.reconcileLayout(<String>{}, {});
     expect(forgotten, ['song1']);
 
     expect(layoutFile.existsSync(), isFalse, reason: 'the file is deleted');
@@ -498,33 +546,211 @@ void main() {
     },
   );
 
-  test('the Android SAF folder keeps its own flat naming', () async {
+  test('a completed SAF download is rewritten into the layout with tags', () async {
     const safTree =
         'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic';
     final saf = FakeSyncFolderSafClient()..addTree(safTree);
     await keyValue.store(SongDownloader.syncFolderKey, safTree);
+    await addCachedSong('song1');
+    await addToLibrary('song1');
+    final expected = await layoutPathFor('song1');
 
-    final downloader = makeDownloader(saf: saf);
-    await downloader.resolveSyncFolder();
-    expect(downloader.syncFolder, safTree);
-
-    const docUri = '$safTree/document/primary%3AMusic%2FCrossonic%2Fsong1';
+    // the transfer lands flat at the tree root, the way the plugin writes it
+    final flatUri = await saf.copyFileToTree(
+      sourcePath: fixture.path,
+      treeUri: safTree,
+      displayName: 'song1',
+    );
     final task = UriDownloadTask.fromJson({
       'taskType': 'UriDownloadTask',
       'taskId': 'song1',
       'url': 'http://music.example:4533/rest/download?id=song1',
       'group': 'song_download',
       'directory': '',
-      'filename': ':::song1::::::$docUri:::',
+      'filename': ':::song1::::::$flatUri:::',
     });
+
+    final downloader = makeDownloader(saf: saf);
+    await downloader.resolveSyncFolder();
     downloader.taskStatusUpdate(TaskStatusUpdate(task, TaskStatus.complete));
 
-    expect(downloader.isDownloaded('song1'), isTrue);
-    expect(downloader.getPath('song1'), docUri);
+    await waitFor(() async => saf.trees[safTree]!.containsKey(expected));
+
+    final layoutUri = saf.trees[safTree]![expected]!;
+    final row = (await allRows()).single;
+    expect(row.serverSongId, 'song1');
+    expect(row.path, expected);
+    expect(row.contentUri, layoutUri);
+    expect(downloader.getPath('song1'), layoutUri);
     expect(
-      await allRows(),
-      isEmpty,
-      reason: 'the SAF path writes no local_songs row of its own',
+      saf.trees[safTree]!.containsKey('song1'),
+      isFalse,
+      reason: 'the flat transfer document is dropped',
     );
+
+    // the tags were embedded into the tree's bytes, not just the transfer's
+    final tagged = File(p.join(temp.path, 'tagged.mp3'))
+      ..writeAsBytesSync(saf.docBytes[layoutUri]!);
+    final tags = const AudioMetadataTagReader().read(tagged);
+    expect(tags.title, 'Alpha');
+    expect(tags.album, 'Second Album');
+    expect(tags.artist, 'Test Artist');
+  });
+
+  test('a restored SAF transfer without a document URI is found by its name', () async {
+    const safTree =
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic';
+    final saf = FakeSyncFolderSafClient()..addTree(safTree);
+    await keyValue.store(SongDownloader.syncFolderKey, safTree);
+    await addCachedSong('song1');
+    await addToLibrary('song1');
+    final expected = await layoutPathFor('song1');
+    await saf.copyFileToTree(
+      sourcePath: fixture.path,
+      treeUri: safTree,
+      displayName: 'song1',
+    );
+
+    final downloader = makeDownloader(saf: saf);
+    await downloader.resolveSyncFolder();
+    // a task restored from a background transfer carries no fileUri
+    downloader.taskStatusUpdate(
+      TaskStatusUpdate(
+        UriDownloadTask(
+          directoryUri: Uri.parse(safTree),
+          url: 'http://music.example:4533/rest/download?id=song1',
+          filename: 'song1',
+          taskId: 'song1',
+        ),
+        TaskStatus.complete,
+      ),
+    );
+
+    await waitFor(() async => saf.trees[safTree]!.containsKey(expected));
+    expect(saf.trees[safTree]!.containsKey('song1'), isFalse);
+    final row = (await allRows()).single;
+    expect(row.path, expected);
+    expect(downloader.getPath('song1'), saf.trees[safTree]![expected]);
+  });
+
+  test('init migrates a flat SAF document left by an older build', () async {
+    const safTree =
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic';
+    final saf = FakeSyncFolderSafClient()
+      ..addTree(safTree, files: {'song1': fixture.readAsBytesSync()});
+    await keyValue.store(SongDownloader.syncFolderKey, safTree);
+    await addCachedSong('song1');
+    await addToLibrary('song1');
+    final expected = await layoutPathFor('song1');
+
+    final downloader = makeDownloader(saf: saf);
+    await downloader.resolveSyncFolder();
+    // the startup path without the download plugin: the folder resolves, then
+    // the reconciliation the real init() runs right after it
+    await downloader.reconcileSyncFolder({'song1'});
+
+    expect(saf.trees[safTree]!.containsKey(expected), isTrue);
+    expect(saf.trees[safTree]!.containsKey('song1'), isFalse);
+    final row = (await allRows()).single;
+    expect(row.serverSongId, 'song1');
+    expect(row.path, expected);
+    expect(row.contentUri, saf.trees[safTree]![expected]);
+    expect(downloader.getPath('song1'), saf.trees[safTree]![expected]);
+    expect(downloader.isDownloaded('song1'), isTrue);
+  });
+
+  test('a song that left the library takes its SAF layout document with it', () async {
+    const safTree =
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic';
+    final saf = FakeSyncFolderSafClient()..addTree(safTree);
+    await keyValue.store(SongDownloader.syncFolderKey, safTree);
+    await addCachedSong('song1');
+    await addToLibrary('song1');
+    final expected = await layoutPathFor('song1');
+    final flatUri = await saf.copyFileToTree(
+      sourcePath: fixture.path,
+      treeUri: safTree,
+      displayName: 'song1',
+    );
+
+    final downloader = makeDownloader(saf: saf);
+    await downloader.resolveSyncFolder();
+    downloader.taskStatusUpdate(
+      TaskStatusUpdate(
+        UriDownloadTask.fromJson({
+          'taskType': 'UriDownloadTask',
+          'taskId': 'song1',
+          'url': 'http://music.example:4533/rest/download?id=song1',
+          'group': 'song_download',
+          'directory': '',
+          'filename': ':::song1::::::$flatUri:::',
+        }),
+        TaskStatus.complete,
+      ),
+    );
+    await waitFor(() async => saf.trees[safTree]!.containsKey(expected));
+
+    await database.managers.songDownloadTable
+        .filter((f) => f.songId('song1'))
+        .delete();
+    final forgotten = await downloader.reconcileLayout(<String>{}, {});
+
+    expect(forgotten, ['song1']);
+    // the song's file is gone; the album cover it wrote stays with the album
+    final songDir = expected.substring(0, expected.lastIndexOf('/'));
+    expect(saf.trees[safTree]!.keys, ['$songDir/cover.jpg']);
+    expect(await allRows(), isEmpty, reason: 'the mapping row is deleted');
+    expect(downloader.isDownloaded('song1'), isFalse);
+  });
+
+  test('a SAF folder change moves the layout documents and keeps the rows', () async {
+    const firstTree =
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic';
+    const secondTree =
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FOther';
+    final saf = FakeSyncFolderSafClient()
+      ..addTree(firstTree)
+      ..addTree(secondTree);
+    await keyValue.store(SongDownloader.syncFolderKey, firstTree);
+    await addCachedSong('song1');
+    await addToLibrary('song1');
+    final expected = await layoutPathFor('song1');
+    final flatUri = await saf.copyFileToTree(
+      sourcePath: fixture.path,
+      treeUri: firstTree,
+      displayName: 'song1',
+    );
+
+    final downloader = makeDownloader(saf: saf);
+    await downloader.resolveSyncFolder();
+    downloader.taskStatusUpdate(
+      TaskStatusUpdate(
+        UriDownloadTask.fromJson({
+          'taskType': 'UriDownloadTask',
+          'taskId': 'song1',
+          'url': 'http://music.example:4533/rest/download?id=song1',
+          'group': 'song_download',
+          'directory': '',
+          'filename': ':::song1::::::$flatUri:::',
+        }),
+        TaskStatus.complete,
+      ),
+    );
+    await waitFor(() async => saf.trees[firstTree]!.containsKey(expected));
+    final beforeMove = List<int>.from(
+      saf.docBytes[saf.trees[firstTree]![expected]!]!,
+    );
+
+    final result = await downloader.setSyncFolder(secondTree);
+
+    expect(result, isA<Ok>());
+    expect(saf.trees[firstTree], isEmpty, reason: 'the old tree is left empty');
+    expect(saf.trees[secondTree]!.containsKey(expected), isTrue);
+    final movedUri = saf.trees[secondTree]![expected]!;
+    final row = (await allRows()).single;
+    expect(row.path, expected, reason: 'the layout path follows the file');
+    expect(row.contentUri, movedUri);
+    expect(downloader.getPath('song1'), movedUri);
+    expect(saf.docBytes[movedUri], beforeMove);
   });
 }

@@ -276,14 +276,21 @@ class SafSyncFolder implements SyncFolderTarget {
 
 /// Resolves the [SyncFolderTarget] for a stored folder setting, or null when
 /// the folder cannot be written on this platform (web, or an iOS bookmark
-/// the app cannot open as a folder).
+/// the app cannot open as a folder). [tempDirectory] is where a SAF document
+/// is copied for a tag write or a move; the platform's temporary directory by
+/// default, injectable for a test run, which has no path_provider.
 SyncFolderTarget? syncFolderTargetFor(
   String? folder, {
   SyncFolderSafClient? saf,
+  Future<Directory> Function()? tempDirectory,
 }) {
   if (folder == null || folder.isEmpty || kIsWeb) return null;
   if (folder.startsWith('content://')) {
-    return SafSyncFolder(saf ?? MethodChannelSyncFolderSaf(), folder);
+    return SafSyncFolder(
+      saf ?? MethodChannelSyncFolderSaf(),
+      folder,
+      tempDirectory: tempDirectory,
+    );
   }
   if (folder.startsWith('urlbookmark://')) return null;
   return FileSystemSyncFolder(folder);

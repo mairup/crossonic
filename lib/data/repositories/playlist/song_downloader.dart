@@ -170,6 +170,10 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// tests.
   late final SyncFolderSafClient _saf;
 
+  /// The directory a SAF document is copied into before a tag write or a
+  /// cross-folder move. Injectable for tests, which have no path_provider.
+  late final Future<Directory> Function() _tempDirectory;
+
   /// Reactivates a persisted iOS security-scoped bookmark URI into a usable
   /// local directory path. Injectable for tests.
   late final Future<String?> Function(String bookmark) _activateBookmark;
@@ -218,6 +222,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     void Function()? syncPass,
     Future<({BaseDirectory base, String directory})> Function()? taskLocation,
     SyncFolderSafClient? saf,
+    Future<Directory> Function()? tempDirectory,
     Future<String?> Function(String bookmark)? activateBookmark,
     Future<String?> Function({String? initialSafUri})? pickDirectory,
   }) : _client = client ?? http.Client(),
@@ -260,6 +265,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           return (base: base, directory: directory);
         };
     _saf = saf ?? MethodChannelSyncFolderSaf();
+    _tempDirectory = tempDirectory ?? getTemporaryDirectory;
     _activateBookmark =
         activateBookmark ??
         (bookmark) async {
@@ -289,19 +295,24 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
   bool get _isSafFolder => _dir != null && isSafTreeUri(_dir!);
 
-  /// Whether the sync folder is a plain filesystem folder the app reads and
-  /// rewrites into the card-4 layout. A SAF tree keeps its own flat naming.
+  /// Whether the folder is a plain filesystem path, which the sync reads and
+  /// rewrites directly. A SAF tree goes through the provider channel instead.
   bool get _isNativeFolder => !kIsWeb && _dir != null && !_isSafFolder;
 
+  /// The writer target for [folder]. A SAF document is materialized through
+  /// [_tempDirectory], the same seam the app uses for a real provider.
+  SyncFolderTarget? _folderTarget(String folder) =>
+      syncFolderTargetFor(folder, saf: _saf, tempDirectory: _tempDirectory);
+
   /// Server song id -> folder-relative layout path (forward slashes), for the
-  /// files the mapping says are on disk in a native folder.
+  /// files the mapping says are on disk.
   final Map<String, String> _layoutPaths = {};
 
   /// The `local_songs` rows this app wrote as downloads (a non-null
   /// [db.LocalSongsTableData.serverSongId]), keyed by that id. Only these rows
   /// are the sync's to move or delete; a file the user put in the folder has
   /// no such row and is never touched.
-  Future<Map<String, db.LocalSongsTableData>> _nativeRows() async {
+  Future<Map<String, db.LocalSongsTableData>> _syncRows() async {
     final rows = await (_db.select(
       _db.localSongsTable,
     )..where((t) => t.serverSongId.isNotNull())).get();
@@ -310,13 +321,18 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
   /// Every file under the current folder, as paths relative to the root with
   /// forward slashes.
-  Future<Set<String>> _nativeFilesOnDisk() async {
+  ///
+  /// A synchronous walk on purpose: [setSyncFolder] runs this from a settings
+  /// action, where a real-async listing is starved by the frame loop a
+  /// `pumpAndSettle` spins. The folder is the sync's own, so the walk is small
+  /// relative to the transfers the move is already doing.
+  Set<String> _nativeFilesOnDisk() {
     final dir = _dir;
     if (dir == null) return const {};
     final files = <String>{};
-    await for (final entity in Directory(
+    for (final entity in Directory(
       dir,
-    ).list(recursive: true, followLinks: false)) {
+    ).listSync(recursive: true, followLinks: false)) {
       if (entity is! File) continue;
       files.add(
         path.relative(entity.path, from: dir).replaceAll(path.separator, '/'),
@@ -325,19 +341,45 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     return files;
   }
 
-  /// Reads the layout state from the mapping: a row whose file is on disk
+  /// Reads the layout state from the mapping: a row whose file is in the folder
   /// becomes a layout path, a row whose file vanished is left out so the next
-  /// sync pass re-fetches it.
-  Future<void> _refreshNativeLayout() async {
+  /// sync pass re-fetches it. The row is the authority on both targets: its
+  /// path is the layout path, and on an Android SAF tree the provider's
+  /// document URI is the location [getPath] hands the player.
+  ///
+  /// [library] also keeps a legacy flat transfer file addressable (its song id
+  /// has no row yet): an upgrade must be able to play a song whose layout write
+  /// is still pending, instead of re-downloading it.
+  Future<void> _refreshLayout({Iterable<String>? library}) async {
     _layoutPaths.clear();
+    _safFileUris.clear();
     final dir = _dir;
-    if (!_isNativeFolder || dir == null) return;
-    final rows = await _nativeRows();
-    final onDisk = await _nativeFilesOnDisk();
+    if (dir == null) return;
+    final rows = await _syncRows();
+    final Set<String> onDisk;
+    final Map<String, String> safUris;
+    if (_isSafFolder) {
+      final entries = await _saf.listTree(dir);
+      onDisk = {for (final entry in entries) entry.relativePath};
+      safUris = {
+        for (final entry in entries) entry.relativePath: entry.documentUri,
+      };
+    } else {
+      onDisk = _nativeFilesOnDisk();
+      safUris = const {};
+    }
     for (final entry in rows.entries) {
-      if (onDisk.contains(entry.value.path)) {
-        _layoutPaths[entry.key] = entry.value.path;
-      }
+      if (!onDisk.contains(entry.value.path)) continue;
+      _layoutPaths[entry.key] = entry.value.path;
+      final uri = safUris[entry.value.path];
+      if (uri != null) _safFileUris[entry.key] = uri;
+    }
+    if (!_isSafFolder) return;
+    for (final id in library ?? const <String>[]) {
+      if (_layoutPaths.containsKey(id)) continue;
+      // a legacy flat transfer file sits at the root under the song's flat name
+      final uri = safUris[_flatName(id)];
+      if (uri != null) _safFileUris[id] = uri;
     }
   }
 
@@ -386,22 +428,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // the folder may be one the user already kept other files in, so only a
     // file that belongs to the offline library counts as a downloaded song
     final library = await offlineSongIds();
-    if (_isSafFolder) {
-      try {
-        final children = await _saf.listChildren(_dir!);
-        for (final entry in children.entries) {
-          final id = songIdFromFlatFilename(entry.key);
-          if (library.contains(id)) {
-            _safFileUris[id] = entry.value;
-            _downloadStatus[id] = DownloadStatus.downloaded;
-          }
-        }
-      } catch (e) {
-        Log.debug("failed to list SAF sync folder '$_dir': $e");
-      }
-    } else {
-      await reconcileNativeFolder(library);
-    }
+    await reconcileSyncFolder(library);
     for (final t
         in await _db.managers.downloadTask
             .filter(
@@ -491,29 +518,34 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     }
   }
 
-  /// Reconciles a native folder on startup: migrates the flat files an older
-  /// build left as `<songId>` into the layout, then marks every library id
-  /// whose layout file is on disk as downloaded. A flat file whose metadata is
-  /// not cached yet stays marked downloaded, so a client mid-download before
-  /// the upgrade is not re-fetched. The seam a test drives without the download
-  /// plugin [init] continues into.
+  /// Reconciles the sync folder on startup, on a plain folder or an Android SAF
+  /// tree alike: migrates the flat `<songId>` files an older build left into
+  /// the layout, then marks every library id whose file is in the folder as
+  /// downloaded. A flat file whose metadata is not cached yet stays marked
+  /// downloaded, so a client mid-download before the upgrade is not re-fetched.
+  /// The seam a test drives without the download plugin [init] continues into.
   @visibleForTesting
-  Future<void> reconcileNativeFolder(Iterable<String> library) async {
-    final dir = await Directory(_dir!).create(recursive: true);
+  Future<void> reconcileSyncFolder(Iterable<String> library) async {
+    final dir = _dir!;
     final ids = library.toSet();
-    await SyncLibraryMigrator(
-      database: _db,
-      folder: FileSystemSyncFolder(_dir!),
-      resolveSong: _cachedSong,
-    ).migrate(ids);
-    await _refreshNativeLayout();
+    final target = _folderTarget(dir);
+    if (target != null) {
+      if (!_isSafFolder) await Directory(dir).create(recursive: true);
+      await SyncLibraryMigrator(
+        database: _db,
+        folder: target,
+        resolveSong: _cachedSong,
+      ).migrate(ids);
+    }
+    await _refreshLayout(library: ids);
     for (final id in ids) {
-      if (_layoutPaths.containsKey(id)) {
+      if (_layoutPaths.containsKey(id) || _safFileUris.containsKey(id)) {
         _downloadStatus[id] = DownloadStatus.downloaded;
       }
     }
+    if (_isSafFolder) return;
     _downloadStatus.addEntries(
-      await dir
+      await Directory(dir)
           .list()
           .map(
             (f) => MapEntry(songIdFromFlatFilename(path.basename(f.path)), f),
@@ -526,7 +558,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     );
   }
 
-  /// Reconciles the layout rows of a native folder against the offline
+  /// Reconciles the layout rows of the sync folder against the offline
   /// library, in both directions: a row whose file vanished loses the row so
   /// the song is fetched again; a row whose song left the library (or whose
   /// stored format is no longer the wanted one) loses its file and row, while
@@ -534,16 +566,18 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// removed from [songIds]. Returns the ids whose download task record the
   /// caller must forget. Ownership is the row, so a file the user put in the
   /// folder (no row) is never touched.
+  ///
+  /// Works on a plain folder and an Android SAF tree: the file is deleted by
+  /// its absolute path, or by the document URI the provider assigned.
   @visibleForTesting
-  Future<List<String>> reconcileNativeLayout(
+  Future<List<String>> reconcileLayout(
     Set<String> songIds,
     Map<String, String> formatById,
   ) async {
     final forgotten = <String>[];
-    final dir = _dir;
-    if (dir == null || _isSafFolder) return forgotten;
-    await _refreshNativeLayout();
-    for (final entry in (await _nativeRows()).entries) {
+    if (_dir == null) return forgotten;
+    await _refreshLayout();
+    for (final entry in (await _syncRows()).entries) {
       final id = entry.key;
       final row = entry.value;
       if (!_layoutPaths.containsKey(id)) {
@@ -561,8 +595,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         Log.trace("found downloaded file for song $id");
         continue;
       }
-      final file = File(path.join(dir, path.joinAll(row.path.split('/'))));
-      if (file.existsSync()) await file.delete();
+      await _deleteLayoutFile(id, row);
       await (_db.delete(
         _db.localSongsTable,
       )..where((t) => t.uuid.equals(row.uuid))).go();
@@ -575,6 +608,37 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       Log.debug("deleted downloaded file for song $id");
     }
     return forgotten;
+  }
+
+  /// Deletes the file of a mapping row: by the content URI the provider
+  /// assigned on a SAF tree, by its absolute layout path on a plain folder.
+  Future<void> _deleteLayoutFile(String id, db.LocalSongsTableData row) async {
+    if (_isSafFolder) {
+      final uri = _safFileUris[id] ?? row.contentUri;
+      _safFileUris.remove(id);
+      if (uri != null) await _saf.deleteDocument(uri);
+      return;
+    }
+    final dir = _dir;
+    if (dir == null) return;
+    final file = File(path.join(dir, path.joinAll(row.path.split('/'))));
+    if (file.existsSync()) await file.delete();
+  }
+
+  /// Deletes a transfer file by the location it landed at: a document URI on a
+  /// SAF tree, an absolute path on a plain folder.
+  Future<void> _deleteFlatFile(String location) =>
+      _deleteLocation(location, saf: _isSafFolder);
+
+  /// Deletes [location], addressed the way the folder kind it belongs to is:
+  /// a document URI through the provider when [saf], an absolute path else.
+  Future<void> _deleteLocation(String location, {required bool saf}) async {
+    if (saf) {
+      await _saf.deleteDocument(location);
+      return;
+    }
+    final file = File(location);
+    if (await file.exists()) await file.delete();
   }
 
   @override
@@ -680,94 +744,88 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           r.taskId: downloadFormatKeyOfUri(Uri.parse(r.task.url)),
       };
 
+      if (!_isSafFolder) await Directory(_dir!).create(recursive: true);
+
+      // the mapping rows the app wrote are the authority for the layout files
+      // on both targets; the task records of what it dropped are forgotten
+      // here, where the download plugin is available
+      final forgotten = await reconcileLayout(songIds, formatById);
+      for (final id in forgotten) {
+        FileDownloader().database.deleteRecordWithId(id);
+      }
+      if (forgotten.isNotEmpty) {
+        changed = true;
+        await onLayoutChanged?.call();
+      }
+
+      // legacy flat transfer files: a download an older build (or a migration
+      // whose metadata was not cached yet) leaves at the folder root, named by
+      // its song id. They are not layout files, so the rows do not see them.
+      final Map<String, String> flatFiles = {}; // flat name -> location
       if (_isSafFolder) {
-        final Map<String, String> children;
         try {
-          children = await _saf.listChildren(_dir!);
+          for (final entry in await _saf.listTree(_dir!)) {
+            if (entry.relativePath.contains('/')) continue;
+            flatFiles[entry.relativePath] = entry.documentUri;
+          }
         } catch (e) {
           Log.debug("failed to list SAF sync folder '$_dir': $e");
           return;
         }
-        for (final entry in children.entries) {
-          final id = songIdFromFlatFilename(entry.key);
-          final docUri = entry.value;
-          if (!formatById.containsKey(id)) {
-            Log.debug("leaving '$id' alone: not a file this app downloaded");
-            continue;
-          }
-          if (songIds.contains(id) &&
-              await _formatMatches(formatById[id], id)) {
-            songIds.remove(id);
-            if (_safFileUris[id] != docUri ||
-                _downloadStatus[id] != DownloadStatus.downloaded) {
-              changed = true;
-            }
-            _safFileUris[id] = docUri;
-            _downloadStatus[id] = DownloadStatus.downloaded;
-            Log.trace("found downloaded file for song $id");
-            continue;
-          }
-          await _saf.deleteDocument(docUri);
-          final hadUri = _safFileUris.remove(id) != null;
-          FileDownloader().database.deleteRecordWithId(id);
-          final hadStatus = _downloadStatus.remove(id) != null;
-          if (hadUri || hadStatus) changed = true;
-          Log.debug("deleted downloaded file for song $id");
-        }
       } else {
-        final dir = await Directory(_dir!).create(recursive: true);
-
-        // the mapping rows the app wrote are the authority for the layout
-        // files; the task records of what it dropped are forgotten here, where
-        // the download plugin is available
-        final forgotten = await reconcileNativeLayout(songIds, formatById);
-        for (final id in forgotten) {
-          FileDownloader().database.deleteRecordWithId(id);
-        }
-        if (forgotten.isNotEmpty) {
-          changed = true;
-          await onLayoutChanged?.call();
-        }
-
-        for (final f in await dir.list().toList()) {
-          final id = songIdFromFlatFilename(path.basename(f.path));
-          // the legacy flat names only: a directory is not a file this app
-          // wrote, and its contents are the layout's, not the transfer's
+        for (final f in await Directory(_dir!).list().toList()) {
+          // a directory is not a file this app wrote, and its contents are the
+          // layout's, not the transfer's
           if (f is! File) continue;
-          // a song the mapping already holds is done: its flat file is the
-          // transfer this pass is looking at, and the layout write is about to
-          // delete it. Reading it as a file that left the library would drop
-          // the song's task record and re-download it.
-          if (_layoutPaths.containsKey(id)) continue;
-          // a file the app did not write has no task record, and the folder may be
-          // one the user already kept other files in: those are not the sync's to
-          // delete, however the library changes
-          if (!formatById.containsKey(id)) {
-            Log.debug("leaving '$id' alone: not a file this app downloaded");
-            continue;
-          }
-          if (songIds.contains(id) &&
-              await _formatMatches(formatById[id], id)) {
-            songIds.remove(id);
-            if (_downloadStatus[id] != DownloadStatus.downloaded) {
-              changed = true;
-            }
-            _downloadStatus[id] = DownloadStatus.downloaded;
-            Log.trace("found downloaded file for song $id");
-            continue;
-          }
-          // the file left the library, or its format is not the one the setting
-          // asks for: drop the file and its record; in the second case the id stays
-          // in songIds, so the wanted format is fetched again
-          File(f.path).delete();
-          FileDownloader().database.deleteRecordWithId(id);
-          if (_downloadStatus.remove(id) != null) changed = true;
-          Log.debug("deleted downloaded file for song $id");
+          flatFiles[path.basename(f.path)] = f.path;
         }
-
-        // the layout map must not name the files the pass just deleted
-        await _refreshNativeLayout();
       }
+      for (final entry in flatFiles.entries) {
+        final id = songIdFromFlatFilename(entry.key);
+        // a song the mapping already holds is done: its flat file is the
+        // transfer this pass is looking at, and the layout write is about to
+        // delete it. Reading it as a file that left the library would drop the
+        // song's task record and re-download it.
+        if (_layoutPaths.containsKey(id)) {
+          // once the transfer's record is gone too, the file is residue of a
+          // layout write whose delete failed; it is the sync's to drop
+          if (formatById.containsKey(id)) continue;
+          await _deleteFlatFile(entry.value);
+          Log.debug("deleted leftover transfer file for song $id");
+          continue;
+        }
+        // a file the app did not write has no task record, and the folder may be
+        // one the user already kept other files in: those are not the sync's to
+        // delete, however the library changes
+        if (!formatById.containsKey(id)) {
+          Log.debug("leaving '$id' alone: not a file this app downloaded");
+          continue;
+        }
+        if (songIds.contains(id) && await _formatMatches(formatById[id], id)) {
+          songIds.remove(id);
+          if (_safFileUris[id] != entry.value ||
+              _downloadStatus[id] != DownloadStatus.downloaded) {
+            changed = true;
+          }
+          if (_isSafFolder) _safFileUris[id] = entry.value;
+          _downloadStatus[id] = DownloadStatus.downloaded;
+          Log.trace("found downloaded file for song $id");
+          continue;
+        }
+        // the file left the library, or its format is not the one the setting
+        // asks for: drop the file and its record; in the second case the id stays
+        // in songIds, so the wanted format is fetched again
+        await _deleteFlatFile(entry.value);
+        FileDownloader().database.deleteRecordWithId(id);
+        _safFileUris.remove(id);
+        if (_downloadStatus.remove(id) != null) changed = true;
+        Log.debug("deleted downloaded file for song $id");
+      }
+
+      // the layout map must not name the files the pass just deleted; the
+      // library keeps a legacy flat transfer addressable, which this pass has
+      // just added to the map
+      await _refreshLayout(library: {...songIds, ..._downloadStatus.keys});
 
       for (final id in songIds.toList()) {
         final record = await FileDownloader().database.recordForId(id);
@@ -1002,33 +1060,39 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // moving would land in the folder the library is leaving, after the
     // move has already looked at it, and stay behind
     await _cancelGroup();
-    final newSafUris = <String, String>{};
+    // the songs the app wrote in the old folder: the library's, plus what the
+    // sync still tracks in memory
+    final owned = {...await offlineSongIds(), ..._downloadStatus.keys};
     if (old != null) {
       // only the files the app wrote move; a folder the user picked may
       // already hold their own files, which are none of the sync's business
-      final owned = {...await offlineSongIds(), ..._downloadStatus.keys};
+      // the layout files are nested, so they move by their mapping row's
+      // relative path, on both folder kinds; only rows (files this app wrote)
+      // ever move
+      final layoutCounts = await _moveLayoutFiles(
+        from: old,
+        to: activeDir,
+        fromIsSaf: oldIsSaf,
+        toIsSaf: targetIsSaf,
+      );
+      Log.debug(
+        "moved ${layoutCounts.moved} layout files to '$activeDir', ${layoutCounts.failed} left behind",
+      );
       if (!oldIsSaf && !targetIsSaf) {
-        // the layout files are nested, so they move by their mapping row's
-        // relative path; only rows (files this app wrote) ever move
-        final layoutCounts = await _moveLayoutFiles(old, activeDir);
-        Log.debug(
-          "moved ${layoutCounts.moved} layout files to '$activeDir', ${layoutCounts.failed} left behind",
-        );
         final counts = await moveSyncLibraryFiles(old, activeDir, owned);
         Log.debug(
           "moved ${counts.moved} flat synced files to '$activeDir', ${counts.failed} left behind",
         );
       } else {
-        final counts = await _moveBetweenSafAndLocal(
+        final counts = await _moveFlatTransferFiles(
           from: old,
           fromIsSaf: oldIsSaf,
           to: activeDir,
           toIsSaf: targetIsSaf,
           owned: owned,
-          newSafUris: newSafUris,
         );
         Log.debug(
-          "moved ${counts.moved} synced files to '$activeDir', ${counts.failed} left behind",
+          "moved ${counts.moved} flat transfer files to '$activeDir', ${counts.failed} left behind",
         );
       }
     }
@@ -1036,163 +1100,186 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // pointed at the default path, so a fresh client behaves the same
     _customFolder = targetIsDefault ? null : storedValue;
     _dir = activeDir;
-    _safFileUris
-      ..clear()
-      ..addAll(newSafUris);
+    // re-read the new folder: the rows now carry the provider's URIs (or none,
+    // on a plain path), and the files that arrived are exactly the downloaded
+    // songs
+    await _refreshLayout(library: owned);
     notifyListeners();
     _syncPass();
     return const Result.ok(null);
   }
 
-  /// Moves the native layout files to [to] by their mapping row's relative
-  /// path. Only rows move, never an arbitrary file: a folder the user picked
-  /// may already hold their own music. A copy-then-delete handles a folder on
-  /// another filesystem; a file that cannot move is counted as failed and left
-  /// for the sync pass to re-fetch.
-  Future<({int moved, int failed})> _moveLayoutFiles(
-    String from,
-    String to,
-  ) async {
+  /// Moves the layout files to [to] by their mapping row's relative path, from
+  /// a plain folder or a SAF tree to either kind. Only rows move, never an
+  /// arbitrary file: a folder the user picked may already hold their own music.
+  /// A file that cannot move is counted as failed and left for the sync pass to
+  /// re-fetch.
+  Future<({int moved, int failed})> _moveLayoutFiles({
+    required String from,
+    required String to,
+    required bool fromIsSaf,
+    required bool toIsSaf,
+  }) async {
     var moved = 0;
     var failed = 0;
-    if (path.equals(from, to) || !Directory(from).existsSync()) {
+    if (!fromIsSaf && path.equals(from, to)) return (moved: 0, failed: 0);
+    if (!fromIsSaf && !Directory(from).existsSync()) {
       return (moved: 0, failed: 0);
     }
-    for (final row in (await _nativeRows()).values) {
-      final source = File(path.join(from, path.joinAll(row.path.split('/'))));
-      if (!source.existsSync()) continue;
-      final destination = File(
-        path.join(to, path.joinAll(row.path.split('/'))),
-      );
+    final source = _folderTarget(from);
+    final destination = _folderTarget(to);
+    if (source == null || destination == null) return (moved: 0, failed: 0);
+    // a synchronous create: this runs from a settings action, where a
+    // real-async create is starved by the frame loop a pumpAndSettle spins
+    if (!toIsSaf) Directory(to).createSync(recursive: true);
+
+    /// Copies [relativePath] from the old folder to the new one and deletes the
+    /// old copy. Null when the old folder does not hold the file.
+    Future<SyncFolderFile?> moveFile(String relativePath) async {
+      final file = await source.fileAt(relativePath);
+      if (file == null) return null;
+      MaterializedSyncFile? materialized;
       try {
-        await destination.parent.create(recursive: true);
-        await source.copy(destination.path);
-        await source.delete();
-        // the map follows the file: the relative path is the same under the
-        // new root, so no directory walk is needed here
-        final id = row.serverSongId;
-        if (id != null) _layoutPaths[id] = row.path;
+        materialized = fromIsSaf
+            ? await source.materialize(file.location)
+            : MaterializedSyncFile(file: File(file.location), temporary: false);
+        final existing = await destination.fileAt(relativePath);
+        final written = await destination.writeFile(
+          relativePath,
+          materialized.file,
+          existingLocation: existing?.location,
+        );
+        await _deleteLocation(file.location, saf: fromIsSaf);
+        return written;
+      } finally {
+        if (materialized?.temporary ?? false) {
+          try {
+            await materialized!.file.delete();
+          } catch (_) {}
+        }
+      }
+    }
+
+    for (final row in (await _syncRows()).values) {
+      final id = row.serverSongId;
+      if (id == null) continue;
+      try {
+        final written = await moveFile(row.path);
+        if (written == null) continue;
+        // the provider assigns the destination's document URI, so the row is
+        // rewritten as the file moves: on a SAF tree the URI is the location,
+        // on a plain folder the path is
+        await (_db.update(
+          _db.localSongsTable,
+        )..where((t) => t.uuid.equals(row.uuid))).write(
+          db.LocalSongsTableCompanion(
+            contentUri: Value(toIsSaf ? written.location : null),
+          ),
+        );
+        _layoutPaths[id] = row.path;
+        if (toIsSaf) {
+          _safFileUris[id] = written.location;
+        } else {
+          _safFileUris.remove(id);
+        }
         moved++;
       } on Exception catch (e) {
         Log.debug("failed to move layout file '${row.path}': $e");
+        _downloadStatus.remove(id);
+        failed++;
+      }
+    }
+
+    // album covers hang off the album directory, not off a song row, so they
+    // are moved the same way; only a cover this app wrote has a row
+    for (final cover in await _db.select(_db.syncAlbumCoversTable).get()) {
+      final relativePath = '${cover.directory}/$syncAlbumCoverFileName';
+      try {
+        final written = await moveFile(relativePath);
+        if (written != null) moved++;
+      } on Exception catch (e) {
+        Log.debug("failed to move the album cover '$relativePath': $e");
         failed++;
       }
     }
     return (moved: moved, failed: failed);
   }
 
-  Future<({int moved, int failed})> _moveBetweenSafAndLocal({
+  /// Moves the legacy flat transfer files an older build left under a song id,
+  /// between a plain folder and a SAF tree. Layout files move with their mapping
+  /// rows through [_moveLayoutFiles]; these have no row, so they are matched by
+  /// their flat name and only for an id the library still owns. A file that
+  /// cannot move is counted as failed and left for the sync pass to re-fetch.
+  Future<({int moved, int failed})> _moveFlatTransferFiles({
     required String from,
     required bool fromIsSaf,
     required String to,
     required bool toIsSaf,
     required Set<String> owned,
-    required Map<String, String> newSafUris,
   }) async {
     var moved = 0;
     var failed = 0;
+    final transferFiles = <String, String>{}; // song id -> location it sits at
+    // a song the mapping already holds has its layout file, which moves with
+    // its row; a flat copy of the same id is residue, not the song's home
+    final layoutIds = (await _syncRows()).keys.toSet();
     try {
-      if (!fromIsSaf && toIsSaf) {
-        if (!Directory(from).existsSync()) return (moved: 0, failed: 0);
-        final existing = await _saf.listChildren(to);
-        for (final row in (await _nativeRows()).values) {
-          final id = row.serverSongId;
-          if (id == null || !owned.contains(id)) continue;
-          final source = File(
-            path.join(from, path.joinAll(row.path.split('/'))),
-          );
-          if (!source.existsSync()) continue;
-          try {
-            final flat = _flatName(id);
-            final destUri = await _saf.copyFileToTree(
-              sourcePath: source.path,
-              treeUri: to,
-              displayName: flat,
-              existingDocUri: existing[flat],
-            );
-            newSafUris[id] = destUri;
-            await (_db.delete(
-              _db.localSongsTable,
-            )..where((t) => t.uuid.equals(row.uuid))).go();
-            _layoutPaths.remove(id);
-            try {
-              source.deleteSync();
-            } on Exception catch (_) {}
-            moved++;
-          } on Exception catch (_) {
-            _downloadStatus.remove(id);
-            failed++;
-          }
+      if (fromIsSaf) {
+        for (final entry in (await _saf.listChildren(from)).entries) {
+          final id = songIdFromFlatFilename(entry.key);
+          if (!owned.contains(id) || layoutIds.contains(id)) continue;
+          transferFiles[id] = entry.value;
         }
+      } else {
+        if (!Directory(from).existsSync()) return (moved: 0, failed: 0);
         for (final entry in Directory(from).listSync()) {
+          // the root's files only: a directory is the layout's, not a transfer's
           if (entry is! File) continue;
           final id = songIdFromFlatFilename(path.basename(entry.path));
-          if (!owned.contains(id)) continue;
-          if (newSafUris.containsKey(id)) {
-            try {
-              entry.deleteSync();
-            } on Exception catch (_) {}
-            continue;
-          }
-          try {
-            final destUri = await _saf.copyFileToTree(
-              sourcePath: entry.path,
+          if (!owned.contains(id) || layoutIds.contains(id)) continue;
+          transferFiles[id] = entry.path;
+        }
+      }
+      // a synchronous create: this runs from a settings action, where a
+      // real-async create is starved by the frame loop a pumpAndSettle spins
+      if (!toIsSaf) Directory(to).createSync(recursive: true);
+      final existing = toIsSaf
+          ? await _saf.listChildren(to)
+          : const <String, String>{};
+      for (final entry in transferFiles.entries) {
+        final id = entry.key;
+        try {
+          if (!fromIsSaf && toIsSaf) {
+            await _saf.copyFileToTree(
+              sourcePath: entry.value,
               treeUri: to,
               displayName: _flatName(id),
               existingDocUri: existing[_flatName(id)],
             );
-            newSafUris[id] = destUri;
-            try {
-              entry.deleteSync();
-            } on Exception catch (_) {}
-            moved++;
-          } on Exception catch (_) {
-            _downloadStatus.remove(id);
-            failed++;
-          }
-        }
-      } else if (fromIsSaf && toIsSaf) {
-        final srcChildren = await _saf.listChildren(from);
-        final existing = await _saf.listChildren(to);
-        for (final entry in srcChildren.entries) {
-          final id = songIdFromFlatFilename(entry.key);
-          if (!owned.contains(id)) continue;
-          try {
-            final destUri = await _saf.copyDocumentToTree(
+          } else if (fromIsSaf && toIsSaf) {
+            await _saf.copyDocumentToTree(
               sourceDocUri: entry.value,
               destTreeUri: to,
               displayName: _flatName(id),
               existingDocUri: existing[_flatName(id)],
             );
-            newSafUris[id] = destUri;
-            await _saf.deleteDocument(entry.value);
-            moved++;
-          } on Exception catch (_) {
-            _downloadStatus.remove(id);
-            failed++;
-          }
-        }
-      } else if (fromIsSaf && !toIsSaf) {
-        Directory(to).createSync(recursive: true);
-        final srcChildren = await _saf.listChildren(from);
-        for (final entry in srcChildren.entries) {
-          final id = songIdFromFlatFilename(entry.key);
-          if (!owned.contains(id)) continue;
-          try {
+          } else {
             await _saf.copyDocumentToFile(
               sourceDocUri: entry.value,
               destPath: path.join(to, _flatName(id)),
             );
-            await _saf.deleteDocument(entry.value);
-            moved++;
-          } on Exception catch (_) {
-            _downloadStatus.remove(id);
-            failed++;
           }
+          await _deleteLocation(entry.value, saf: fromIsSaf);
+          moved++;
+        } on Exception catch (_) {
+          _downloadStatus.remove(id);
+          failed++;
         }
       }
     } on Exception catch (e) {
-      Log.debug("failed to move sync library files from '$from' to '$to': $e");
+      Log.debug(
+        "failed to move the flat transfer files from '$from' to '$to': $e",
+      );
       _downloadStatus.removeWhere((id, _) => owned.contains(id));
     }
     return (moved: moved, failed: failed);
@@ -1245,65 +1332,55 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (_customFolder != null) {
       await _cancelGroup();
       final keep = await offlineSongIds();
-      final layoutRows = (!_isSafFolder && _dir != null)
-          ? await _nativeRows()
-          : const <String, db.LocalSongsTableData>{};
+      final rows = await _syncRows();
       final pruneIds = <String>{
         ..._downloadStatus.keys.where((id) => !keep.contains(id)),
-        ...layoutRows.keys.where((id) => !keep.contains(id)),
+        ...rows.keys.where((id) => !keep.contains(id)),
       };
       var dbChanged = false;
-      if (pruneIds.isNotEmpty) {
-        if (_isSafFolder) {
-          try {
-            final children = pruneIds.any((id) => !_safFileUris.containsKey(id))
-                ? await _saf.listChildren(_dir!)
-                : const <String, String>{};
-            for (final id in pruneIds) {
-              final uri = _safFileUris.remove(id) ?? children[_flatName(id)];
-              if (uri != null) {
-                await _saf.deleteDocument(uri);
-              }
-              _downloadStatus.remove(id);
-            }
-          } on Exception catch (e) {
-            Log.debug("failed to prune SAF files during reset: $e");
-            for (final id in pruneIds) {
-              _safFileUris.remove(id);
-              _downloadStatus.remove(id);
-            }
-          }
-        } else if (_dir != null) {
-          for (final id in pruneIds) {
-            final layoutRel = _layoutPaths.remove(id) ?? layoutRows[id]?.path;
-            if (layoutRel != null) {
-              final layoutFile = File(
-                path.join(_dir!, path.joinAll(layoutRel.split('/'))),
-              );
-              if (layoutFile.existsSync()) {
-                try {
-                  layoutFile.deleteSync();
-                } on Exception catch (_) {}
-              }
-            }
-            final row = layoutRows[id];
-            if (row != null) {
+      if (pruneIds.isNotEmpty && _dir != null) {
+        final transferFiles = _isSafFolder
+            ? await _saf
+                  .listChildren(_dir!)
+                  .then(
+                    (children) => {
+                      for (final entry in children.entries)
+                        songIdFromFlatFilename(entry.key): entry.value,
+                    },
+                  )
+            : const <String, String>{};
+        for (final id in pruneIds) {
+          // the layout file belongs to the row, whichever folder holds it
+          final row = rows[id];
+          if (row != null) {
+            try {
+              await _deleteLayoutFile(id, row);
               await (_db.delete(
                 _db.localSongsTable,
               )..where((t) => t.uuid.equals(row.uuid))).go();
               dbChanged = true;
+            } on Exception catch (e) {
+              Log.debug("failed to prune the layout file of $id: $e");
             }
-            final file = File(path.join(_dir!, _flatName(id)));
-            if (file.existsSync()) {
-              try {
-                file.deleteSync();
-              } on Exception catch (_) {}
+          }
+          // and a legacy flat transfer file of the same song
+          try {
+            if (_isSafFolder) {
+              final uri = transferFiles[id];
+              if (uri != null) await _saf.deleteDocument(uri);
+            } else {
+              final file = File(path.join(_dir!, _flatName(id)));
+              if (file.existsSync()) file.deleteSync();
             }
-            _downloadStatus.remove(id);
+          } on Exception catch (e) {
+            Log.debug("failed to prune the flat transfer file of $id: $e");
           }
-          if (dbChanged) {
-            await onLayoutChanged?.call();
-          }
+          _layoutPaths.remove(id);
+          _safFileUris.remove(id);
+          _downloadStatus.remove(id);
+        }
+        if (dbChanged) {
+          await onLayoutChanged?.call();
         }
       }
       final folderResult = await setSyncFolder(await _defaultDir());
@@ -1581,8 +1658,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
             !_safFileUris.containsKey(status.task.taskId)) {
           unawaited(_refreshSafUri(status.task.taskId));
         }
-        if (_isNativeFolder) {
-          unawaited(_finalizeNativeDownload(status.task.taskId));
+        if (_isNativeFolder || _isSafFolder) {
+          unawaited(_finalizeDownload(status.task.taskId, task: status.task));
         }
       case TaskStatus.notFound || TaskStatus.failed || TaskStatus.canceled:
         // a deliberate cancel (the song left the library) is not a failure;
@@ -1633,28 +1710,63 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     } catch (_) {}
   }
 
-  /// Rewrites a completed native transfer into the card-4 layout with tags,
-  /// then drops the flat transfer file. A song whose metadata is not cached
-  /// (or a file that never landed) is left exactly as it is: the next scan or
-  /// the startup migration picks it up with the metadata it has.
-  Future<void> _finalizeNativeDownload(String id) async {
+  /// Rewrites a completed transfer into the card-4 layout with tags, then drops
+  /// the flat transfer file. Works on a plain folder and an Android SAF tree: a
+  /// SAF document is materialized to a temporary file for the tag write and
+  /// copied back into the tree at its layout path, by the same writer.
+  ///
+  /// A song whose metadata is not cached (or a file that never landed) is left
+  /// exactly as it is: the next scan or the startup migration picks it up with
+  /// the metadata it has.
+  Future<void> _finalizeDownload(String id, {Task? task}) async {
     final dir = _dir;
-    if (dir == null || _isSafFolder) return;
+    if (dir == null) return;
+    final target = _folderTarget(dir);
+    if (target == null) return;
+    String? transferLocation;
+    MaterializedSyncFile? materialized;
     try {
-      final flat = File(path.join(dir, _flatName(id)));
-      if (!await flat.exists()) return;
+      if (_isSafFolder) {
+        transferLocation =
+            switch (task) {
+              final UriTask t => t.fileUri?.toString(),
+              _ => null,
+            } ??
+            _safFileUris[id];
+        if (transferLocation == null) {
+          // the plugin did not report the document it wrote (a task restored
+          // from a background transfer does not carry one): the transfer is at
+          // the tree root under the song's flat name
+          try {
+            transferLocation = (await _saf.listChildren(dir))[_flatName(id)];
+          } catch (_) {}
+        }
+        if (transferLocation == null) return;
+        materialized = await target.materialize(transferLocation);
+      } else {
+        final flat = File(path.join(dir, _flatName(id)));
+        if (!await flat.exists()) return;
+        transferLocation = flat.path;
+        materialized = MaterializedSyncFile(file: flat, temporary: false);
+      }
       final song = await _cachedSong(id);
       if (song == null) return;
-      final target = syncFolderTargetFor(dir);
-      if (target == null) return;
-      final written = await SyncLibraryWriter(
-        database: _db,
-        folder: target,
-        coverBytes: coverBytes,
-      ).writeSong(song, flat, extension: detectAudioExtension(flat));
+      final written =
+          await SyncLibraryWriter(
+            database: _db,
+            folder: target,
+            coverBytes: coverBytes,
+          ).writeSong(
+            song,
+            materialized.file,
+            extension: detectAudioExtension(materialized.file),
+          );
       if (_dir != dir) return;
       _layoutPaths[id] = written.relativePath;
-      if (await flat.exists()) await flat.delete();
+      if (_isSafFolder) _safFileUris[id] = written.location;
+      // the transfer file is the download's, and the layout file now holds the
+      // same bytes: dropping it keeps one file per song
+      await _deleteFlatFile(transferLocation);
       await onLayoutChanged?.call();
       notifyListeners();
       Log.debug(
@@ -1666,6 +1778,12 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       // is fire-and-forget from the transfer callback, so nothing may escape
       // here — a closed database (a test, a logout racing the write) included.
       Log.debug("could not write the layout file for $id", e: e, st: st);
+    } finally {
+      if (materialized?.temporary ?? false) {
+        try {
+          await materialized!.file.delete();
+        } catch (_) {}
+      }
     }
   }
 
@@ -1702,33 +1820,29 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       await FileDownloader().cancelTaskWithId(song.id);
       await FileDownloader().database.deleteRecordWithId(song.id);
       if (_isSafFolder) {
-        final uri =
+        final transfer =
             _safFileUris.remove(song.id) ??
             (await _saf.listChildren(_dir!))[_flatName(song.id)];
-        if (uri != null) {
-          await _saf.deleteDocument(uri);
+        if (transfer != null) {
+          await _saf.deleteDocument(transfer);
         }
       } else {
         final file = File(path.join(_dir!, _flatName(song.id)));
         if (file.existsSync()) {
           await file.delete();
         }
-        // the layout is where a native folder actually stores the song; drop
-        // the file and its mapping row so nothing points at the deleted bytes
-        final layoutRow = (await _nativeRows())[song.id];
-        if (layoutRow != null) {
-          final layoutFile = File(
-            path.join(_dir!, path.joinAll(layoutRow.path.split('/'))),
-          );
-          if (layoutFile.existsSync()) {
-            await layoutFile.delete();
-          }
-          await (_db.delete(
-            _db.localSongsTable,
-          )..where((t) => t.uuid.equals(layoutRow.uuid))).go();
-          await onLayoutChanged?.call();
-        }
+      }
+      // the layout is where the folder actually stores the song; drop the file
+      // and its mapping row so nothing points at the deleted bytes
+      final layoutRow = (await _syncRows())[song.id];
+      if (layoutRow != null) {
+        await _deleteLayoutFile(song.id, layoutRow);
+        await (_db.delete(
+          _db.localSongsTable,
+        )..where((t) => t.uuid.equals(layoutRow.uuid))).go();
         _layoutPaths.remove(song.id);
+        _safFileUris.remove(song.id);
+        await onLayoutChanged?.call();
       }
       _downloadStatus.remove(song.id);
       notifyListeners();
@@ -1796,10 +1910,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           }
         } else {
           // the user picked this folder: the app deletes the files it wrote
-          // there (named by song id), never the folder it does not own
-          await _refreshNativeLayout();
-          final rows = await _nativeRows();
-          for (final id in library) {
+          // there (layout files by their row, legacy transfers by song id),
+          // never the folder it does not own
+          await _refreshLayout();
+          final rows = await _syncRows();
+          for (final id in {...library, ...rows.keys}) {
             final layout = _layoutPaths[id];
             if (layout != null) {
               final layoutFile = File(

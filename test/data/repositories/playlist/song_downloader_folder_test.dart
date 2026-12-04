@@ -42,6 +42,7 @@ class MockKeyValueRepository extends Mock implements KeyValueRepository {}
 
 class FakeSyncFolderSafClient implements SyncFolderSafClient {
   final Set<String> validTrees = {};
+  final Set<String> directories = {};
   final Map<String, Map<String, String>> trees = {};
   final Map<String, List<int>> docBytes = {};
   Future<String?> Function({String? initialUri})? onPickDirectory;
@@ -58,7 +59,7 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
   }
 
   String _docUri(String treeUri, String name) =>
-      '$treeUri/document/${_nextId++}_$name';
+      '$treeUri/document/${_nextId++}_${Uri.encodeComponent(name)}';
 
   @override
   Future<String?> pickDirectory({String? initialUri}) async {
@@ -80,18 +81,17 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
 
   @override
   Future<Map<String, String>> listChildren(String treeUri) async {
-    if (!validTrees.contains(treeUri)) {
-      throw const AppException('Selected folder is not accessible');
-    }
-    return Map<String, String>.from(trees[treeUri] ?? const {});
+    _requireTree(treeUri);
+    return {
+      for (final entry in trees[treeUri]!.entries)
+        if (!entry.key.contains('/')) entry.key: entry.value,
+    };
   }
 
   @override
   Future<List<SafTreeEntry>> listTree(String treeUri) async {
-    if (!validTrees.contains(treeUri)) {
-      throw const AppException('Selected folder is not accessible');
-    }
-    return (trees[treeUri] ?? const {}).entries
+    _requireTree(treeUri);
+    return trees[treeUri]!.entries
         .map(
           (entry) => SafTreeEntry(
             relativePath: entry.key,
@@ -119,14 +119,9 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     required String displayName,
     String? existingDocUri,
   }) async {
-    if (!validTrees.contains(treeUri)) {
-      throw const AppException('Target SAF folder unavailable');
-    }
+    _requireTree(_rootOf(treeUri));
     final bytes = File(sourcePath).readAsBytesSync();
-    final destUri = existingDocUri ?? _docUri(treeUri, displayName);
-    trees[treeUri]![displayName] = destUri;
-    docBytes[destUri] = bytes;
-    return destUri;
+    return _store(treeUri, displayName, bytes, existingDocUri);
   }
 
   @override
@@ -150,14 +145,17 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     required String displayName,
     String? existingDocUri,
   }) async {
+    _requireTree(_rootOf(destTreeUri));
     final bytes = docBytes[sourceDocUri];
-    if (bytes == null || !validTrees.contains(destTreeUri)) {
+    if (bytes == null) {
       throw const AppException('Copy between SAF trees failed');
     }
-    final destUri = existingDocUri ?? _docUri(destTreeUri, displayName);
-    trees[destTreeUri]![displayName] = destUri;
-    docBytes[destUri] = List<int>.from(bytes);
-    return destUri;
+    return _store(
+      destTreeUri,
+      displayName,
+      List<int>.from(bytes),
+      existingDocUri,
+    );
   }
 
   @override
@@ -165,8 +163,54 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     required String treeUri,
     required String relativePath,
   }) async {
-    // the writer tests use their own fake; the settings tests never call this
-    return treeUri;
+    _requireTree(treeUri);
+    directories.add(relativePath);
+    return '$treeUri/dir/${Uri.encodeComponent(relativePath)}';
+  }
+
+  void _requireTree(String treeUri) {
+    if (!validTrees.contains(treeUri)) {
+      throw const AppException('Selected folder is not accessible');
+    }
+  }
+
+  String _store(
+    String treeUri,
+    String displayName,
+    List<int> bytes,
+    String? existingDocUri,
+  ) {
+    final directory = _directoryOf(treeUri);
+    final relativePath = directory.isEmpty
+        ? displayName
+        : '$directory/$displayName';
+    final tree = trees[_rootOf(treeUri)]!;
+    if (existingDocUri != null && docBytes.containsKey(existingDocUri)) {
+      tree.removeWhere((_, uri) => uri == existingDocUri);
+      docBytes[existingDocUri] = bytes;
+      tree[relativePath] = existingDocUri;
+      return existingDocUri;
+    }
+    final uri = _docUri(treeUri, relativePath);
+    tree[relativePath] = uri;
+    docBytes[uri] = bytes;
+    return uri;
+  }
+
+  /// The tree root of [treeUri], which may be a directory token
+  /// `ensureDirectory` returned rather than the tree itself.
+  String _rootOf(String treeUri) {
+    const marker = '/dir/';
+    final index = treeUri.indexOf(marker);
+    if (index < 0) return treeUri;
+    return treeUri.substring(0, index);
+  }
+
+  String _directoryOf(String treeUri) {
+    const marker = '/dir/';
+    final index = treeUri.indexOf(marker);
+    if (index < 0) return '';
+    return Uri.decodeComponent(treeUri.substring(index + marker.length));
   }
 }
 
@@ -287,6 +331,7 @@ void main() {
               return true;
             },
       saf: saf,
+      tempDirectory: () async => temp,
       pickDirectory: pickDirectory,
     );
     // the seam reads the instance it belongs to, so a folder change is seen
@@ -766,7 +811,7 @@ void main() {
       expect(downloader.getPath('mp31'), docUri);
     });
 
-    test('migrates native layout files to SAF, deletes local_songs rows, and resolves SAF URIs', () async {
+    test('moves native layout files to SAF, keeps the rows, and resolves SAF URIs', () async {
       const songId = 'srvA:song1';
       final saf = FakeSyncFolderSafClient()..addTree(safTreeA);
       final old = Directory(appDir)..createSync(recursive: true);
@@ -797,26 +842,26 @@ void main() {
 
       final downloader = makeDownloader(saf: saf);
       await downloader.resolveSyncFolder();
-      downloader.taskStatusUpdate(
-        TaskStatusUpdate(
-          DownloadTask(url: 'http://music.example/$songId', taskId: songId),
-          TaskStatus.complete,
-        ),
-      );
 
       final result = await downloader.setSyncFolder(safTreeA);
 
       expect(result, isA<Ok>());
       expect(layoutFile.existsSync(), isFalse);
-      expect(
-        File(path.join(old.path, safeFlatFilename(songId))).existsSync(),
-        isFalse,
-      );
-      expect(await database.select(database.localSongsTable).get(), isEmpty);
-      final expectedUri = saf.trees[safTreeA]![safeFlatFilename(songId)];
+      // the startup reconcile marks the moved files downloaded, exactly as it
+      // does for a library the app opens on
+      await downloader.reconcileSyncFolder({songId});
+      // the layout path is kept: the row is the sync's record of the file, and
+      // the SAF tree holds the same structure as a native folder
+      expect(saf.trees[safTreeA]!.keys, contains(layoutRel));
+      final expectedUri = saf.trees[safTreeA]![layoutRel];
       expect(expectedUri, isNotNull);
       expect(String.fromCharCodes(saf.docBytes[expectedUri]!), 'layout-bytes');
       expect(downloader.getPath(songId), expectedUri);
+
+      final rows = await database.select(database.localSongsTable).get();
+      expect(rows, hasLength(1));
+      expect(rows.single.path, layoutRel);
+      expect(rows.single.contentUri, expectedUri);
     });
   });
 
