@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:crossonic/ui/home/home_page.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -101,4 +102,41 @@ void main() {
 
     verify(() => home.refreshAll()).called(1);
   });
+  testWidgets('a picked folder reports the scan', (tester) async {
+    when(() => sync.pickFolder()).thenAnswer((_) async => const Result.ok(true));
+    await pump(tester, folderConfigured: false);
+
+    await tester.tap(find.text("Choose folder"));
+    await tester.pumpAndSettle();
+
+    expect(find.text("Scanning folder…"), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('closing the picker without a choice says nothing', (
+    tester,
+  ) async {
+    when(() => sync.pickFolder())
+        .thenAnswer((_) async => const Result.ok(false));
+    await pump(tester, folderConfigured: false);
+
+    await tester.tap(find.text("Choose folder"));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('a failing picker reports the failure', (tester) async {
+    when(() => sync.pickFolder()).thenAnswer(
+      (_) async => const Result.error(AppException("Folder is not readable")),
+    );
+    await pump(tester, folderConfigured: false);
+
+    await tester.tap(find.text("Choose folder"));
+    await tester.pumpAndSettle();
+
+    expect(find.text("Folder is not readable"), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
 }

@@ -181,4 +181,32 @@ void main() {
     expect(viewModel.status, FetchStatus.success);
     expect(viewModel.albumId, 'a1');
   });
+  test(
+    'the raw share id matches the album song by its resolved id',
+    () async {
+      // a share link carries the server's raw id, while the album lists the
+      // repository's namespaced ids: the track is found through the id the
+      // repository resolved for the fetched song, not the requested one
+      when(() => subsonic.getSong('1/2')).thenAnswer(
+        (_) async => Result.ok(makeSong('srv:1/2', albumId: 'a1')),
+      );
+      when(() => subsonic.getAlbum('a1')).thenAnswer(
+        (_) async => Result.ok(
+          makeAlbum('a1', [
+            makeSong('srv:1/1', albumId: 'a1'),
+            makeSong('srv:1/2', albumId: 'a1'),
+            makeSong('srv:1/3', albumId: 'a1'),
+          ]),
+        ),
+      );
+
+      final viewModel = buildViewModel();
+      await viewModel.load('1/2');
+
+      expect(viewModel.status, FetchStatus.success);
+      expect(viewModel.albumId, 'a1');
+      verify(() => queue.replace(any(), 1)).called(1);
+    },
+  );
+
 }

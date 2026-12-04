@@ -199,4 +199,21 @@ void main() {
     expect(find.text("Offline - showing downloaded favorites"), findsNothing);
     expect(find.text("Song 1"), findsOneWidget);
   });
+  testWidgets("the favorites header no longer offers a download action", (
+    tester,
+  ) async {
+    // the favorites sync toggle moved to Settings -> Local Synchronization;
+    // the page's header must not keep a second entry for the same setting
+    when(
+      () => subsonic.getStarredSongs(),
+    ).thenAnswer((_) async => Result.ok([makeSong("1")]));
+
+    await tester.pumpWidget(buildPage(mode: "favorites"));
+    await tester.pumpAndSettle();
+
+    expect(find.text("Download"), findsNothing);
+    expect(find.text("Remove downloads"), findsNothing);
+    expect(find.byIcon(Icons.download), findsNothing);
+  });
+
 }
