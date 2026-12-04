@@ -126,7 +126,13 @@ extension SyncFolderSafClientLookup on SyncFolderSafClient {
   }) async {
     final self = this;
     if (self is SyncFolderSafDocumentLookup) {
-      return self.findDocument(treeUri: treeUri, relativePath: relativePath);
+      // the cast is load-bearing: `is` does not promote to an unrelated
+      // interface type, so `self.findDocument` would resolve back to this
+      // extension and recurse until the stack overflows
+      return (self as SyncFolderSafDocumentLookup).findDocument(
+        treeUri: treeUri,
+        relativePath: relativePath,
+      );
     }
     final entries = await listTree(treeUri);
     for (final entry in entries) {

@@ -292,4 +292,80 @@ void main() {
       );
     });
   });
+
+  group('findDocument', () {
+    test('a targeted lookup answers once, without the extension', () async {
+      final client = _LookupSafClient();
+      final entry = await client.findDocument(
+        treeUri: 'content://tree/music',
+        relativePath: 'Artist/Album/01 - Track.mp3',
+      );
+
+      expect(entry?.documentUri, 'content://doc/1');
+      expect(client.lookups, 1);
+      expect(
+        client.listTreeCalls,
+        0,
+        reason: 'the targeted lookup walks the path segments itself',
+      );
+    });
+
+    test('a client without the lookup falls back to the tree walk', () async {
+      final client = _PlainSafClient();
+      final entry = await client.findDocument(
+        treeUri: 'content://tree/music',
+        relativePath: 'Artist/Album/01 - Track.mp3',
+      );
+
+      expect(entry?.documentUri, 'content://doc/1');
+      expect(client.listTreeCalls, 1);
+    });
+  });
+}
+
+/// A client that implements the targeted lookup, like the method channel
+/// bridge does. `is` does not promote to an unrelated interface, so the
+/// extension must cast before calling it or it calls itself.
+class _LookupSafClient extends Fake
+    implements SyncFolderSafClient, SyncFolderSafDocumentLookup {
+  int lookups = 0;
+  int listTreeCalls = 0;
+
+  @override
+  Future<SafTreeEntry?> findDocument({
+    required String treeUri,
+    required String relativePath,
+  }) async {
+    lookups++;
+    return SafTreeEntry(
+      relativePath: relativePath,
+      documentUri: 'content://doc/1',
+      lastModified: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      size: 1,
+    );
+  }
+
+  @override
+  Future<List<SafTreeEntry>> listTree(String treeUri) async {
+    listTreeCalls++;
+    return const [];
+  }
+}
+
+/// A client that only walks the tree, so [findDocument] matches by path.
+class _PlainSafClient extends Fake implements SyncFolderSafClient {
+  int listTreeCalls = 0;
+
+  @override
+  Future<List<SafTreeEntry>> listTree(String treeUri) async {
+    listTreeCalls++;
+    return [
+      SafTreeEntry(
+        relativePath: 'Artist/Album/01 - Track.mp3',
+        documentUri: 'content://doc/1',
+        lastModified: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        size: 1,
+      ),
+    ];
+  }
 }
