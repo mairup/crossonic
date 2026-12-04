@@ -6,16 +6,22 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:convert';
+
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/auth_state.dart';
 import 'package:crossonic/data/repositories/auth/encrypted_storage.dart';
 import 'package:crossonic/data/repositories/auth/models/server_features.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
+import 'package:crossonic/data/services/database/converters/artist_ref_list_converter.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/models/server_info.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/result.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -141,6 +147,223 @@ void main() {
         );
       },
     );
+
+    test("migrates all unscoped database rows into the legacy server with FK enforcement on", () async {
+      const legacyUri = "https://legacy.example.com";
+      stubServer(legacyUri);
+      await keyValue.store("server_uri", legacyUri);
+      await token().persist(storage);
+
+      await database.customStatement("PRAGMA foreign_keys = ON");
+      final now = DateTime.utc(2026, 1, 1);
+
+      await database.managers.songTable.create(
+        (o) => o(
+          id: "s1",
+          coverId: "cv1",
+          title: "Song 1",
+          displayArtist: "Artist 1",
+          albumId: const Value("alb1"),
+          albumName: const Value("Album 1"),
+          artists: Value([ArtistRef(id: "art1", name: "Artist 1")]),
+          updated: now,
+        ),
+      );
+      await database.managers.playlistTable.create(
+        (o) => o(
+          id: "pl1",
+          name: "Offline List",
+          created: now,
+          changed: now,
+          durationMs: 120000,
+          songCount: 1,
+          coverArt: const Value("plcv1"),
+          download: const Value(true),
+        ),
+      );
+      await database.managers.playlistSongTable.create(
+        (o) => o(playlistId: "pl1", songId: "s1", index: 0),
+      );
+      await database.managers.favoritesTable.create(
+        (o) => o(id: "s1", type: FavoriteType.song.name, starred: now),
+      );
+      await database.managers.queueTable.create(
+        (o) => o(id: "q1", name: "Default"),
+      );
+      await database.managers.queueSongTable.create(
+        (o) => o(queueId: "q1", index: 0, songId: "s1"),
+      );
+      await database.managers.priorityQueueSongTable.create(
+        (o) => o(index: 0, songId: "s1"),
+      );
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: "s1", added: now),
+      );
+      await database.managers.collectionDownloadTable.create(
+        (o) => o(id: "alb1", type: "album", added: now),
+      );
+      await database.managers.scrobbleTable.create(
+        (o) => o(songId: "s1", startTime: now, listenDurationMs: 30000),
+      );
+      await database.managers.localSongsTable.create(
+        (o) => o(
+          uuid: "local-uuid-1",
+          path: "Artist/Album/01.mp3",
+          lastModified: now,
+          scannedAt: now,
+          serverSongId: const Value("s1"),
+        ),
+      );
+      await database.managers.downloadTask.create(
+        (o) => o(
+          taskId: "s1",
+          type: "record",
+          object: jsonEncode({
+            "taskId": "s1",
+            "task": {"taskId": "s1", "url": "https://example/s1"},
+          }),
+          group: const Value("song_download"),
+          status: const Value("complete"),
+          updated: now,
+        ),
+      );
+
+      final repo = buildRepository();
+      await repo.loadState();
+      final serverId = repo.servers.firstWhere((s) => !s.isLocal).id;
+
+      final songs = await database.select(database.songTable).get();
+      expect(songs.map((s) => s.id), ["$serverId:s1"]);
+      expect(songs.single.coverId, "$serverId:cv1");
+      expect(songs.single.albumId, "$serverId:alb1");
+      expect(songs.single.artists.single.id, "$serverId:art1");
+
+      final playlists = await database.select(database.playlistTable).get();
+      expect(playlists.single.id, "$serverId:pl1");
+      expect(playlists.single.coverArt, "$serverId:plcv1");
+      expect(playlists.single.download, isTrue);
+
+      final ps = await database.select(database.playlistSongTable).get();
+      expect(ps.single.playlistId, "$serverId:pl1");
+      expect(ps.single.songId, "$serverId:s1");
+
+      final favs = await database.select(database.favoritesTable).get();
+      expect(favs.single.id, "$serverId:s1");
+
+      final qs = await database.select(database.queueSongTable).get();
+      expect(qs.single.songId, "$serverId:s1");
+
+      final pqs = await database.select(database.priorityQueueSongTable).get();
+      expect(pqs.single.songId, "$serverId:s1");
+
+      final sd = await database.select(database.songDownloadTable).get();
+      expect(sd.single.songId, "$serverId:s1");
+
+      final cd = await database.select(database.collectionDownloadTable).get();
+      expect(cd.single.id, "$serverId:alb1");
+
+      final sc = await database.select(database.scrobbleTable).get();
+      expect(sc.single.songId, "$serverId:s1");
+
+      final ls = await database.select(database.localSongsTable).get();
+      expect(ls.single.serverSongId, "$serverId:s1");
+
+      final dt = await database.select(database.downloadTask).get();
+      expect(dt.single.taskId, "$serverId:s1");
+      final decoded = jsonDecode(dt.single.object) as Map<String, dynamic>;
+      expect(decoded["taskId"], "$serverId:s1");
+      expect(
+        (decoded["task"] as Map<String, dynamic>)["taskId"],
+        "$serverId:s1",
+      );
+    });
+
+    test("loadState completes partial-upgrade unscoped rows and skips local:/duplicates", () async {
+      const uri = "https://one.example.com";
+      stubServer(uri);
+      final config = ServerConfig(
+        id: "srv1",
+        label: "one.example.com",
+        uri: Uri.parse(uri),
+      );
+      await keyValue.store("server_configs", [config]);
+      await keyValue.store("active_server_id", "srv1");
+      await token().persistFor(storage, "srv1");
+
+      await database.customStatement("PRAGMA foreign_keys = ON");
+      final now = DateTime.utc(2026, 1, 1);
+
+      // Unscoped song + playlist + scoped playlist already populated
+      await database.managers.songTable.create(
+        (o) => o(
+          id: "s1",
+          coverId: "cv1",
+          title: "Song 1",
+          displayArtist: "Artist 1",
+          updated: now,
+        ),
+      );
+      await database.managers.songTable.create(
+        (o) => o(
+          id: "local:uuid-local",
+          coverId: "",
+          title: "Local Track",
+          displayArtist: "Local Artist",
+          updated: now,
+        ),
+      );
+      await database.managers.playlistTable.create(
+        (o) => o(
+          id: "srv1:pl1",
+          name: "Scoped Playlist",
+          created: now,
+          changed: now,
+          durationMs: 1000,
+          songCount: 1,
+          download: const Value(true),
+        ),
+      );
+      // Playlist whose playlistId is scoped (srv1:pl1) while songId remained unscoped
+      await database.managers.playlistSongTable.create(
+        (o) => o(playlistId: "srv1:pl1", songId: "s1", index: 0),
+      );
+      // Unscoped playlist whose scoped target already has a row
+      await database.managers.playlistTable.create(
+        (o) => o(
+          id: "pl1",
+          name: "Old Unscoped Playlist",
+          created: now,
+          changed: now,
+          durationMs: 1000,
+          songCount: 1,
+          download: const Value(true),
+        ),
+      );
+      await database.managers.playlistSongTable.create(
+        (o) => o(playlistId: "pl1", songId: "s1", index: 0),
+      );
+      await database.managers.favoritesTable.create(
+        (o) => o(
+          id: "local:uuid-local",
+          type: FavoriteType.song.name,
+          starred: now,
+        ),
+      );
+
+      final repo = buildRepository();
+      await repo.loadState();
+
+      final ps = await database.select(database.playlistSongTable).get();
+      expect(ps, hasLength(1));
+      expect(ps.single.playlistId, "srv1:pl1");
+      expect(ps.single.songId, "srv1:s1");
+
+      final favs = await database.select(database.favoritesTable).get();
+      expect(favs.single.id, "local:uuid-local");
+
+      final songs = await database.select(database.songTable).get();
+      expect(songs.map((s) => s.id).toSet(), {"srv1:s1", "local:uuid-local"});
+    });
   });
 
   group("addServer", () {

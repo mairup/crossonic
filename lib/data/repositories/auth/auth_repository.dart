@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -18,6 +19,8 @@ import 'package:crossonic/data/repositories/auth/models/server_features.dart';
 import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
+import 'package:crossonic/data/services/database/converters/artist_ref_list_converter.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/exceptions.dart';
@@ -74,6 +77,10 @@ class AuthRepository extends ChangeNotifier {
   static const _serverConfigsKey = "server_configs";
   static const _activeServerIdKey = "active_server_id";
 
+  // set once the pre-scoping rows have been migrated, so later startups do not
+  // rescan the tables for unscoped ids
+  static const _unscopedRowsMigratedKey = "db.unscoped_rows_migrated";
+
   static String _featuresKey(String id) => "server_features_$id";
   static String _musicFoldersKey(String id) => "music_folders.selected_$id";
 
@@ -128,6 +135,13 @@ class AuthRepository extends ChangeNotifier {
         } else {
           await _loadFeatures(server.id);
         }
+      }
+      if (_servers.any((s) => !s.isLocal) &&
+          await _keyValue.loadString(_unscopedRowsMigratedKey) == null) {
+        // rows written before server scoping are adopted once; the marker keeps
+        // every later startup from reading all tables to look for them
+        await _migrateUnscopedDatabaseRows(_firstRealServer().id);
+        await _keyValue.store(_unscopedRowsMigratedKey, "1");
       }
     }
 
@@ -215,7 +229,7 @@ class AuthRepository extends ChangeNotifier {
       await _keyValue.remove(_legacyMusicFoldersKey);
     }
 
-    await _migrateLegacyFavorites(id);
+    await _migrateUnscopedDatabaseRows(id);
 
     final rawState = await _storage.read(AuthState.storageKey);
     if (rawState != null) {
@@ -234,15 +248,76 @@ class AuthRepository extends ChangeNotifier {
     return true;
   }
 
-  Future<void> _migrateLegacyFavorites(String serverId) async {
-    final rows = await _database.managers.favoritesTable.get();
-    final unscoped = rows.where((r) => !r.id.contains(":")).toList();
-    if (unscoped.isEmpty) return;
+  bool _isUnscoped(String id) => !id.contains(":");
+
+  Future<void> _migrateUnscopedDatabaseRows(String fallbackServerId) async {
+    final unscopedFavs = (await _database.managers.favoritesTable.get())
+        .where((r) => _isUnscoped(r.id))
+        .toList();
+    final unscopedPlaylists = (await _database.managers.playlistTable.get())
+        .where((r) => _isUnscoped(r.id))
+        .toList();
+    final unscopedSongsList = (await _database.managers.songTable.get())
+        .where((r) => _isUnscoped(r.id))
+        .toList();
+    final unscopedPlaylistSongs =
+        (await _database.managers.playlistSongTable.get())
+            .where((r) => _isUnscoped(r.playlistId) || _isUnscoped(r.songId))
+            .toList();
+    final unscopedQueueSongs = (await _database.managers.queueSongTable.get())
+        .where((r) => _isUnscoped(r.songId))
+        .toList();
+    final unscopedPrioQueueSongs =
+        (await _database.managers.priorityQueueSongTable.get())
+            .where((r) => _isUnscoped(r.songId))
+            .toList();
+    final unscopedSongDownloads =
+        (await _database.managers.songDownloadTable.get())
+            .where((r) => _isUnscoped(r.songId))
+            .toList();
+    final unscopedCollectionDownloads =
+        (await _database.managers.collectionDownloadTable.get())
+            .where((r) => _isUnscoped(r.id))
+            .toList();
+    final unscopedScrobbles = (await _database.managers.scrobbleTable.get())
+        .where((r) => _isUnscoped(r.songId))
+        .toList();
+    final localSongRows = await (_database.select(
+      _database.localSongsTable,
+    )..where((t) => t.serverSongId.isNotNull())).get();
+    final unscopedLocalSongs = localSongRows
+        .where((r) => _isUnscoped(r.serverSongId!))
+        .toList();
+    final unscopedDownloadTasks = (await _database.managers.downloadTask.get())
+        .where((r) => _isUnscoped(r.taskId))
+        .toList();
+
+    if (unscopedFavs.isEmpty &&
+        unscopedPlaylists.isEmpty &&
+        unscopedSongsList.isEmpty &&
+        unscopedPlaylistSongs.isEmpty &&
+        unscopedQueueSongs.isEmpty &&
+        unscopedPrioQueueSongs.isEmpty &&
+        unscopedSongDownloads.isEmpty &&
+        unscopedCollectionDownloads.isEmpty &&
+        unscopedScrobbles.isEmpty &&
+        unscopedLocalSongs.isEmpty &&
+        unscopedDownloadTasks.isEmpty) {
+      return;
+    }
+
+    Log.debug(
+      "migrating unscoped database rows to server '$fallbackServerId'...",
+    );
+    // legacy rows carry no server; with the single-server history this
+    // migration exists for, the only server that can have written them is the
+    // first real one, so they are adopted by it
+
     await _database.transaction(() async {
-      for (final row in unscoped) {
+      for (final row in unscopedFavs) {
         await _database.managers.favoritesTable.create(
           (o) => o(
-            id: "$serverId:${row.id}",
+            id: "$fallbackServerId:${row.id}",
             type: row.type,
             starred: row.starred,
           ),
@@ -250,6 +325,274 @@ class AuthRepository extends ChangeNotifier {
         );
         await _database.managers.favoritesTable
             .filter((f) => f.id(row.id) & f.type(row.type))
+            .delete();
+      }
+
+      for (final p in unscopedPlaylists) {
+        final newId = "$fallbackServerId:${p.id}";
+        final newCover =
+            p.coverArt != null &&
+                p.coverArt!.isNotEmpty &&
+                _isUnscoped(p.coverArt!)
+            ? "$fallbackServerId:${p.coverArt!}"
+            : p.coverArt;
+        final existing = await _database.managers.playlistTable
+            .filter((f) => f.id(newId))
+            .getSingleOrNull();
+        if (existing != null) {
+          if (p.download && !existing.download) {
+            await _database.managers.playlistTable
+                .filter((f) => f.id(newId))
+                .update((o) => o(download: const Value(true)));
+          }
+        } else {
+          await _database.managers.playlistTable.create(
+            (o) => o(
+              id: newId,
+              name: p.name,
+              comment: Value(p.comment),
+              songCount: p.songCount,
+              durationMs: p.durationMs,
+              created: p.created,
+              changed: p.changed,
+              coverArt: Value(newCover),
+              download: Value(p.download),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+        }
+      }
+
+      final unscopedSongs = {for (final r in unscopedSongsList) r.id: r};
+      final ensuredSongs = <String>{};
+
+      Future<void> ensureScopedSong(String serverId, String rawId) async {
+        final newId = "$serverId:$rawId";
+        if (!ensuredSongs.add(newId)) return;
+        final src = unscopedSongs[rawId];
+        if (src == null) return;
+        final newCoverId = src.coverId.isNotEmpty && _isUnscoped(src.coverId)
+            ? "$serverId:${src.coverId}"
+            : src.coverId;
+        final newAlbumId =
+            src.albumId != null &&
+                src.albumId!.isNotEmpty &&
+                _isUnscoped(src.albumId!)
+            ? "$serverId:${src.albumId!}"
+            : src.albumId;
+        final newArtists = src.artists
+            .map(
+              (a) => ArtistRef(
+                id: a.id.isNotEmpty && _isUnscoped(a.id)
+                    ? "$serverId:${a.id}"
+                    : a.id,
+                name: a.name,
+              ),
+            )
+            .toList();
+        await _database.managers.songTable.create(
+          (o) => o(
+            id: newId,
+            coverId: newCoverId,
+            title: src.title,
+            displayArtist: src.displayArtist,
+            artists: Value(newArtists),
+            albumId: Value(newAlbumId),
+            albumName: Value(src.albumName),
+            genres: Value(src.genres),
+            durationMs: Value(src.durationMs),
+            bpm: Value(src.bpm),
+            trackNr: Value(src.trackNr),
+            discNr: Value(src.discNr),
+            trackGain: Value(src.trackGain),
+            albumGain: Value(src.albumGain),
+            fallbackGain: Value(src.fallbackGain),
+            originalDate: Value(src.originalDate),
+            releaseDate: Value(src.releaseDate),
+            contentType: Value(src.contentType),
+            sampleRate: Value(src.sampleRate),
+            bitRate: Value(src.bitRate),
+            bitDepth: Value(src.bitDepth),
+            updated: src.updated,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+
+      for (final rawId in unscopedSongs.keys) {
+        await ensureScopedSong(fallbackServerId, rawId);
+      }
+
+      for (final ps in unscopedPlaylistSongs) {
+        final newPlaylistId = _isUnscoped(ps.playlistId)
+            ? "$fallbackServerId:${ps.playlistId}"
+            : ps.playlistId;
+        final ownerServer = scopeServerId(newPlaylistId) ?? fallbackServerId;
+        final newSongId = _isUnscoped(ps.songId)
+            ? "$ownerServer:${ps.songId}"
+            : ps.songId;
+        if (_isUnscoped(ps.songId)) {
+          await ensureScopedSong(ownerServer, ps.songId);
+        }
+        final alreadyPopulated =
+            ps.playlistId != newPlaylistId &&
+            await _database.managers.playlistSongTable
+                .filter((f) => f.playlistId.id.equals(newPlaylistId))
+                .exists();
+        final songExists = await _database.managers.songTable
+            .filter((f) => f.id(newSongId))
+            .exists();
+        final playlistExists = await _database.managers.playlistTable
+            .filter((f) => f.id(newPlaylistId))
+            .exists();
+        if (!alreadyPopulated && songExists && playlistExists) {
+          await _database.managers.playlistSongTable
+              .filter((f) => f.id(ps.id))
+              .update(
+                (o) => o(
+                  playlistId: Value(newPlaylistId),
+                  songId: Value(newSongId),
+                ),
+              );
+        } else {
+          await _database.managers.playlistSongTable
+              .filter((f) => f.id(ps.id))
+              .delete();
+        }
+      }
+
+      for (final qs in unscopedQueueSongs) {
+        await ensureScopedSong(fallbackServerId, qs.songId);
+        final newSongId = "$fallbackServerId:${qs.songId}";
+        if (await _database.managers.songTable
+            .filter((f) => f.id(newSongId))
+            .exists()) {
+          await _database.managers.queueSongTable
+              .filter((f) => f.id(qs.id))
+              .update((o) => o(songId: Value(newSongId)));
+        } else {
+          await _database.managers.queueSongTable
+              .filter((f) => f.id(qs.id))
+              .delete();
+        }
+      }
+
+      for (final pqs in unscopedPrioQueueSongs) {
+        await ensureScopedSong(fallbackServerId, pqs.songId);
+        final newSongId = "$fallbackServerId:${pqs.songId}";
+        if (await _database.managers.songTable
+            .filter((f) => f.id(newSongId))
+            .exists()) {
+          await _database.managers.priorityQueueSongTable
+              .filter((f) => f.id(pqs.id))
+              .update((o) => o(songId: Value(newSongId)));
+        } else {
+          await _database.managers.priorityQueueSongTable
+              .filter((f) => f.id(pqs.id))
+              .delete();
+        }
+      }
+
+      for (final p in unscopedPlaylists) {
+        await _database.managers.playlistTable
+            .filter((f) => f.id(p.id))
+            .delete();
+      }
+      for (final rawId in unscopedSongs.keys) {
+        await _database.managers.songTable.filter((f) => f.id(rawId)).delete();
+      }
+
+      for (final sd in unscopedSongDownloads) {
+        await _database.managers.songDownloadTable.create(
+          (o) => o(songId: "$fallbackServerId:${sd.songId}", added: sd.added),
+          mode: InsertMode.insertOrIgnore,
+        );
+        await _database.managers.songDownloadTable
+            .filter((f) => f.songId(sd.songId))
+            .delete();
+      }
+
+      for (final cd in unscopedCollectionDownloads) {
+        await _database.managers.collectionDownloadTable.create(
+          (o) => o(
+            id: "$fallbackServerId:${cd.id}",
+            type: cd.type,
+            added: cd.added,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+        await _database.managers.collectionDownloadTable
+            .filter((f) => f.id(cd.id) & f.type(cd.type))
+            .delete();
+      }
+
+      for (final sc in unscopedScrobbles) {
+        await _database.managers.scrobbleTable.create(
+          (o) => o(
+            songId: "$fallbackServerId:${sc.songId}",
+            startTime: sc.startTime,
+            listenDurationMs: sc.listenDurationMs,
+            songDurationMs: Value(sc.songDurationMs),
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+        await _database.managers.scrobbleTable
+            .filter((f) => f.songId(sc.songId) & f.startTime(sc.startTime))
+            .delete();
+      }
+
+      final claimedServerSongIds = {
+        for (final r in localSongRows)
+          if (!_isUnscoped(r.serverSongId!)) r.serverSongId!,
+      };
+      for (final ls in unscopedLocalSongs) {
+        final newServerSongId = "$fallbackServerId:${ls.serverSongId}";
+        if (claimedServerSongIds.add(newServerSongId)) {
+          await (_database.update(
+            _database.localSongsTable,
+          )..where((t) => t.uuid.equals(ls.uuid))).write(
+            LocalSongsTableCompanion(serverSongId: Value(newServerSongId)),
+          );
+        } else {
+          await (_database.update(_database.localSongsTable)
+                ..where((t) => t.uuid.equals(ls.uuid)))
+              .write(const LocalSongsTableCompanion(serverSongId: Value(null)));
+        }
+      }
+
+      for (final dt in unscopedDownloadTasks) {
+        final newTaskId = "$fallbackServerId:${dt.taskId}";
+        var updatedObject = dt.object;
+        try {
+          final decoded = jsonDecode(dt.object);
+          if (decoded is Map<String, dynamic>) {
+            if (decoded['taskId'] is String &&
+                _isUnscoped(decoded['taskId'] as String)) {
+              decoded['taskId'] = newTaskId;
+            }
+            if (decoded['task'] is Map<String, dynamic>) {
+              final taskMap = decoded['task'] as Map<String, dynamic>;
+              if (taskMap['taskId'] is String &&
+                  _isUnscoped(taskMap['taskId'] as String)) {
+                taskMap['taskId'] = newTaskId;
+              }
+            }
+            updatedObject = jsonEncode(decoded);
+          }
+        } catch (_) {}
+        await _database.managers.downloadTask.create(
+          (o) => o(
+            taskId: newTaskId,
+            type: dt.type,
+            object: updatedObject,
+            group: Value(dt.group),
+            status: Value(dt.status),
+            updated: dt.updated,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+        await _database.managers.downloadTask
+            .filter((f) => f.taskId(dt.taskId) & f.type(dt.type))
             .delete();
       }
     });
