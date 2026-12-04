@@ -150,6 +150,96 @@ void main() {
     expect(find.text('Connect'), findsOneWidget);
   });
 
+  testWidgets('"Choose predefined server" returns to the dropdown', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      config: nativeServerConfig(['crossonic.example.com']),
+    );
+
+    await tester.tap(find.text('Use another server'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FormBuilderTextField), findsOneWidget);
+
+    await tester.tap(find.text('Choose predefined server'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DropdownMenu<PredefinedServer>), findsOneWidget);
+    expect(find.byType(FormBuilderTextField), findsNothing);
+  });
+
+  testWidgets('a failed locked connect shows Retry, and retrying goes on', (
+    tester,
+  ) async {
+    var calls = 0;
+    when(() => auth.connect(any())).thenAnswer((_) async {
+      calls++;
+      return calls == 1
+          ? Result.error(Exception('down'))
+          : const Result.ok(null);
+    });
+
+    await pump(tester, config: _twoServers(lock: true));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Retry'), findsOneWidget);
+
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+
+    // the successful retry sends an unauthenticated user to login
+    verify(
+      () => router.replaceAll(
+        any(
+          that: predicate<List<PageRouteInfo>>(
+            (r) => r.any((p) => p.routeName == LoginRoute.name),
+          ),
+        ),
+      ),
+    ).called(1);
+    expect(find.text('Retry'), findsNothing);
+
+    // let the failure's snackbar timer expire
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('an authenticated connect pops back to the caller', (
+    tester,
+  ) async {
+    when(() => auth.isAuthenticated).thenReturn(true);
+    when(() => router.canPop()).thenReturn(true);
+    when(() => router.pop()).thenReturn(null);
+
+    await pump(tester, config: _twoServers(lock: true));
+    await tester.pumpAndSettle();
+
+    verify(() => router.pop()).called(1);
+    verifyNever(() => router.replaceAll(any()));
+  });
+
+  testWidgets(
+    'an authenticated connect from the root replaces the stack with Main',
+    (tester) async {
+      when(() => auth.isAuthenticated).thenReturn(true);
+      when(() => router.canPop()).thenReturn(false);
+
+      await pump(tester, config: _twoServers(lock: true));
+      await tester.pumpAndSettle();
+
+      verify(
+        () => router.replaceAll(
+          any(
+            that: predicate<List<PageRouteInfo>>(
+              (r) => r.any((p) => p.routeName == MainRoute.name),
+            ),
+          ),
+        ),
+      ).called(1);
+      verifyNever(() => router.pop());
+    },
+  );
+
   testWidgets('a native build lists its claimed hosts and a custom server', (
     tester,
   ) async {

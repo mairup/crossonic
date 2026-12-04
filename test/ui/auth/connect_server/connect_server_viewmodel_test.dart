@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/web_config/web_server_config.dart';
 import 'package:crossonic/ui/auth/connect_server/connect_server_viewmodel.dart';
@@ -23,6 +25,17 @@ void main() {
 
   ConnectServerViewModel buildConfigured(WebServerConfig config) =>
       ConnectServerViewModel(authRepository: auth, webConfig: config);
+
+  WebServerConfig predefined() => WebServerConfig(
+    servers: [
+      PredefinedServer(url: 'https://one.example.com', label: 'One'),
+      PredefinedServer(
+        url: 'https://two.example.com',
+        label: 'Two',
+        isDefault: true,
+      ),
+    ],
+  );
 
   group('connect', () {
     test('completes successfully when the repository connects', () async {
@@ -186,6 +199,112 @@ void main() {
 
       await vm.connect.execute(Uri.parse('https://music.example.com'));
       expect(vm.connect.completed, isTrue);
+    });
+  });
+
+  group('custom server', () {
+    test('setCustomServer switches to the free-text field and notifies', () {
+      final vm = buildConfigured(predefined());
+      var notified = false;
+      vm.addListener(() => notified = true);
+
+      vm.setCustomServer(true);
+
+      expect(vm.customServer, isTrue);
+      expect(notified, isTrue);
+    });
+
+    test('setCustomServer ignores a repeated value', () {
+      final vm = buildConfigured(predefined());
+      var notified = 0;
+      vm.addListener(() => notified++);
+
+      vm.setCustomServer(false);
+
+      expect(vm.customServer, isFalse);
+      expect(notified, 0);
+    });
+
+    test('setCustomServer is a no-op on a locked deployment', () {
+      final config = WebServerConfig(
+        servers: [
+          PredefinedServer(url: 'https://one.example.com', label: 'One'),
+        ],
+        lock: true,
+      );
+      when(() => auth.connect(any()))
+          .thenAnswer((_) async => const Result.ok(null));
+      final vm = buildConfigured(config);
+
+      vm.setCustomServer(true);
+
+      expect(vm.customServer, isFalse);
+    });
+  });
+
+  group('connectFailed', () {
+    test('stays false while connects succeed', () async {
+      when(() => auth.connect(any()))
+          .thenAnswer((_) async => const Result.ok(null));
+      final vm = buildViewModel();
+
+      await vm.connect.execute(Uri.parse('https://music.example.com'));
+
+      expect(vm.connectFailed, isFalse);
+    });
+
+    test('is set by a failed connect and notified', () async {
+      when(() => auth.connect(any()))
+          .thenAnswer((_) async => Result.error(Exception('down')));
+      final vm = buildViewModel();
+      var notified = 0;
+      vm.addListener(() => notified++);
+
+      await vm.connect.execute(Uri.parse('https://music.example.com'));
+
+      expect(vm.connectFailed, isTrue);
+      expect(notified, greaterThan(0));
+    });
+
+    test('a retry clears the flag while it is in flight', () async {
+      final retry = Completer<Result<void>>();
+      var calls = 0;
+      when(() => auth.connect(any())).thenAnswer((_) {
+        calls++;
+        if (calls == 1) {
+          return Future.value(Result.error(Exception('down')));
+        }
+        return retry.future;
+      });
+      final vm = buildViewModel();
+      await vm.connect.execute(Uri.parse('https://music.example.com'));
+      expect(vm.connectFailed, isTrue);
+
+      final second = vm.connect.execute(Uri.parse('https://music.example.com'));
+
+      // the retry is running: the page no longer shows its Retry button
+      expect(vm.connectFailed, isFalse);
+
+      retry.complete(Result.error(Exception('still down')));
+      await second;
+      expect(vm.connectFailed, isTrue);
+    });
+
+    test('a successful retry leaves the flag cleared', () async {
+      var calls = 0;
+      when(() => auth.connect(any())).thenAnswer((_) async {
+        calls++;
+        return calls == 1
+            ? Result.error(Exception('down'))
+            : const Result.ok(null);
+      });
+      final vm = buildViewModel();
+      await vm.connect.execute(Uri.parse('https://music.example.com'));
+      expect(vm.connectFailed, isTrue);
+
+      await vm.connect.execute(Uri.parse('https://music.example.com'));
+
+      expect(vm.connectFailed, isFalse);
     });
   });
 
