@@ -8,7 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/ui/main/main_page.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // simulates kIsWeb for rootTabStack in the test harness (kIsWeb is a const

@@ -2,7 +2,7 @@
 
 Flutter/Dart client for Subsonic/OpenSubsonic servers. Fork of `juho05/crossonic`;
 the fork stays at upstream standards so `upstream/main` merges stay trivial.
-Dart SDK pinned by CI: Flutter 3.47.9. App entry: `lib/main.dart`.
+Dart SDK pinned by CI: Flutter 3.51.0-1.0.pre-528 (master, rev `d64d553a878`). App entry: `lib/main.dart`.
 
 ## Gate (run before reporting done — no exceptions)
 

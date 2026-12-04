@@ -16,7 +16,9 @@ permissions:
   contents: read
 
 env:
-  FLUTTER_VERSION: "3.47.9"
+  # Flutter 3.51.0-1.0.pre-528 (master)
+  FLUTTER_VERSION: "d64d553a878"
+  FLUTTER_CHANNEL: "master"
   APK_BUILD_DIR: "/tmp/build"
 
 jobs:
