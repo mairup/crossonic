@@ -22,9 +22,6 @@ class SettingsViewModel extends ChangeNotifier {
       _authRepository.hasServer &&
       _authRepository.activeServerId != AuthRepository.localServerId;
 
-  bool get supportsListenBrainz =>
-      _authRepository.serverFeatures.value.isCrossonic;
-
   Future<String> get version async =>
       "v${(await VersionRepository.getCurrentVersion())}";
 

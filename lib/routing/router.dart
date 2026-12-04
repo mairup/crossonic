@@ -362,12 +362,6 @@ class AppRouter extends RootStackRouter {
       restorationId: (match) => match.fullPath,
     ),
     AutoRoute(
-      path: "/settings/listenBrainz",
-      page: ListenBrainzRoute.page,
-      title: (context, data) => "ListenBrainz",
-      restorationId: (match) => match.fullPath,
-    ),
-    AutoRoute(
       path: "/settings/debug",
       page: DebugRoute.page,
       title: (context, data) => "Debug",
