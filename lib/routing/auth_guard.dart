@@ -31,6 +31,24 @@ class AuthGuard extends AutoRouteGuard {
       // ConnectServer is how a server is added, so it must be reachable both
       // on a fresh install and once servers exist; bouncing it back when one
       // is registered made "Add server" do nothing.
+      //
+      // One exception: a guard re-evaluation that fires while a connect is in
+      // flight must not strand the user here. addServer registers the server
+      // and notifies listeners before connect returns, so the router's
+      // re-evaluation visits ConnectServer with a server now registered and
+      // the user not yet signed in. The connect flow navigates to Login on
+      // success, but a stale re-evaluation re-pushes ConnectServer on top of
+      // that stack (the web picker-Connect dead end, BUG-1): the page stays on
+      // "Connect Server" while the address is already /auth/login. With a
+      // server registered and no session yet, the next step is Login, so
+      // redirect there instead of keeping ConnectServer.
+      if (resolver.isReevaluating &&
+          _authRepository.hasServer &&
+          !_authRepository.isAuthenticated) {
+        resolver.next(false);
+        router.replaceAll([const LoginRoute()]);
+        return;
+      }
       resolver.next(true);
       return;
     }

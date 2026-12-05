@@ -836,6 +836,7 @@ void main() {
     final resolver = MockNavigationResolver();
     final router = MockStackRouter();
     when(() => resolver.routeName).thenReturn(ConnectServerRoute.name);
+    when(() => resolver.isReevaluating).thenReturn(false);
     when(() => resolver.next(any())).thenReturn(null);
 
     guard.onNavigation(resolver, router);
@@ -849,6 +850,63 @@ void main() {
     final resolver = MockNavigationResolver();
     final router = MockStackRouter();
     when(() => resolver.routeName).thenReturn(ConnectServerRoute.name);
+    when(() => resolver.isReevaluating).thenReturn(false);
+    when(() => resolver.next(any())).thenReturn(null);
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.next(true)).called(1);
+    verifyNever(() => router.replaceAll(any()));
+  });
+
+  test('a re-evaluation moves connect server to login once a server exists', () {
+    // BUG-1 (web picker-Connect dead end): addServer registers the server and
+    // notifies listeners before connect returns, so the router re-evaluates
+    // its guards while the user is still on Connect Server. The connect flow
+    // navigates to Login on success; a stale re-evaluation that keeps
+    // Connect Server strands the user there while the address is already
+    // /auth/login. With a server registered and no session yet, the
+    // re-evaluation must redirect to Login instead of admitting ConnectServer.
+    final auth = _auth(authenticated: false, hasServer: true);
+    final guard = AuthGuard(authRepository: auth);
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(ConnectServerRoute.name);
+    when(() => resolver.isReevaluating).thenReturn(true);
+    when(() => resolver.next(any())).thenReturn(null);
+    when(() => router.replaceAll(any())).thenAnswer((_) async {});
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.next(false)).called(1);
+    verify(() => router.replaceAll([const LoginRoute()])).called(1);
+  });
+
+  test('a re-evaluation keeps connect server with no server registered', () {
+    // a fresh install has no server yet, so a re-evaluation must still admit
+    // Connect Server: it is the only way to add the first one
+    final auth = _auth(authenticated: false, hasServer: false);
+    final guard = AuthGuard(authRepository: auth);
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(ConnectServerRoute.name);
+    when(() => resolver.isReevaluating).thenReturn(true);
+    when(() => resolver.next(any())).thenReturn(null);
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.next(true)).called(1);
+    verifyNever(() => router.replaceAll(any()));
+  });
+
+  test('a re-evaluation keeps connect server for a signed-in user', () {
+    // "Add server" runs while signed in; a re-evaluation must not bounce it
+    final auth = _auth(authenticated: true, hasServer: true);
+    final guard = AuthGuard(authRepository: auth);
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(ConnectServerRoute.name);
+    when(() => resolver.isReevaluating).thenReturn(true);
     when(() => resolver.next(any())).thenReturn(null);
 
     guard.onNavigation(resolver, router);

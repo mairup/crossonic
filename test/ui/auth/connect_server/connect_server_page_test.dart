@@ -142,6 +142,32 @@ void main() {
     ).called(1);
   });
 
+  testWidgets('picker Connect advances an unauthenticated user to Sign in', (
+    tester,
+  ) async {
+    // BUG-1 (web, P1): tapping Connect on the predefined-server picker
+    // registered the server but never left the connect screen; only a manual
+    // reload reached Sign in. The tap must run the same success transition
+    // the custom-URL path and the locked auto-connect already perform.
+    await pump(tester, config: _twoServers());
+
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+
+    final captured =
+        verify(() => auth.connect(captureAny())).captured.single as Uri;
+    expect(captured, Uri.parse('https://two.example.com'));
+    verify(
+      () => router.replaceAll(
+        any(
+          that: predicate<List<PageRouteInfo>>(
+            (r) => r.any((p) => p.routeName == LoginRoute.name),
+          ),
+        ),
+      ),
+    ).called(1);
+  });
+
   testWidgets('no config keeps the free-text field', (tester) async {
     await pump(tester);
 
