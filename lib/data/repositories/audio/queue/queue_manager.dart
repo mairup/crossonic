@@ -72,9 +72,28 @@ class QueueManager extends ChangeNotifier {
     _currentQueueId =
         await _keyValue.loadString(_currentQueueIdKey) ?? _defaultQueueId;
 
-    final queue = await _db.managers.queueTable
+    var queue = await _db.managers.queueTable
         .filter((f) => f.id(_currentQueueId))
-        .getSingle();
+        .getSingleOrNull();
+    if (queue == null) {
+      // stale pointer: the saved queue is gone (deleted, or the database
+      // was cleared underneath us). Fall back to the default queue instead
+      // of throwing inside the startup chain — that used to end in a
+      // black screen because no first frame was ever built.
+      Log.warn(
+        "current queue '$_currentQueueId' is missing, falling back to the "
+        "default queue",
+      );
+      await _keyValue.remove(_currentQueueIdKey);
+      _currentQueueId = _defaultQueueId;
+      await _db.managers.queueTable.create(
+        (o) => o(id: _defaultQueueId, name: "Default"),
+        mode: InsertMode.insertOrIgnore,
+      );
+      queue = await _db.managers.queueTable
+          .filter((f) => f.id(_currentQueueId))
+          .getSingle();
+    }
 
     _regularLength = await _db.managers.queueSongTable
         .filter((f) => f.queueId.id(_currentQueueId))
@@ -88,8 +107,18 @@ class QueueManager extends ChangeNotifier {
     if (currentSongId != null) {
       final currentSong = await _db.managers.songTable
           .filter((f) => f.id(currentSongId))
-          .getSingle();
-      await _currentChanged(_songRepo.songFromDBModel(currentSong));
+          .getSingleOrNull();
+      if (currentSong == null) {
+        // stale pointer: the song row was deleted (server removal, folder
+        // rescan, scoped-id change). Clear it and continue with no current
+        // song instead of throwing at startup.
+        Log.warn(
+          "current song '$currentSongId' is missing, clearing the pointer",
+        );
+        await _keyValue.remove(_currentSongIdKey);
+      } else {
+        await _currentChanged(_songRepo.songFromDBModel(currentSong));
+      }
     }
     notifyListeners();
   }
@@ -97,13 +126,31 @@ class QueueManager extends ChangeNotifier {
   Future<Queue> createNewQueue(String name) async {
     final id = const Uuid().v4();
 
-    final currentQueue = _currentQueueId;
-
     bool? loop;
     int? currentIndex;
-    final current = await _db.managers.queueTable
+    var currentQueue = _currentQueueId;
+    var current = await _db.managers.queueTable
         .filter((f) => f.id(currentQueue))
-        .getSingle();
+        .getSingleOrNull();
+    if (current == null) {
+      // the queue this one would be copied from is gone; fall back to the
+      // default queue (recreated if the database was cleared) instead of
+      // throwing
+      Log.warn(
+        "current queue '$currentQueue' is missing while creating a new "
+        "queue, falling back to the default queue",
+      );
+      await _keyValue.remove(_currentQueueIdKey);
+      _currentQueueId = _defaultQueueId;
+      currentQueue = _defaultQueueId;
+      await _db.managers.queueTable.create(
+        (o) => o(id: _defaultQueueId, name: "Default"),
+        mode: InsertMode.insertOrIgnore,
+      );
+      current = await _db.managers.queueTable
+          .filter((f) => f.id(currentQueue))
+          .getSingle();
+    }
     loop = current.loop;
     currentIndex = current.currentIndex;
 
@@ -159,8 +206,17 @@ class QueueManager extends ChangeNotifier {
         await _db.managers.queueTable
             .filter((f) => f.id(queueId))
             .getSingleOrNull();
-    if (queue == null && queueId == _defaultQueueId) {
-      // the database was cleared (logout) and the default queue with it
+    if (queue == null) {
+      // the queue row is gone (deleted, or the database was cleared):
+      // fall back to the default queue instead of throwing, so a stale
+      // queue id can never strand the player
+      Log.warn(
+        "queue '$queueId' is missing, falling back to the default queue",
+      );
+      if (queueId != _defaultQueueId) {
+        await _keyValue.remove(_currentQueueIdKey);
+      }
+      queueId = _defaultQueueId;
       await _db.managers.queueTable.create(
         (o) => o(id: _defaultQueueId, name: "Default"),
         mode: InsertMode.insertOrIgnore,
@@ -168,9 +224,6 @@ class QueueManager extends ChangeNotifier {
       queue = await _db.managers.queueTable
           .filter((f) => f.id(queueId))
           .getSingle();
-    }
-    if (queue == null) {
-      throw ArgumentError("Unknown queue: $queueId");
     }
     final queueLength = await _db.managers.queueSongTable
         .filter((f) => f.queueId.id(queueId))
@@ -455,7 +508,10 @@ class QueueManager extends ChangeNotifier {
       q.where(_db.priorityQueueSongTable.index.equals(0));
       final dbSong = await q
           .map((row) => row.readTable(_db.songTable))
-          .getSingle();
+          .getSingleOrNull();
+      // the priority song row can outlive its song (server removal,
+      // rescan): a missing join partner means no next song, not a crash
+      if (dbSong == null) return null;
       return _songRepo.songFromDBModel(dbSong);
     }
     if (_regularLength == 0 ||
@@ -474,7 +530,8 @@ class QueueManager extends ChangeNotifier {
     );
     final dbSong = await q
         .map((row) => row.readTable(_db.songTable))
-        .getSingle();
+        .getSingleOrNull();
+    if (dbSong == null) return null;
     return _songRepo.songFromDBModel(dbSong);
   }
 

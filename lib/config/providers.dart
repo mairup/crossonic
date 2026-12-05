@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:background_downloader/background_downloader.dart' as bd;
+import 'package:crossonic/config/boot_report.dart';
 import 'package:crossonic/data/repositories/androidauto/androidauto_repository.dart';
 import 'package:crossonic/data/repositories/audio/casting/device_manager.dart';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
@@ -59,15 +60,31 @@ import 'package:provider/single_child_widget.dart';
 Future<List<SingleChildWidget>> createProviders({
   required MethodChannelService methodChannelService,
   required LogRepository logRepository,
+  BootReport? bootReport,
 }) async {
-  final webServerConfig = await loadWebServerConfig();
+  // Every startup step runs through the boot report: a failure or a
+  // timeout degrades that feature with a log entry, it never prevents
+  // the first frame (the beta+46 black screen came from an unguarded
+  // step that threw or hung before runApp).
+  final boot = bootReport ?? BootReport.instance;
+
+  final webServerConfig = await boot.run(
+    "web server config",
+    loadWebServerConfig,
+  );
 
   final database = Database();
 
-  await logRepository.enablePersistence(database);
+  await boot.run(
+    "log persistence",
+    () => logRepository.enablePersistence(database),
+  );
 
   if (!kIsWeb) {
-    await DownloaderStorage.register(database);
+    await boot.run(
+      "downloader storage",
+      () => DownloaderStorage.register(database),
+    );
     bd.FileDownloader().configure(
       globalConfig: [
         // limit concurrent downloads per group to 5
@@ -92,25 +109,30 @@ Future<List<SingleChildWidget>> createProviders({
     local: localSubsonic,
   );
 
-  AuthRepository authRepository;
-  try {
-    authRepository = AuthRepository(
-      openSubsonicService: subsonicService,
-      keyValueRepository: keyValueRepository,
-      database: database,
-    );
-    await authRepository.loadState();
-  } on Exception catch (e, st) {
-    Log.fatal("Failed to initialize auth repository", e: e, st: st);
-    exit(1);
-  }
+  final authRepository = AuthRepository(
+    openSubsonicService: subsonicService,
+    keyValueRepository: keyValueRepository,
+    database: database,
+  );
+  // A failed or timed-out auth load degrades to the sign-in screen; it
+  // must not kill the process. The old code called exit(1) here, which
+  // on Android left the splash screen and then a black screen forever.
+  await boot.run(
+    "auth",
+    () => authRepository.loadState(),
+    timeout: BootReport.authTimeout,
+  );
 
   final favoritesRepository = FavoritesRepository(
     auth: authRepository,
     subsonic: subsonicService,
     database: database,
   );
-  await favoritesRepository.load();
+  await boot.run(
+    "favorites",
+    () => favoritesRepository.load(),
+    timeout: BootReport.favoritesTimeout,
+  );
 
   final songRepository = SongRepository(
     db: database,
@@ -122,7 +144,7 @@ Future<List<SingleChildWidget>> createProviders({
     subsonic: subsonicService,
     keyValue: keyValueRepository,
   );
-  await musicFoldersRepo.load();
+  await boot.run("music folders", () => musicFoldersRepo.load());
 
   final subsonicRepository = SubsonicRepository(
     authRepository: authRepository,
@@ -137,7 +159,7 @@ Future<List<SingleChildWidget>> createProviders({
     keyValueRepository: keyValueRepository,
     subsonic: subsonicRepository,
   );
-  await settings.load();
+  await boot.run("settings", () => settings.load());
 
   final songDownloader = SongDownloader(
     db: database,
@@ -148,16 +170,28 @@ Future<List<SingleChildWidget>> createProviders({
     favorites: favoritesRepository,
   );
   if (!kIsWeb) {
-    await songDownloader.init();
+    await boot.run(
+      "downloader init",
+      () => songDownloader.init(),
+      timeout: BootReport.downloaderTimeout,
+    );
     localLibrary.folder = songDownloader.syncFolder;
-    if (localLibrary.folder != null) await localLibrary.refresh();
+    if (localLibrary.folder != null) {
+      // the scan of a large folder can outlive the timeout; it keeps
+      // running in the background, startup does not wait for it
+      await boot.run("local library refresh", () => localLibrary.refresh());
+    }
     wireLocalLibraryToSyncFolder(
       downloader: songDownloader,
       library: localLibrary,
       onScan: () => MainPage.homeViewModel?.refresh(false),
     );
     Log.debug("resuming download tasks from background");
-    await bd.FileDownloader().resumeFromBackground();
+    await boot.run(
+      "downloader resume",
+      () => bd.FileDownloader().resumeFromBackground(),
+      timeout: BootReport.downloaderTimeout,
+    );
     Timer(const Duration(seconds: 5), () {
       Log.debug("rescheduling killed download tasks");
       bd.FileDownloader().rescheduleKilledTasks();
@@ -169,7 +203,11 @@ Future<List<SingleChildWidget>> createProviders({
     keyValue: keyValueRepository,
     songRepo: songRepository,
   );
-  await queueManager.init();
+  await boot.run(
+    "queue",
+    () => queueManager.init(),
+    timeout: BootReport.queueTimeout,
+  );
 
   final queuePrefetcher = QueuePrefetcher(
     auth: authRepository,
@@ -180,7 +218,7 @@ Future<List<SingleChildWidget>> createProviders({
     transcoding: settings.transcoding,
   );
   if (!kIsWeb) {
-    await queuePrefetcher.init();
+    await boot.run("prefetch", () => queuePrefetcher.init());
   }
 
   final CompositeLocalSource compositeLocalSource = CompositeLocalSource([
@@ -226,12 +264,17 @@ Future<List<SingleChildWidget>> createProviders({
     if (!kIsWeb &&
         Platform.isAndroid &&
         !(const bool.fromEnvironment("PLAYSTORE", defaultValue: false))) {
-      if (!await OptimizeBattery.isIgnoringBatteryOptimizations()) {
-        Log.info("battery optimization is not disabled, asking user...");
-        await OptimizeBattery.stopOptimizingBatteryUsage();
-      } else {
-        Log.info("battery optimization is disabled");
-      }
+      // the battery-optimization prompt is a convenience, not a startup
+      // dependency: a failure or a hang here must not keep the app from
+      // rendering
+      await boot.run("battery optimization", () async {
+        if (!await OptimizeBattery.isIgnoringBatteryOptimizations()) {
+          Log.info("battery optimization is not disabled, asking user...");
+          await OptimizeBattery.stopOptimizingBatteryUsage();
+        } else {
+          Log.info("battery optimization is disabled");
+        }
+      });
     }
 
     Log.debug("initializing audio service");
@@ -241,16 +284,26 @@ Future<List<SingleChildWidget>> createProviders({
         coverRepo: coverRepository,
       );
     } else {
-      final audioService = await AudioService.init(
-        builder: () => AudioServiceIntegration(),
-        config: const AudioServiceConfig(
-          androidNotificationChannelId: "org.crossonic.app",
-          androidNotificationChannelName: "Music playback",
-          androidNotificationIcon: "drawable/ic_stat_crossonic",
-          androidNotificationChannelDescription: "Playback notification",
+      final audioService = await boot.run(
+        "audio service",
+        () => AudioService.init(
+          builder: () => AudioServiceIntegration(),
+          config: const AudioServiceConfig(
+            androidNotificationChannelId: "org.crossonic.app",
+            androidNotificationChannelName: "Music playback",
+            androidNotificationIcon: "drawable/ic_stat_crossonic",
+            androidNotificationChannelDescription: "Playback notification",
+          ),
+          cacheManager: kIsWeb ? null : coverRepository,
         ),
-        cacheManager: kIsWeb ? null : coverRepository,
       );
+      if (audioService == null) {
+        // no integration means no playback provider: the bootstrapper
+        // shows the error text instead of a black screen
+        throw StateError(
+          "audio service failed to initialize (see the startup report)",
+        );
+      }
       mediaIntegration = audioService;
     }
   }
@@ -268,7 +321,8 @@ Future<List<SingleChildWidget>> createProviders({
       downloader: compositeLocalSource,
       integration: mediaIntegration,
     );
-    await player.init();
+    // a failed init degrades playback, it does not block the first frame
+    await boot.run("player init", () => player.init());
     localPlayer = player;
   }
 

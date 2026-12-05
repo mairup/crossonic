@@ -105,6 +105,21 @@ class KeyValueRepository implements KeyValueStore {
     );
   }
 
+  /// The raw decoded list behind [key], for callers that parse each entry
+  /// themselves and must survive a malformed one. Returns null when the
+  /// key is absent or the stored value is not a list (logged, not thrown):
+  /// startup reads state, it does not delete it.
+  Future<List<dynamic>?> loadRawList(String key) async {
+    final json = await _loadValue(key);
+    if (json == null) return null;
+    final dynamic decoded = jsonDecode(json);
+    if (decoded is! List) {
+      Log.warn("value for key $key is not a list, ignoring it");
+      return null;
+    }
+    return decoded;
+  }
+
   Future<Iterable<String>> keys() async {
     return (await _db.managers.keyValueTable.get()).map((kv) => kv.key);
   }

@@ -1,0 +1,86 @@
+/*
+ * Copyright 2024-2026 Julian Hofmann (+ Crossonic contributors).
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+import 'package:crossonic/data/repositories/themeManager/theme_manager.dart';
+import 'package:crossonic/ui/common/volume_hud.dart';
+import 'package:dynamic_color/dynamic_color.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:predictive_transition/predictive_transition.dart';
+import 'package:provider/provider.dart';
+
+/// The app shell: theme, router and the global overlays. Built by the
+/// [Bootstrapper](package:crossonic/config/bootstrapper.dart) once the
+/// startup providers are ready.
+class MainApp extends StatelessWidget {
+  final RouterConfig<Object> _routerConfig;
+
+  const MainApp({super.key, required this._routerConfig});
+
+  static const _pageTransitions = PageTransitionsTheme(
+    builders: <TargetPlatform, PageTransitionsBuilder>{
+      TargetPlatform.android: PredictiveTransitionPageTransitionsBuilder(),
+    },
+  );
+
+  static const _fontFamily = "Roboto";
+
+  @override
+  Widget build(BuildContext context) {
+    final themeManager = context.read<ThemeManager>();
+    return DynamicColorBuilder(
+      builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
+        return ListenableBuilder(
+          listenable: themeManager,
+          builder: (context, _) {
+            var lightPrimary = lightDynamic?.primary;
+            var darkPrimary = darkDynamic?.primary;
+            if (!themeManager.enableDynamicColors) {
+              lightPrimary = null;
+              darkPrimary = null;
+            }
+            lightPrimary ??= Colors.blue;
+            darkPrimary ??= Colors.blue;
+            return MaterialApp.router(
+              title: "Crossonic",
+              restorationScopeId: "crossonic_app",
+              theme: ThemeData(
+                useMaterial3: true,
+                colorScheme: ColorScheme.fromSeed(
+                  seedColor: lightPrimary,
+                  brightness: Brightness.light,
+                ),
+                pageTransitionsTheme: _pageTransitions,
+                fontFamily: _fontFamily,
+              ),
+              darkTheme: ThemeData(
+                useMaterial3: true,
+                colorScheme: ColorScheme.fromSeed(
+                  seedColor: darkPrimary,
+                  brightness: Brightness.dark,
+                ),
+                pageTransitionsTheme: _pageTransitions,
+                fontFamily: _fontFamily,
+              ),
+              themeMode: themeManager.themeMode,
+              debugShowCheckedModeBanner: false,
+              routerConfig: _routerConfig,
+              builder: (context, child) => Stack(
+                children: [
+                  // needed for audio_video_progress_bar and month_picker_dialog
+                  // ignore: deprecated_member_use
+                  MaterialUiCompatibilityBridge(child: child!),
+                  const Positioned.fill(child: VolumeHud()),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}

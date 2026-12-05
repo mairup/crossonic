@@ -115,25 +115,58 @@ class AuthRepository extends ChangeNotifier {
 
   Future<void> loadState() async {
     Log.debug("loading auth state...");
-    final configs = await _keyValue.loadObjectList(
-      _serverConfigsKey,
-      ServerConfig.fromJson,
-    );
-    if (configs == null) {
+    final rawConfigs = await _keyValue.loadRawList(_serverConfigsKey);
+    if (rawConfigs == null) {
       await _migrateLegacyState();
     } else {
-      _servers
-        ..clear()
-        ..addAll(configs);
+      _servers.clear();
       _authStates.clear();
       _serverFeatures.clear();
+      for (final entry in rawConfigs) {
+        // a malformed entry is dropped with a log; it must not take the
+        // rest of the registry — or startup itself — down with it
+        try {
+          if (entry is! Map<String, dynamic>) {
+            throw FormatException(
+              "server config entry is not an object",
+              entry,
+            );
+          }
+          _servers.add(ServerConfig.fromJson(entry));
+        } catch (e, st) {
+          Log.warn(
+            "dropping malformed server config entry: $entry",
+            e: e,
+            st: st,
+          );
+        }
+      }
       for (final server in _servers) {
-        final state = await AuthState.loadFor(_storage, server.id);
-        if (state != null) _authStates[server.id] = state;
+        // per-server state loading is guarded: a corrupt auth state or
+        // features blob makes that server look logged out, while the
+        // other servers — and startup — continue. Nothing is deleted.
+        try {
+          final state = await AuthState.loadFor(_storage, server.id);
+          if (state != null) _authStates[server.id] = state;
+        } catch (e, st) {
+          Log.warn(
+            "failed to load auth state for server ${server.id}",
+            e: e,
+            st: st,
+          );
+        }
         if (server.isLocal) {
           _serverFeatures[server.id] = localServerFeatures();
         } else {
-          await _loadFeatures(server.id);
+          try {
+            await _loadFeatures(server.id);
+          } catch (e, st) {
+            Log.warn(
+              "failed to load features for server ${server.id}",
+              e: e,
+              st: st,
+            );
+          }
         }
       }
       if (_servers.any((s) => !s.isLocal) &&
@@ -160,8 +193,17 @@ class AuthRepository extends ChangeNotifier {
 
     final active = _activeServer;
     if (active == null) {
-      Log.debug("no auth state found, logging out...");
-      await logout(false);
+      // The active server cannot be resolved. Never delete data here:
+      // only an explicit user removal clears rows. The old path called
+      // logout(false), which wiped the server's cached data just because
+      // startup could not resolve the pointer.
+      Log.warn(
+        "no active server could be resolved; staying logged out without "
+        "deleting any data",
+      );
+      _activeServerId = null;
+      serverFeatures.value = ServerFeatures();
+      notifyListeners();
       return;
     }
     serverFeatures.value = active.isLocal

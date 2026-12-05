@@ -9,31 +9,30 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:app_links/app_links.dart';
 import 'package:audio_service_mpris/mpris.dart';
-import 'package:crossonic/app_shortcuts.dart';
-import 'package:crossonic/config/providers.dart';
-import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/config/boot_report.dart';
+import 'package:crossonic/config/bootstrapper.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
-import 'package:crossonic/data/repositories/themeManager/theme_manager.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
-import 'package:crossonic/routing/router.dart';
-import 'package:crossonic/ui/common/volume_hud.dart';
+import 'package:crossonic/ui/common/boot_screens.dart';
 import 'package:crossonic/utils/exit.dart';
+import 'package:crossonic/utils/global_errors.dart';
 import 'package:crossonic/utils/pointer_position.dart';
 import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:crossonic/window_listener.dart';
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:flutter_single_instance/flutter_single_instance.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:predictive_transition/predictive_transition.dart';
-import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
+
+// The share-link helper moved to the bootstrapper (it registers the
+// listener where the router is built); re-exported so existing callers
+// and tests keep importing it from main.
+export 'package:crossonic/config/bootstrapper.dart' show listenShareLinks;
 
 final defaultLightColorScheme = ColorScheme.fromSeed(
   seedColor: Colors.blue,
@@ -44,7 +43,29 @@ final defaultDarkColorScheme = ColorScheme.fromSeed(
   brightness: Brightness.dark,
 );
 
-void main() async {
+void main() {
+  runZonedGuarded(() async {
+    await _main();
+  }, (error, stack) {
+    // Root-zone catch-all: an async error that escaped the widget tree,
+    // or a startup step that threw before runApp. It is logged to the
+    // persisted log and collected for the global error surface; if the
+    // app has not started yet, the error is rendered instead of leaving
+    // a black screen.
+    Log.error("uncaught asynchronous error", e: error, st: stack);
+    GlobalErrors.instance.record(error, stack);
+    if (!_appStarted) {
+      _appStarted = true;
+      final boot = BootReport.instance;
+      boot.setFatalError(error, stack);
+      runApp(BootErrorScreen(error: error, stackTrace: stack, boot: boot));
+    }
+  });
+}
+
+bool _appStarted = false;
+
+Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
   PaintingBinding.instance.imageCache.maximumSizeBytes = 200 << 20; // 200 MB
 
@@ -53,6 +74,10 @@ void main() async {
   LogRepository logRepository = LogRepository();
 
   Log.init(logRepository, methodChannelService);
+
+  // Build errors render as a scrollable, selectable error box in release
+  // too, never as a silent screen.
+  ErrorWidget.builder = bootErrorBox;
 
   LicenseRegistry.addLicense(() async* {
     final license = await rootBundle.loadString(
@@ -146,58 +171,19 @@ void main() async {
     setUrlStrategy(CanonicalPathUrlStrategy());
   }
 
+  // The first frame must not depend on startup finishing: the bootstrapper
+  // renders immediately and swaps in the app once the providers are ready
+  // (a hung or failing startup step used to leave a black screen forever).
+  _appStarted = true;
   runApp(
     PointerPositionListener(
-      child: MultiProvider(
-        providers: await createProviders(
-          methodChannelService: methodChannelService,
-          logRepository: logRepository,
-        ),
-        child: AppShortcuts(
-          child: Builder(
-            builder: (context) {
-              final router = AppRouter(
-                authRepository: context.read(),
-                // web: the opened address is where a share link lives; the
-                // fragment the router sees at boot carries no item
-                browserLocation: kIsWeb ? () => rawLocation : null,
-              );
-              final routerConfig = router.config(
-                reevaluateListenable: context.read<AuthRepository>(),
-                deepLinkBuilder: router.deepLink,
-              );
-              _registerShareLinkListener(router);
-              return MainApp(routerConfig: routerConfig);
-            },
-          ),
-        ),
+      child: Bootstrapper(
+        methodChannelService: methodChannelService,
+        logRepository: logRepository,
+        browserLocation: kIsWeb ? () => rawLocation : null,
       ),
     ),
   );
-}
-
-StreamSubscription<Uri>? _shareLinkSubscription;
-
-/// Share links on Android arrive as intents; app_links exposes them as a
-/// stream. Flutter reports '/' as the initial route on Android, so the
-/// launch link never reaches the router: app_links emits it when the stream
-/// is subscribed, which makes this the only consumer of a cold-start link.
-void _registerShareLinkListener(AppRouter router) {
-  if (kIsWeb || !Platform.isAndroid) return;
-  if (_shareLinkSubscription != null) return;
-  _shareLinkSubscription = listenShareLinks(
-    AppLinks().uriLinkStream,
-    router.shareLinkDeepLink,
-  );
-}
-
-/// Subscribes to share links and passes every link to [onLink], including
-/// the launch link app_links emits at subscription time.
-StreamSubscription<Uri> listenShareLinks(
-  Stream<Uri> stream,
-  void Function(Uri) onLink,
-) {
-  return stream.listen(onLink);
 }
 
 Stream<LicenseEntry> _mediaLibraryLicenses() async* {
@@ -271,71 +257,3 @@ Stream<LicenseEntry> _appImageMediaLibraryLicenses() async* {
   );
 }
 
-class MainApp extends StatelessWidget {
-  final RouterConfig<Object> _routerConfig;
-
-  const MainApp({super.key, required this._routerConfig});
-
-  static const _pageTransitions = PageTransitionsTheme(
-    builders: <TargetPlatform, PageTransitionsBuilder>{
-      TargetPlatform.android: PredictiveTransitionPageTransitionsBuilder(),
-    },
-  );
-
-  static const _fontFamily = "Roboto";
-
-  @override
-  Widget build(BuildContext context) {
-    final themeManager = context.read<ThemeManager>();
-    return DynamicColorBuilder(
-      builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
-        return ListenableBuilder(
-          listenable: themeManager,
-          builder: (context, _) {
-            var lightPrimary = lightDynamic?.primary;
-            var darkPrimary = darkDynamic?.primary;
-            if (!themeManager.enableDynamicColors) {
-              lightPrimary = null;
-              darkPrimary = null;
-            }
-            lightPrimary ??= Colors.blue;
-            darkPrimary ??= Colors.blue;
-            return MaterialApp.router(
-              title: "Crossonic",
-              restorationScopeId: "crossonic_app",
-              theme: ThemeData(
-                useMaterial3: true,
-                colorScheme: ColorScheme.fromSeed(
-                  seedColor: lightPrimary,
-                  brightness: Brightness.light,
-                ),
-                pageTransitionsTheme: _pageTransitions,
-                fontFamily: _fontFamily,
-              ),
-              darkTheme: ThemeData(
-                useMaterial3: true,
-                colorScheme: ColorScheme.fromSeed(
-                  seedColor: darkPrimary,
-                  brightness: Brightness.dark,
-                ),
-                pageTransitionsTheme: _pageTransitions,
-                fontFamily: _fontFamily,
-              ),
-              themeMode: themeManager.themeMode,
-              debugShowCheckedModeBanner: false,
-              routerConfig: _routerConfig,
-              builder: (context, child) => Stack(
-                children: [
-                  // needed for audio_video_progress_bar and month_picker_dialog
-                  // ignore: deprecated_member_use
-                  MaterialUiCompatibilityBridge(child: child!),
-                  const Positioned.fill(child: VolumeHud()),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-}
