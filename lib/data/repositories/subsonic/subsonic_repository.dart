@@ -493,9 +493,7 @@ class SubsonicRepository {
     String? seed,
     String? serverId,
   ]) async {
-    final server = _resolveServerId(serverId);
-    final result = await _service.getAlbumList2(
-      _con(server),
+    return getAlbumList(
       switch (sort) {
         AlbumsSortMode.random => AlbumListType.random,
         AlbumsSortMode.recentlyAdded => AlbumListType.newest,
@@ -506,6 +504,27 @@ class SubsonicRepository {
         AlbumsSortMode.starred => AlbumListType.starred,
       },
       size: count,
+      offset: offset,
+      seed: seed,
+      serverId: serverId,
+    );
+  }
+
+  /// The album list by its OpenSubsonic type, so callers that already speak
+  /// [AlbumListType] (like the merged home reads) do not have to round-trip
+  /// through [AlbumsSortMode], which cannot express every type.
+  Future<Result<Iterable<Album>>> getAlbumList(
+    AlbumListType type, {
+    int? size,
+    int? offset,
+    String? seed,
+    String? serverId,
+  }) async {
+    final server = _resolveServerId(serverId);
+    final result = await _service.getAlbumList2(
+      _con(server),
+      type,
+      size: size,
       offset: offset,
       seed: seed,
       musicFolderIds: _mFolderIds(server),
