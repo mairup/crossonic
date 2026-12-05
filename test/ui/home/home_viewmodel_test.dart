@@ -393,6 +393,46 @@ void main() {
         vm.dispose();
       },
     );
+
+    test(
+      'a pull shows what its own scan committed in the same gesture: the '
+      'sections leg reads after the scan commit, not before it',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.folder).thenReturn('/music');
+        // the fake local database the home sections read from
+        final db = <String>[];
+        // a realistic scan takes time and commits its rows at the end
+        when(() => library.scan()).thenAnswer((_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          db.add('New Album');
+          return const ScanReport(indexed: 1);
+        });
+        final vm = buildViewModel();
+
+        final seenBySection = <List<String>>[];
+        final sub = vm.refreshStream.listen((_) {
+          seenBySection.add(List.of(db));
+          vm.trackSectionRefresh(Future.value());
+        });
+
+        final report = await vm.refreshAll();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(report.local?.indexed, 1);
+        expect(
+          seenBySection,
+          [
+            ['New Album'],
+          ],
+          reason:
+              'the album the scan committed must be visible in the same '
+              'gesture, not one pull late (BUG B lag-one-gesture)',
+        );
+        await sub.cancel();
+        vm.dispose();
+      },
+    );
   });
 
   group('refresh waits for the sections', () {

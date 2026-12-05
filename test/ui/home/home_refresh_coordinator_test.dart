@@ -13,7 +13,7 @@ import 'package:crossonic/ui/home/home_refresh_coordinator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('runs every leg concurrently and settles only when all did', () async {
+  test('the sections leg reads only after the work legs settled', () async {
     final sections = Completer<int>();
     final local = Completer<ScanReport?>();
     final servers = Completer<int>();
@@ -42,26 +42,33 @@ void main() {
     final future = coordinator.run();
     expect(
       started,
-      ["sections", "local", "servers", "retry"],
-      reason: "every leg must start before the first one settles",
+      ["local", "servers", "retry"],
+      reason: "the work legs must start before the first one settles",
     );
 
     var done = false;
     unawaited(future.then((_) => done = true));
 
-    sections.complete(3);
+    local.complete(const ScanReport(indexed: 2));
     await Future<void>.delayed(Duration.zero);
-    expect(done, isFalse, reason: "the gesture must wait for the local scan");
+    expect(
+      started,
+      ["local", "servers", "retry"],
+      reason: "the sections must not read the library before the scan "
+          "committed (BUG B lag-one-gesture)",
+    );
 
     retry.complete(1);
-    await Future<void>.delayed(Duration.zero);
-    expect(done, isFalse, reason: "the gesture must wait for the retry leg");
-
     servers.complete(2);
     await Future<void>.delayed(Duration.zero);
-    expect(done, isFalse, reason: "the gesture must wait for the server rescan");
+    expect(
+      started,
+      ["local", "servers", "retry", "sections"],
+      reason: "the sections leg runs once every work leg settled",
+    );
+    expect(done, isFalse, reason: "the gesture must wait for the sections");
 
-    local.complete(const ScanReport(indexed: 2));
+    sections.complete(3);
     final report = await future;
 
     expect(done, isTrue);
