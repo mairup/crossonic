@@ -17,6 +17,14 @@ class MockAuthRepository extends Mock implements AuthRepository {}
 ServerConfig server(String id, String host) =>
     ServerConfig(id: id, label: host, uri: Uri.parse("https://$host"));
 
+/// The registry's native-only "Local library" entry (registry entry #1).
+ServerConfig localServer() => ServerConfig(
+  id: AuthRepository.localServerId,
+  label: "Local library",
+  uri: AuthRepository.localServerUri,
+  isLocal: true,
+);
+
 /// The registry view the servers page reads. It keeps no copy of the registry
 /// (the repository stays the owner), passes the page's actions through, and
 /// follows the repository's notifications until it is disposed.
@@ -43,6 +51,33 @@ void main() {
       () => vm.servers.add(server("B", "b.example.com")),
       throwsUnsupportedError,
     );
+    vm.dispose();
+  });
+
+  test('web hides the local-library entry so it is not offered', () {
+    when(() => auth.servers).thenReturn([
+      localServer(),
+      server("A", "a.example.com"),
+    ]);
+    final vm = ServersViewModel(authRepository: auth, isWeb: true);
+
+    // The local library is native-only (SAF / dart:io folder index); on web it
+    // must not appear in the list the page renders, so it cannot be selected
+    // and strand the user on a sign-in page that can never authenticate.
+    expect(vm.servers.map((s) => s.id), ["A"]);
+    expect(vm.servers.where((s) => s.isLocal), isEmpty);
+    vm.dispose();
+  });
+
+  test('native keeps the local-library entry', () {
+    when(() => auth.servers).thenReturn([
+      localServer(),
+      server("A", "a.example.com"),
+    ]);
+    // isWeb defaults to kIsWeb, which is false under flutter_test (native path).
+    final vm = ServersViewModel(authRepository: auth);
+
+    expect(vm.servers.map((s) => s.id), [AuthRepository.localServerId, "A"]);
     vm.dispose();
   });
 
