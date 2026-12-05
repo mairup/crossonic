@@ -227,8 +227,12 @@ void main() {
       final user = _requiredEnv('CROSSONIC_TEST_USER');
       final pass = _requiredEnv('CROSSONIC_TEST_PASS');
 
-      // Boot: the app either starts on the connect-server page (fresh install)
-      // or the login page (server already known). Handle both.
+      // Boot: the local-first fork starts a fresh install on MainPage with the
+      // local library as source #1 — no server registered, no login. The
+      // connect-server page is how a server is added, so navigate there
+      // explicitly. This also exercises the path this card fixes: registration
+      // on a host with a locked keyring must fall back to database storage
+      // within the bounded unlock, never hang.
       await _waitFor(
         tester,
         () => tester.pump(const Duration(milliseconds: 100)),
@@ -239,11 +243,28 @@ void main() {
         timeout: const Duration(seconds: 90),
       );
 
+      if (find.byType(ConnectServerPage).evaluate().isEmpty &&
+          find.byType(LoginPage).evaluate().isEmpty &&
+          find.byType(MainPage).evaluate().isNotEmpty) {
+        final bootCtx = tester.element(find.byType(MainPage));
+        bootCtx.router.push(const ConnectServerRoute());
+        await _waitFor(
+          tester,
+          () => tester.pump(const Duration(milliseconds: 100)),
+          () => find.byType(ConnectServerPage).evaluate().isNotEmpty,
+          timeout: const Duration(seconds: 30),
+        );
+      }
+
       if (find.byType(ConnectServerPage).evaluate().isNotEmpty) {
         await tester.enterText(find.byType(FormBuilderTextField), server);
         await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(SubmitButton, 'Connect'));
-        await tester.pumpAndSettle();
+        // No pumpAndSettle: registration runs async behind a running spinner
+        // (server probe + the bounded keyring unlock, ~10 s on a locked
+        // keyring) that never settles; the wait below catches the navigation
+        // to the login page instead.
+        await tester.pump(const Duration(milliseconds: 100));
       }
 
       await _waitFor(
