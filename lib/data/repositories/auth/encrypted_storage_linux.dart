@@ -40,6 +40,8 @@ class EncryptedStorageLinux implements EncryptedStorage {
   static const String _keyValuePrefix = "encrypted_storage";
 
   final KeyValueRepository _keyValue;
+  final DBusSecrets Function(String appName) _secretsFactory;
+  final Duration _unlockTimeout;
 
   bool _initialized = false;
   bool _useFallback = false;
@@ -47,9 +49,24 @@ class EncryptedStorageLinux implements EncryptedStorage {
   DBusSecrets? _storage;
   final AesGcm _fallbackEncryption;
 
-  EncryptedStorageLinux({required KeyValueRepository keyValueRepo})
-    : _keyValue = keyValueRepo,
-      _fallbackEncryption = AesGcm.with128bits();
+  /// How long a single secret-service call (initialize, unlock) may take
+  /// before the app gives up on it and falls back to database storage. A
+  /// locked keyring without a prompter agent never answers `Prompt`, so an
+  /// unbounded wait would stall every storage call — and with it server
+  /// registration — forever.
+  static const Duration defaultUnlockTimeout = Duration(seconds: 10);
+
+  EncryptedStorageLinux({
+    required KeyValueRepository keyValueRepo,
+    @visibleForTesting
+    DBusSecrets Function(String appName)? secretsFactory,
+    Duration unlockTimeout = defaultUnlockTimeout,
+  }) : _keyValue = keyValueRepo,
+       _secretsFactory =
+           secretsFactory ?? ((appName) => DBusSecrets(appName: appName)),
+       // ignore: prefer_initializing_formals
+       _unlockTimeout = unlockTimeout,
+       _fallbackEncryption = AesGcm.with128bits();
 
   @override
   Future<String?> read(String key) async {
@@ -132,14 +149,19 @@ class EncryptedStorageLinux implements EncryptedStorage {
     _initialized = true;
 
     try {
-      _storage = DBusSecrets(appName: "org.crossonic.app");
-      if (!await _storage!.initialize()) {
+      _storage = _secretsFactory("org.crossonic.app");
+      // Both calls are bounded: a locked keyring without a prompter agent
+      // never answers the unlock prompt, and an unbounded wait would stall
+      // every storage call — and with it server registration — forever. A
+      // timeout lands in the catch below and switches the app to database
+      // storage.
+      if (!await _storage!.initialize().timeout(_unlockTimeout)) {
         _useFallback = true;
         Log.error(
           "Failed to initialize dbus secret storage, falling back to insecure storage in database",
         );
       }
-      if (!await _storage!.unlock()) {
+      if (!await _storage!.unlock().timeout(_unlockTimeout)) {
         _useFallback = true;
         Log.error(
           "Failed to unlock dbus secret storage, falling back to insecure storage in database",
