@@ -253,6 +253,11 @@ List<SingleChildWidget> _appProviders(
     settings: versionSettings,
   );
 
+  final cover = MockCoverRepository();
+  // CoverArt reads the cover generation on every build; an unstubbed mock
+  // would return null and break the provider.
+  when(() => cover.coverGeneration(any())).thenReturn(0);
+
   return [
     Provider<AuthRepository>.value(value: auth),
     Provider<SettingsRepository>.value(value: settings),
@@ -265,7 +270,7 @@ List<SingleChildWidget> _appProviders(
     Provider<PlaybackManager>.value(value: playback),
     Provider<VersionCheckerViewModel>.value(value: versionVM),
     Provider<VersionRepository>.value(value: MockVersionRepository()),
-    Provider<CoverRepository>.value(value: MockCoverRepository()),
+    Provider<CoverRepository>.value(value: cover),
   ];
 }
 

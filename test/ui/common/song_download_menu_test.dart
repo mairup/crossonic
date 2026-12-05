@@ -139,6 +139,9 @@ void main() {
     queue = MockQueueManager();
     downloader = MockSongDownloader();
     cover = MockCoverRepository();
+    // CoverArt reads the cover generation on every build; an
+    // unstubbed mock would return null and break the provider.
+    when(() => cover.coverGeneration(any())).thenReturn(0);
 
     currentSubject = BehaviorSubject<Song?>.seeded(null);
     loopingSubject = BehaviorSubject<bool>.seeded(false);

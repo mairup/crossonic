@@ -30,6 +30,9 @@ void main() {
   setUp(() {
     cover = MockCoverRepository();
     when(() => cover.persistBytesInRow).thenReturn(false);
+    // CoverArt reads the cover's generation from the repository on every
+    // build; an unstubbed mock would return null and break the provider.
+    when(() => cover.coverGeneration(any())).thenReturn(0);
   });
 
   Future<void> pumpCover(
@@ -87,6 +90,32 @@ void main() {
 
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+    'a rebuilt tile re-resolves when the generation of the cover changed',
+    (tester) async {
+      when(() => cover.loadCoverFile(any(), any()))
+          .thenAnswer((_) async => throw Exception('no cover'));
+
+      await pumpCover(tester, coverId: 'c1');
+      final before =
+          tester.widget<Image>(find.byType(Image)).image as CoverImageProvider;
+      expect(before.generation, 0);
+
+      // a scan replaced the artwork behind 'c1': putCover bumped the
+      // generation and evicted the cached bytes. The tile rebuilds with the
+      // repository's current generation, so the provider differs and Flutter's
+      // Image re-resolves it instead of keeping the stale decoded frame.
+      when(() => cover.coverGeneration('c1')).thenReturn(1);
+      await pumpCover(tester, coverId: 'c1');
+      final after =
+          tester.widget<Image>(find.byType(Image)).image as CoverImageProvider;
+      expect(after.generation, 1);
+      expect(after, isNot(before));
+
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets('a cover that fails to load falls back to the placeholder', (
     tester,

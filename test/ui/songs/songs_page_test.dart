@@ -101,6 +101,9 @@ void main() {
     player = MockPlayerManager();
     queue = MockQueueManager();
     cover = MockCoverRepository();
+    // CoverArt reads the cover generation on every build; an
+    // unstubbed mock would return null and break the provider.
+    when(() => cover.coverGeneration(any())).thenReturn(0);
     songRepository = MockSongRepository();
     debounced = StreamController<void>.broadcast();
     current = BehaviorSubject<Song?>.seeded(null);

@@ -115,6 +115,9 @@ void main() {
     downloader = MockSongDownloader();
     supports = MockServerSupport();
     cover = MockCoverRepository();
+    // CoverArt reads the cover generation on every build; an
+    // unstubbed mock would return null and break the provider.
+    when(() => cover.coverGeneration(any())).thenReturn(0);
 
     when(() => subsonic.getAlbum(any()))
         .thenAnswer((_) async => Result.ok(makeAlbum()));

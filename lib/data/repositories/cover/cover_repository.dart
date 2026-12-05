@@ -67,6 +67,20 @@ class CoverRepository extends BaseCacheManager
 
   final Map<String, FileInfo> _memCache = {};
 
+  /// Per-cover content generation: bumped every time [putCover] replaces the
+  /// bytes behind an id. [CoverImageProvider] carries the generation in its
+  /// equality, so a widget that rebuilt after a replacement resolves a
+  /// different provider and re-loads the new bytes instead of keeping the
+  /// stale decoded frame the image cache already handed it.
+  final Map<String, int> _coverGenerations = {};
+
+  /// The content generation of [coverId]: 0 until its bytes were stored.
+  int coverGeneration(String coverId) => _coverGenerations[coverId] ?? 0;
+
+  void _bumpGeneration(String coverId) {
+    _coverGenerations[coverId] = (_coverGenerations[coverId] ?? 0) + 1;
+  }
+
   Set<String> _authenticatedServerIds = {};
   bool _wasAuthenticated = false;
 
@@ -320,6 +334,15 @@ class CoverRepository extends BaseCacheManager
                 : const Value.absent(),
           ),
         );
+    // the bytes behind the id changed: bump before evicting, so a rebuild
+    // racing the eviction already resolves a new provider and misses the
+    // cache instead of being served the old entry one last time. The
+    // scoped-local mirror of an unscoped id bumps with it, matching the
+    // eviction pair below.
+    _bumpGeneration(coverId);
+    if (scopeServerId(coverId) == null) {
+      _bumpGeneration(scopeId(AuthRepository.localServerId, coverId));
+    }
     if (evict) {
       await _evictStaleVariants(coverId, keepSize: size);
       if (scopeServerId(coverId) == null) {

@@ -71,11 +71,16 @@ class CoverArt extends StatelessWidget {
       final targetSize = !kIsWeb && (Platform.isAndroid || Platform.isIOS)
           ? pixelSize.ceil()
           : null;
+      final repository = context.read<CoverRepository>();
       final image = CoverImageProvider(
-        context.read<CoverRepository>(),
+        repository,
         coverId: coverId!,
         resolution: resolution,
         targetSize: targetSize,
+        // the bytes behind this id may have been replaced since the last
+        // build; a changed generation makes the provider differ so the Image
+        // re-resolves it instead of keeping the stale frame
+        generation: repository.coverGeneration(coverId!),
       );
       content = _CoverImage(image: image, errorPlaceholder: placeholder);
     }

@@ -73,6 +73,30 @@ void main() {
     return completer.future;
   }
 
+  test("providers that differ only in generation are not equal", () {
+    // Image.didUpdateWidget re-resolves only on !=, so a provider whose
+    // generation changed is what makes a tile pick up replaced bytes.
+    final first = CoverImageProvider(
+      repository,
+      coverId: "cover",
+      resolution: 256,
+    );
+    final sameGeneration = CoverImageProvider(
+      repository,
+      coverId: "cover",
+      resolution: 256,
+    );
+    final bumped = CoverImageProvider(
+      repository,
+      coverId: "cover",
+      resolution: 256,
+      generation: 1,
+    );
+    expect(first, sameGeneration);
+    expect(first, isNot(bumped));
+    expect(first.hashCode, isNot(bumped.hashCode));
+  });
+
   test("a failed load is evicted from the image cache and retried", () async {
     when(() => repository.loadCoverFile(any(), any()))
         .thenThrow(Exception("offline"));

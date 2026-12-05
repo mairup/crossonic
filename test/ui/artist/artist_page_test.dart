@@ -72,6 +72,9 @@ void main() {
     playback = MockPlaybackManager();
     downloader = MockSongDownloader();
     cover = MockCoverRepository();
+    // CoverArt reads the cover generation on every build; an
+    // unstubbed mock would return null and break the provider.
+    when(() => cover.coverGeneration(any())).thenReturn(0);
     supports = MockServerSupport();
 
     // the artist page groups its releases by version support

@@ -337,6 +337,41 @@ void main() {
     );
 
     test(
+      'picks up a replaced folder cover on the next scan',
+      () async {
+        buildUntaggedDir(untaggedDir, [betaPath, gammaPath, deltaPath]);
+        final v1 = pngOf(red: 120);
+        await writeCover(music, untaggedDir, 'cover.jpg', v1);
+
+        final store = RecordingCoverStore();
+        await scannerFor(store).scan();
+
+        final folderCoverId = folderCoverIdFor(untaggedDir);
+        expect(store.covers[folderCoverId], v1);
+
+        // the user swaps the artwork on disk: same name, different bytes and
+        // a fresh mtime. The next scan must re-read it and hand the new bytes
+        // to the store, not keep the cached v1.
+        final v2 = pngOf(red: 250);
+        await writeCover(music, untaggedDir, 'cover.jpg', v2);
+
+        final rescan = await scannerFor(store).scan();
+
+        expect(store.covers[folderCoverId], v2);
+        expect(rescan.coversExtracted, greaterThanOrEqualTo(1));
+        for (final name in [
+          '02 - Beta.ogg',
+          '03 - Gamma.flac',
+          '04 - Delta.opus',
+        ]) {
+          final row = await rowFor('$untaggedDir/$name');
+          expect(row.hasCover, isTrue, reason: name);
+          expect(row.coverId, folderCoverId, reason: name);
+        }
+      },
+    );
+
+    test(
       'reads folder art through a SAF tree and cleans up the temporary copy',
       () async {
         final bytesByPath = <String, List<int>>{

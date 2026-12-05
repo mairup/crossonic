@@ -26,11 +26,19 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
   // the file resolution
   final int? targetSize;
 
+  // the cover's content generation when this provider was built. Part of the
+  // equality: when putCover replaces the bytes behind [coverId] the repository
+  // bumps the generation, and a rebuilt tile resolves a provider that differs
+  // from the one on screen, so Flutter's Image re-loads instead of keeping the
+  // stale decoded frame.
+  final int generation;
+
   const CoverImageProvider(
     this._repository, {
     required this.coverId,
     required this.resolution,
     this.targetSize,
+    this.generation = 0,
   });
 
   // image cache keys that have been loaded per cover id, so all cached
@@ -107,15 +115,16 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
     return other is CoverImageProvider &&
         other.coverId == coverId &&
         other.resolution == resolution &&
-        other.targetSize == targetSize;
+        other.targetSize == targetSize &&
+        other.generation == generation;
   }
 
   @override
-  int get hashCode => Object.hash(coverId, resolution, targetSize);
+  int get hashCode => Object.hash(coverId, resolution, targetSize, generation);
 
   @override
   String toString() =>
-      "CoverImageProvider($coverId, resolution: $resolution, targetSize: $targetSize)";
+      "CoverImageProvider($coverId, resolution: $resolution, targetSize: $targetSize, generation: $generation)";
 }
 
 // Covers are single-frame and should retry when the network returns, which

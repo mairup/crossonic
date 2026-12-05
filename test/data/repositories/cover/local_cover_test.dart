@@ -395,6 +395,30 @@ void main() {
     expect(await db.managers.coverCacheTable.count(), 4);
   });
 
+  test(
+    'replacing the bytes of a cover bumps its generation so widgets re-resolve',
+    () async {
+      final repo = startRepository(hasServer: false);
+      // a cover nobody stored yet is generation 0
+      expect(repo.coverGeneration('folder-abc'), 0);
+
+      await repo.putCover('folder-abc', localCoverBytes);
+      expect(repo.coverGeneration('folder-abc'), 1);
+      // the scoped-local mirror of an unscoped id bumps with it, so a widget
+      // that ever resolved the scoped form re-resolves too
+      expect(repo.coverGeneration('local:folder-abc'), 1);
+
+      // the artwork on disk was replaced: same id, new bytes
+      final v2 = Uint8List.fromList(List<int>.filled(12, 9)..[0] = 42);
+      await repo.putCover('folder-abc', v2);
+      expect(repo.coverGeneration('folder-abc'), 2);
+      expect(repo.coverGeneration('local:folder-abc'), 2);
+
+      // and the store really serves the new bytes under the same id
+      expect(await repo.readCoverBytes('folder-abc', 1024), v2);
+    },
+  );
+
   test('web mode downscales local cover from DB row after reload without path_provider', () async {
     // Remove path_provider mock to prove web mode never calls it!
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
