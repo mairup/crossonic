@@ -11,6 +11,7 @@ import 'dart:math';
 
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
@@ -78,6 +79,7 @@ class HomeViewModel extends ChangeNotifier {
     _refreshCoordinator = HomeRefreshCoordinator(
       sections: () => refresh(true),
       local: _scanLocalLibrary,
+      servers: _subsonic.rescanServers,
       retry: () => _downloader.retryFailedDownloads(),
     );
     if (_subsonic.supports.randomSeed) {
@@ -144,15 +146,33 @@ class HomeViewModel extends ChangeNotifier {
 
   HomeRefreshReport? _lastReport;
 
-  /// The app came back to the foreground: rescan the local folders only when
-  /// something in them changed since the last scan, and reload the home
-  /// sections only when a scan actually ran.
+  /// The app came back to the foreground: rescan every registered source —
+  /// the real servers get a rescan started, the local folder only when
+  /// something in it changed since the last scan — and reload the home
+  /// sections only when a source actually did work.
   Future<void> onResumed() async {
-    final scanned = await _library.scanIfChanged();
+    // kick the server rescans and the fingerprint-gated folder check off
+    // concurrently: a resume must reach every source, not just the folder
+    final servers = _subsonic.rescanServers();
+    var scanned = false;
+    try {
+      scanned = await _library.scanIfChanged();
+    } catch (e, st) {
+      // the resume hook is fire-and-forget: a failed check must be logged,
+      // not die silently. The fingerprint is only recorded after a
+      // successful scan, so the next resume or pull asks again.
+      Log.debug("home resume: local scan failed", e: e, st: st);
+    }
+    var started = 0;
+    try {
+      started = await servers;
+    } catch (e, st) {
+      Log.debug("home resume: server rescan failed", e: e, st: st);
+    }
     // the app can resume after the page was dropped: a scan result that lands
     // now has no refresh to feed
     if (_disposed) return;
-    if (scanned) {
+    if (scanned || started > 0) {
       await refresh(false);
     }
   }

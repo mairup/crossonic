@@ -6,10 +6,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:drift/native.dart';
@@ -147,5 +149,85 @@ void main() {
         reason: 'a full scan must leave the folder known as scanned',
       );
     });
+
+    test(
+      'a resume landing mid-scan re-evaluates the folder after the scan settles',
+      () async {
+        // The in-flight scan lists a stale snapshot (the folder as it was
+        // before the addition) while held on the gate; the resume lands while
+        // that scan runs and must re-check the folder after it settles,
+        // instead of assuming the scan captured the change.
+        final inner = FileSystemTreeSource(music.path);
+        final stale = await inner.list(); // fixture state, before the addition
+        final gate = Completer<void>();
+        final source = _MidScanTreeSource(
+          inner: inner,
+          stale: stale,
+          gate: gate,
+        );
+        final checked = LocalLibrarySource(
+          database: database,
+          folder: music.path,
+        );
+        checked.debugTreeSource = source;
+
+        // the scan in flight: parked on the gate, its listing will be stale
+        final scan = checked.scan();
+        await Future<void>.delayed(Duration.zero);
+
+        // the user drops a file into the folder while the scan runs
+        const addedPath = 'Test Artist/First Album (2019)/02 - Added Track.mp3';
+        File(
+          p.join(music.path, addedPath),
+        ).writeAsBytesSync(File(p.join(music.path, openingPath)).readAsBytesSync());
+
+        // the resume lands mid-scan
+        final resumed = checked.scanIfChanged();
+        await Future<void>.delayed(Duration.zero);
+
+        gate.complete(); // the scan's listing returns; it indexes the stale state
+        await scan;
+        expect(
+          await resumed,
+          isTrue,
+          reason: 'the resume must re-check the folder after the scan settles',
+        );
+
+        final row = await (database.select(
+          database.localSongsTable,
+        )..where((t) => t.path.equals(addedPath))).getSingleOrNull();
+        expect(row, isNotNull, reason: 'the file added mid-scan must be indexed');
+      },
+    );
   });
+}
+
+/// A [LocalTreeSource] whose first listing is held on [gate] and then returns
+/// the pre-captured [stale] snapshot; later listings delegate to [inner].
+/// Models a scan that listed the folder before a change arrived.
+class _MidScanTreeSource implements LocalTreeSource {
+  _MidScanTreeSource({
+    required this.inner,
+    required this.stale,
+    required this.gate,
+  });
+
+  final LocalTreeSource inner;
+  final List<LocalTreeEntry> stale;
+  final Completer<void> gate;
+  var first = true;
+
+  @override
+  Future<List<LocalTreeEntry>> list() async {
+    if (!first) return inner.list();
+    first = false;
+    await gate.future;
+    return stale;
+  }
+
+  @override
+  Future<List<LocalTreeEntry>> listFolderImages() => inner.listFolderImages();
+
+  @override
+  Future<File> materialize(LocalTreeEntry entry) => inner.materialize(entry);
 }

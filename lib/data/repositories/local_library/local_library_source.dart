@@ -13,6 +13,7 @@ import 'package:crossonic/data/repositories/local_library/local_tree_source.dart
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 /// The device's own music folder as the app sees it: the folder the scanner
@@ -42,6 +43,16 @@ class LocalLibrarySource implements LocalSongSource {
   /// Set while a scan runs so the scan status can report it.
   bool scanning = false;
   DateTime? scanStart;
+
+  /// Test seam: when set, [scan] and [scanIfChanged] resolve the configured
+  /// folder to this source instead of the platform implementation, so a test
+  /// can hold a listing open and model a change arriving mid-scan. Null in
+  /// production, where [treeSourceFor] picks the platform source.
+  @visibleForTesting
+  LocalTreeSource? debugTreeSource;
+
+  LocalTreeSource? _resolveTreeSource() =>
+      debugTreeSource ?? treeSourceFor(folder);
 
   LocalLibrarySource({required this.database, String? folder, this.coverStore})
     : _folder = folder;
@@ -91,7 +102,7 @@ class LocalLibrarySource implements LocalSongSource {
 
   Future<ScanReport> _runScan() async {
     try {
-      final source = treeSourceFor(folder);
+      final source = _resolveTreeSource();
       if (source == null) return const ScanReport();
       final listingStartedAt = DateTime.now();
       final entries = await source.list();
@@ -119,39 +130,48 @@ class LocalLibrarySource implements LocalSongSource {
   /// the folder changes. The fingerprint is taken from the same listing the
   /// scan would walk, so a changed folder costs one walk, and a resume with no
   /// change costs no database work at all. Returns whether a scan ran.
+  ///
+  /// A scan already in flight does not swallow the check: its listing may
+  /// predate a change that arrived while it ran, so after it settles the
+  /// fingerprint is evaluated again and the folder rescanned when it changed.
   Future<bool> scanIfChanged() async {
-    final active = _activeScan;
-    if (active != null) {
-      await active;
-      return false;
+    // every wait re-evaluates instead of assuming the waited-for scan
+    // captured the change: its fingerprint is taken from its own listing,
+    // which may predate a file added while it ran
+    while (true) {
+      final active = _activeScan;
+      if (active != null) {
+        await active;
+        continue;
+      }
+      final source = _resolveTreeSource();
+      if (source == null) return false;
+      final listingStartedAt = DateTime.now();
+      final entries = await source.list();
+      final folderImages = await _safeListFolderImages(source);
+      final fingerprint = LocalLibraryScanner.fingerprintOf(
+        entries,
+        folderImages: folderImages,
+      );
+      if (fingerprint == _fingerprint) {
+        return false;
+      }
+      final raced = _activeScan;
+      if (raced != null) {
+        await raced;
+        continue;
+      }
+      final future = _runScanWith(
+        source,
+        entries,
+        folderImages,
+        fingerprint,
+        listingStartedAt: listingStartedAt,
+      );
+      _activeScan = future;
+      await future;
+      return true;
     }
-    final source = treeSourceFor(folder);
-    if (source == null) return false;
-    final listingStartedAt = DateTime.now();
-    final entries = await source.list();
-    final folderImages = await _safeListFolderImages(source);
-    final fingerprint = LocalLibraryScanner.fingerprintOf(
-      entries,
-      folderImages: folderImages,
-    );
-    if (fingerprint == _fingerprint) {
-      return false;
-    }
-    final raced = _activeScan;
-    if (raced != null) {
-      await raced;
-      return false;
-    }
-    final future = _runScanWith(
-      source,
-      entries,
-      folderImages,
-      fingerprint,
-      listingStartedAt: listingStartedAt,
-    );
-    _activeScan = future;
-    await future;
-    return true;
   }
 
   Future<ScanReport> _runScanWith(

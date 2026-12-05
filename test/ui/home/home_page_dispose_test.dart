@@ -86,6 +86,7 @@ void main() {
     ).thenAnswer((_) => musicFolderEvents.stream);
     when(() => library.folder).thenReturn(null);
     when(() => downloader.retryFailedDownloads()).thenAnswer((_) async => 0);
+    when(() => subsonic.rescanServers()).thenAnswer((_) async => 0);
   });
 
   tearDown(() async {

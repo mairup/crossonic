@@ -188,6 +188,7 @@ void main() {
 
     when(() => library.folder).thenReturn(null);
     when(() => library.scanIfChanged()).thenAnswer((_) async => false);
+    when(() => subsonic.rescanServers()).thenAnswer((_) async => 0);
 
     when(() => auth.serverFeatures)
         .thenReturn(ValueNotifier(ServerFeatures()));
@@ -256,6 +257,22 @@ void main() {
 
     verify(() => library.scanIfChanged()).called(1);
   });
+
+  testWidgets(
+    'a resume dispatched before the first frame still triggers the check',
+    (tester) async {
+      // BUG A (release): on a cold start the engine can dispatch `resumed`
+      // before the page's lifecycle observer exists — the event is then lost
+      // and no second `resumed` ever comes. The check at view-model creation
+      // must catch the foreground state so the folder rescan still runs.
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      );
+      await pumpMain(tester);
+
+      verify(() => library.scanIfChanged()).called(1);
+    },
+  );
 
   testWidgets('disposing the page clears the static pointer', (tester) async {
     await pumpMain(tester);

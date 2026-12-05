@@ -93,7 +93,7 @@ void main() {
 
   testWidgets('pulling the empty home refreshes every source', (tester) async {
     when(() => home.refreshAll())
-        .thenAnswer((_) async => (sections: 0, local: null, retried: 0));
+        .thenAnswer((_) async => (sections: 0, local: null, retried: 0, servers: 0));
     when(() => home.refreshing).thenReturn(false);
     await pump(tester, folderConfigured: true);
 

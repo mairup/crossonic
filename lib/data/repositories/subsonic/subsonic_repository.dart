@@ -373,6 +373,31 @@ class SubsonicRepository {
     }
   }
 
+  /// Asks every registered real server to rescan its index.
+  ///
+  /// The local source is skipped (its scan is fingerprint-gated in
+  /// [LocalLibrarySource.scanIfChanged]); servers that are not authenticated
+  /// or already scanning are skipped too. One unreachable server is reported
+  /// as its own empty leg and never aborts the rest. Returns the number of
+  /// servers a scan was actually started on.
+  Future<int> rescanServers() async {
+    var started = 0;
+    for (final server in _auth.servers) {
+      if (server.isLocal || server.id == AuthRepository.localServerId) continue;
+      if (!_auth.isServerAuthenticated(server.id)) continue;
+      final status = await getScanStatus(serverId: server.id);
+      switch (status) {
+        case Err():
+          continue; // an unreachable server never aborts the rest
+        case Ok():
+          if (status.value.scanning) continue; // an in-flight scan is not stacked
+      }
+      final result = await startScan(serverId: server.id);
+      if (result is Ok) started++;
+    }
+    return started;
+  }
+
   Future<Result<Iterable<Artist>>> getArtists({String? serverId}) async {
     final server = _resolveServerId(serverId);
     final result = await _service.getArtists(

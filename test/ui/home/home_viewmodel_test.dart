@@ -57,6 +57,7 @@ void main() {
     when(() => sync.syncFolderIsDefault).thenReturn(true);
     when(() => library.folder).thenReturn(null);
     when(() => downloader.retryFailedDownloads()).thenAnswer((_) async => 0);
+    when(() => subsonic.rescanServers()).thenAnswer((_) async => 0);
   });
 
   tearDown(() async {
@@ -301,6 +302,7 @@ void main() {
             .thenAnswer((_) async => const ScanReport(indexed: 2, removed: 1));
         when(() => downloader.retryFailedDownloads())
             .thenAnswer((_) async => 3);
+        when(() => subsonic.rescanServers()).thenAnswer((_) async => 2);
         final vm = buildViewModel();
 
         final emitted = <bool>[];
@@ -310,10 +312,12 @@ void main() {
 
         expect(emitted, [true], reason: 'the server sections get the event');
         verify(() => library.scan()).called(1);
+        verify(() => subsonic.rescanServers()).called(1);
         verify(() => downloader.retryFailedDownloads()).called(1);
         expect(report.sections, 0);
         expect(report.local?.indexed, 2);
         expect(report.local?.removed, 1);
+        expect(report.servers, 2);
         expect(report.retried, 3);
         expect(vm.lastRefreshReport, same(report));
         expect(vm.refreshing, isFalse);
@@ -353,6 +357,42 @@ void main() {
       expect(vm.refreshing, isFalse);
       vm.dispose();
     });
+
+    test(
+      'a pull reaches the servers: an addition the mock scan commits is '
+      'visible to the section reload the gesture triggers',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        // the fake server index gains the album when the rescan is started
+        final serverIndex = <String>[];
+        when(() => subsonic.rescanServers()).thenAnswer((_) async {
+          serverIndex.add('New Album');
+          return 1;
+        });
+        final vm = buildViewModel();
+
+        final seenBySection = <List<String>>[];
+        final sub = vm.refreshStream.listen((_) {
+          seenBySection.add(List.of(serverIndex));
+          vm.trackSectionRefresh(Future.value());
+        });
+
+        final report = await vm.refreshAll();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(report.servers, 1);
+        expect(
+          seenBySection,
+          [
+            ['New Album'],
+          ],
+          reason:
+              'the section reload the pull triggered sees the server addition',
+        );
+        await sub.cancel();
+        vm.dispose();
+      },
+    );
   });
 
   group('refresh waits for the sections', () {
@@ -394,6 +434,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       verify(() => library.scanIfChanged()).called(1);
+      verify(() => subsonic.rescanServers()).called(1);
       expect(emitted, isEmpty, reason: 'no change: no scan and no reload');
       await sub.cancel();
       vm.dispose();
@@ -414,6 +455,79 @@ void main() {
 
         expect(emitted, [false]);
         await sub.cancel();
+        vm.dispose();
+      },
+    );
+
+    test(
+      'a resume whose servers started a scan reloads the home even when the '
+      'folder did not change',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.scanIfChanged()).thenAnswer((_) async => false);
+        when(() => subsonic.rescanServers()).thenAnswer((_) async => 1);
+        final vm = buildViewModel();
+
+        final emitted = <bool>[];
+        final sub = vm.refreshStream.listen(emitted.add);
+
+        await vm.onResumed();
+        await Future<void>.delayed(Duration.zero);
+
+        verify(() => subsonic.rescanServers()).called(1);
+        expect(emitted, [false]);
+        await sub.cancel();
+        vm.dispose();
+      },
+    );
+
+    test(
+      'a resume reaches the servers: an addition the mock scan commits is '
+      'visible to the section reload the resume triggers',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.scanIfChanged()).thenAnswer((_) async => false);
+        final serverIndex = <String>[];
+        when(() => subsonic.rescanServers()).thenAnswer((_) async {
+          serverIndex.add('New Album');
+          return 1;
+        });
+        final vm = buildViewModel();
+
+        final seenBySection = <List<String>>[];
+        final sub = vm.refreshStream.listen((_) {
+          seenBySection.add(List.of(serverIndex));
+          vm.trackSectionRefresh(Future.value());
+        });
+
+        await vm.onResumed();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(
+          seenBySection,
+          [
+            ['New Album'],
+          ],
+          reason:
+              'the section reload the resume triggered sees the server addition',
+        );
+        await sub.cancel();
+        vm.dispose();
+      },
+    );
+
+    test('a resume whose local scan throws is logged and does not crash', () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.scanIfChanged()).thenAnswer(
+          (_) async => throw Exception("folder not accessible"),
+        );
+        final vm = buildViewModel();
+
+        // the resume hook is fire-and-forget: a throwing check must not
+        // produce an unhandled error
+        await vm.onResumed();
+
+        verify(() => subsonic.rescanServers()).called(1);
         vm.dispose();
       },
     );

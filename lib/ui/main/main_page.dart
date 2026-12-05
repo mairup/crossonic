@@ -124,6 +124,17 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                   downloader: context.read<SongDownloader>(),
                 );
                 MainPage.homeViewModel = viewModel;
+                // BUG A (release): on a cold start the engine can dispatch
+                // `resumed` before the page's lifecycle observer exists — the
+                // event is then lost and no second `resumed` ever comes. If
+                // the app is already in the foreground when the view model is
+                // published, run the resume check once here; the fingerprint
+                // gate makes an unchanged folder cost one walk and no database
+                // work.
+                if (WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed) {
+                  viewModel.onResumed();
+                }
                 return viewModel;
               },
               builder: (context, _) {
