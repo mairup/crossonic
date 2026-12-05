@@ -32,6 +32,27 @@ const fixtureFiles = {
   5: '05 - Epsilon.m4a',
 };
 
+/// A provider that answers every copy slowly, like the device provider whose
+/// latency let two concurrent album syncs both decide to create the cover
+/// before either document existed.
+class _SlowSyncFolderSafClient extends FakeSyncFolderSafClient {
+  @override
+  Future<String> copyFileToTree({
+    required String sourcePath,
+    required String treeUri,
+    required String displayName,
+    String? existingDocUri,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    return super.copyFileToTree(
+      sourcePath: sourcePath,
+      treeUri: treeUri,
+      displayName: displayName,
+      existingDocUri: existingDocUri,
+    );
+  }
+}
+
 const fixturesByTrack = {
   1: 'Test Artist/Second Album (2021)/01 - Alpha.mp3',
   2: 'Test Artist/Second Album (2021)/02 - Beta.ogg',
@@ -146,15 +167,29 @@ class FakeSyncFolderSafClient implements SyncFolderSafClient {
     String? existingDocUri,
   }) async {
     final directory = _directoryOf(treeUri);
-    final relativePath = directory.isEmpty
-        ? displayName
-        : '$directory/$displayName';
     final bytes = File(sourcePath).readAsBytesSync();
     if (existingDocUri != null && bytesByUri.containsKey(existingDocUri)) {
+      final relativePath = directory.isEmpty
+          ? displayName
+          : '$directory/$displayName';
       bytesByUri[existingDocUri] = bytes;
       fileUriByPath[relativePath] = existingDocUri;
       return existingDocUri;
     }
+    // A provider answers a create whose display name is already taken in the
+    // directory with a disambiguated name (`cover.jpg (1)`), not a replace —
+    // the duplicate the device run hit when two syncs created the cover.
+    final prefix = directory.isEmpty ? '' : '$directory/';
+    final taken = fileUriByPath.keys
+        .where((path) => path.startsWith(prefix))
+        .map((path) => path.substring(prefix.length))
+        .where((name) => !name.contains('/'))
+        .toSet();
+    var name = displayName;
+    for (var suffix = 1; taken.contains(name); suffix++) {
+      name = '$displayName ($suffix)';
+    }
+    final relativePath = directory.isEmpty ? name : '$directory/$name';
     final uri = 'content://doc/${_nextId++}';
     fileUriByPath[relativePath] = uri;
     bytesByUri[uri] = bytes;
@@ -402,6 +437,59 @@ void main() {
         expect(saf.fileUriByPath.keys, contains(coverPath));
         final uri = saf.fileUriByPath[coverPath]!;
         expect(isJpeg(saf.bytesByUri[uri]!), isTrue);
+      },
+    );
+
+    test(
+      'concurrent album syncs leave exactly one cover.jpg, never a '
+      'collision-renamed duplicate',
+      () async {
+        // Production finalizes one song at a time through its own writer, so
+        // two songs of one album can sync concurrently and each decide to
+        // create the folder cover; the provider then answers the second create
+        // with `cover.jpg (1)` instead of one deterministic file.
+        final saf = _SlowSyncFolderSafClient();
+        final safFolder = SafSyncFolder(
+          saf,
+          FakeSyncFolderSafClient.root,
+          tempDirectory: () async => root,
+        );
+        SyncLibraryWriter writerFor(int track) => SyncLibraryWriter(
+          database: database,
+          folder: safFolder,
+          coverBytes: (_) async => pngOf(red: 200),
+        );
+
+        await Future.wait([
+          writerFor(1).writeSong(
+            songFor(1),
+            copiedFixture(1),
+            extension: '.mp3',
+          ),
+          writerFor(2).writeSong(
+            songFor(2),
+            copiedFixture(2),
+            extension: '.ogg',
+          ),
+        ]);
+
+        // Exactly one cover-like document in the album directory, named
+        // `cover.jpg`: a collision-renamed duplicate (`cover.jpg (1)`) is the
+        // bug, whatever suffix shape the provider gives it.
+        final coverDocs = saf.fileUriByPath.keys
+            .where(
+              (path) =>
+                  p.posix.dirname(path) == albumDirectory &&
+                  p.posix.basename(path).startsWith('cover'),
+            )
+            .toList();
+        expect(coverDocs, ['$albumDirectory/cover.jpg']);
+        final uri = saf.fileUriByPath[coverDocs.single]!;
+        expect(isJpeg(saf.bytesByUri[uri]!), isTrue);
+
+        final rows = await database.select(database.syncAlbumCoversTable).get();
+        expect(rows, hasLength(1));
+        expect(rows.single.directory, albumDirectory);
       },
     );
   });

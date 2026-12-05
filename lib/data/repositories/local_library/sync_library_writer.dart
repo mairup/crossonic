@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -291,6 +292,11 @@ class SyncLibraryWriter {
   /// Writes the album directory's single `cover.jpg`, from the server cover of
   /// [song] or the embedded art of [source]. A cover this app never wrote is
   /// the user's own and is left alone; identical art is not rewritten.
+  ///
+  /// The ownership check and the write are one critical section per directory
+  /// ([_withCoverLock]): two concurrent song syncs of one album would
+  /// otherwise both see "no cover yet" and both create it, and the provider
+  /// answers the second create with a collision-renamed `cover.jpg (1)`.
   Future<void> _writeAlbumCover(Song song, File source) async {
     final directory = syncDirectoryFor(song);
     final relativePath = '$directory/$syncAlbumCoverFileName';
@@ -310,45 +316,70 @@ class SyncLibraryWriter {
       }
     }
     if (bytes == null || bytes.isEmpty) return;
+    // a final non-null binding: the closure below cannot rely on promotion
+    final cover = bytes;
+    final hash = sha256.convert(cover).toString();
+    await _withCoverLock(directory, () async {
+      final row = await (_database.select(
+        _database.syncAlbumCoversTable,
+      )..where((t) => t.directory.equals(directory))).getSingleOrNull();
+      if (row != null && row.coverHash == hash) return;
 
-    final hash = sha256.convert(bytes).toString();
-    final row = await (_database.select(
-      _database.syncAlbumCoversTable,
-    )..where((t) => t.directory.equals(directory))).getSingleOrNull();
-    if (row != null && row.coverHash == hash) return;
+      final existing = await _folder.fileAt(relativePath);
+      // a cover without an ownership row is the user's own: never replace it
+      if (existing != null && row == null) return;
 
-    final existing = await _folder.fileAt(relativePath);
-    // a cover without an ownership row is the user's own: never replace it
-    if (existing != null && row == null) return;
-
-    final temporary = File(
-      '${source.path}.crossonic-cover-'
-      '${DateTime.now().microsecondsSinceEpoch}',
-    );
-    try {
-      await temporary.writeAsBytes(syncAlbumCoverJpeg(bytes));
-      await _folder.writeFile(
-        relativePath,
-        temporary,
-        existingLocation: existing?.location,
+      final temporary = File(
+        '${source.path}.crossonic-cover-'
+        '${DateTime.now().microsecondsSinceEpoch}',
       );
-    } finally {
-      if (await temporary.exists()) {
-        try {
-          await temporary.delete();
-        } catch (_) {}
-      }
-    }
-    await _database
-        .into(_database.syncAlbumCoversTable)
-        .insertOnConflictUpdate(
-          db.SyncAlbumCoversTableCompanion.insert(
-            directory: directory,
-            coverHash: hash,
-            updatedAt: DateTime.now(),
-          ),
+      try {
+        await temporary.writeAsBytes(syncAlbumCoverJpeg(cover));
+        await _folder.writeFile(
+          relativePath,
+          temporary,
+          existingLocation: existing?.location,
         );
-    Log.debug("wrote the album cover for '$directory'");
+      } finally {
+        if (await temporary.exists()) {
+          try {
+            await temporary.delete();
+          } catch (_) {}
+        }
+      }
+      await _database
+          .into(_database.syncAlbumCoversTable)
+          .insertOnConflictUpdate(
+            db.SyncAlbumCoversTableCompanion.insert(
+              directory: directory,
+              coverHash: hash,
+              updatedAt: DateTime.now(),
+            ),
+          );
+      Log.debug("wrote the album cover for '$directory'");
+    });
+  }
+
+  /// Cover writes for one album directory, serialized process-wide. Each
+  /// caller waits for the previous holder to finish, so the ownership check
+  /// and the write cannot interleave. Keyed by directory, not by writer
+  /// instance: production creates one [SyncLibraryWriter] per finalized song,
+  /// and the songs of one album share the directory.
+  static final Map<String, Future<void>> _coverWriteLocks = {};
+
+  static Future<void> _withCoverLock(
+    String directory,
+    Future<void> Function() body,
+  ) {
+    final previous = _coverWriteLocks[directory] ?? Future<void>.value();
+    final current = Completer<void>();
+    _coverWriteLocks[directory] = current.future;
+    return previous.then((_) => body()).whenComplete(() {
+      if (identical(_coverWriteLocks[directory], current.future)) {
+        _coverWriteLocks.remove(directory);
+      }
+      current.complete();
+    });
   }
 
   /// The container format of the written file: its extension without the dot.
