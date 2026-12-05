@@ -44,10 +44,17 @@ void main() {
         Bootstrapper(
           methodChannelService: MethodChannelService(),
           logRepository: LogRepository(),
-          providerFactory: (methodChannel, logRepository, boot) async {
+          providerFactory: ({
+            required MethodChannelService methodChannelService,
+            required LogRepository logRepository,
+            BootReport? bootReport,
+          }) async {
             // the queue stage throws (the stale-pointer killer): recorded,
             // swallowed, and named — startup continues
-            await boot.run("queue", () async => throw StateError("No element"));
+            await bootReport!.run(
+              "queue",
+              () async => throw StateError("No element"),
+            );
             await gate.future;
             return const <SingleChildWidget>[];
           },
@@ -82,8 +89,15 @@ void main() {
         Bootstrapper(
           methodChannelService: MethodChannelService(),
           logRepository: LogRepository(),
-          providerFactory: (methodChannel, logRepository, boot) async {
-            await boot.run("queue", () async => throw StateError("No element"));
+          providerFactory: ({
+            required MethodChannelService methodChannelService,
+            required LogRepository logRepository,
+            BootReport? bootReport,
+          }) async {
+            await bootReport!.run(
+              "queue",
+              () async => throw StateError("No element"),
+            );
             throw StateError("wiring failed");
           },
         ),
@@ -106,8 +120,11 @@ void main() {
       Bootstrapper(
         methodChannelService: MethodChannelService(),
         logRepository: LogRepository(),
-        providerFactory: (methodChannel, logRepository, boot) async =>
-            const <SingleChildWidget>[],
+        providerFactory: ({
+          required MethodChannelService methodChannelService,
+          required LogRepository logRepository,
+          BootReport? bootReport,
+        }) async => const <SingleChildWidget>[],
         appBuilder: (context, providers) => const Directionality(
           textDirection: TextDirection.ltr,
           child: Text("APP READY"),
@@ -130,10 +147,14 @@ void main() {
       Bootstrapper(
         methodChannelService: MethodChannelService(),
         logRepository: LogRepository(),
-        providerFactory: (methodChannel, logRepository, boot) async {
+        providerFactory: ({
+          required MethodChannelService methodChannelService,
+          required LogRepository logRepository,
+          BootReport? bootReport,
+        }) async {
           // the auth stage hangs; its own timeout (20 s) is longer than
           // the first-frame watchdog (15 s), so the watchdog fires first
-          final providers = await boot.run(
+          final providers = await bootReport!.run(
             "auth",
             () => completer.future,
             timeout: BootReport.authTimeout,
@@ -168,4 +189,46 @@ void main() {
     await tester.pump();
     expect(find.text("APP READY"), findsOneWidget);
   });
+
+  testWidgets(
+    "the factory receives the bootstrapper's services and boot report",
+    (tester) async {
+      // Regression: the default wiring calls the real createProviders, which
+      // takes NAMED parameters. A positional call through a positional seam
+      // compiled but died at runtime with NoSuchMethodError on every launch
+      // (found on the beta+47 emulator proof). The seam now mirrors the real
+      // signature; this pins that the instances actually arrive.
+      final methodChannel = MethodChannelService();
+      final logRepository = LogRepository();
+      MethodChannelService? seenMethodChannel;
+      LogRepository? seenLogRepository;
+      BootReport? seenBoot;
+      await tester.pumpWidget(
+        Bootstrapper(
+          methodChannelService: methodChannel,
+          logRepository: logRepository,
+          providerFactory: ({
+            required MethodChannelService methodChannelService,
+            required LogRepository logRepository,
+            BootReport? bootReport,
+          }) async {
+            seenMethodChannel = methodChannelService;
+            seenLogRepository = logRepository;
+            seenBoot = bootReport;
+            return const <SingleChildWidget>[];
+          },
+          appBuilder: (context, providers) => const Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text("APP READY"),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      expect(identical(seenMethodChannel, methodChannel), isTrue);
+      expect(identical(seenLogRepository, logRepository), isTrue);
+      expect(seenBoot, isNotNull);
+      expect(find.text("APP READY"), findsOneWidget);
+    },
+  );
 }

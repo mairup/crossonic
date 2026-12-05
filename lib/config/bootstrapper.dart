@@ -44,12 +44,15 @@ class Bootstrapper extends StatefulWidget {
   final Uri? Function()? browserLocation;
 
   /// Test seam: builds the provider list. Defaults to [createProviders].
+  /// The signature mirrors [createProviders] exactly (named parameters), so
+  /// any drift between seam and real factory is a compile error, not a
+  /// runtime NoSuchMethodError on the default wiring.
   @visibleForTesting
-  final Future<List<SingleChildWidget>> Function(
-    MethodChannelService methodChannelService,
-    LogRepository logRepository,
-    BootReport boot,
-  )?
+  final Future<List<SingleChildWidget>> Function({
+    required MethodChannelService methodChannelService,
+    required LogRepository logRepository,
+    BootReport? bootReport,
+  })?
   providerFactory;
 
   /// Test seam: builds the app tree from the providers. Defaults to the
@@ -103,9 +106,9 @@ class _BootstrapperState extends State<Bootstrapper> {
     try {
       final factory = widget.providerFactory ?? createProviders;
       final providers = await factory(
-        widget.methodChannelService,
-        widget.logRepository,
-        _boot,
+        methodChannelService: widget.methodChannelService,
+        logRepository: widget.logRepository,
+        bootReport: _boot,
       );
       if (!mounted) return;
       setState(() => _providers = providers);
