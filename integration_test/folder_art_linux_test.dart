@@ -215,15 +215,16 @@ void main() {
         )
         .get();
     expect(albums, hasLength(1), reason: 'the album view must list Solo EP');
-    final sourceUuid = albums.single.read<String>('cover_source');
-    final albumSource = await (db.select(
-      db.localSongsTable,
-    )..where((t) => t.uuid.equals(sourceUuid))).getSingle();
-    expect(albumSource.coverId, folderCoverId);
-    _record(
-      'ALBUM feed Solo EP cover_source=${p.basename(albumSource.path)} '
-      'coverId=$folderCoverId',
+    // cover_source is COALESCE(cover_id, uuid) (views.drift, aligned with the
+    // UI's _coverSource() in 372caac): for this folder-art album the tracks
+    // carry the folder cover id, so the feed surfaces that id, not a uuid.
+    final coverSource = albums.single.read<String>('cover_source');
+    expect(
+      coverSource,
+      folderCoverId,
+      reason: 'the album feed must carry the folder cover id',
     );
+    _record('ALBUM feed Solo EP cover_source=$coverSource');
 
     // 6. The CoverArt widget the album grids use renders that cover: the real
     // provider loads the stored bytes and the image decodes.
