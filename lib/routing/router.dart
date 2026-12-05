@@ -15,7 +15,6 @@ import 'package:crossonic/system_integration.dart';
 import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:path/path.dart' as p;
 
 @AutoRouterConfig(replaceInRouteName: 'Screen|Page,Route')
 class AppRouter extends RootStackRouter {
@@ -619,6 +618,13 @@ const Map<String, String> _tabRootRouteNames = {
 /// playlist/update — is not a share target and returns null. Song ids stay
 /// percent-encoded; the matcher decodes them once, so an encoded id stays a
 /// single segment.
+///
+/// The id may be server-scoped (`<serverUuid>:<rawId>`, the form the app
+/// writes into the address bar). The segments are rejoined with a plain
+/// `join('/')`, never `package:path`'s join: on web the path package runs in
+/// url style, where a `:`-bearing segment reads as a scheme-bearing URL and
+/// join() drops every segment before it — `/release/<uuid>:<id>` would lose
+/// `release`, match no detail route, and reload to home.
 String? shareLinkTabPath(String path) {
   // split the raw (encoded) path: %2F inside an id stays inside the segment
   final segments = Uri.parse(path).path
@@ -630,12 +636,12 @@ String? shareLinkTabPath(String path) {
   return switch (segments.first) {
     "release" ||
     "artist" ||
-    "song" when id.isNotEmpty => "/home/${p.joinAll(segments)}",
+    "song" when id.isNotEmpty => "/home/${segments.join('/')}",
     // playlist ids are opaque: numeric on crossonic-server, alphanumeric on
     // Navidrome. playlist/create and playlist/update/:id are internal routes,
     // not share targets, so those two literals stay excluded.
     "playlist" when id != "create" && id != "update" =>
-      "/home/${p.joinAll(segments)}",
+      "/home/${segments.join('/')}",
     _ => null,
   };
 }

@@ -182,6 +182,9 @@ List<SingleChildWidget> _appProviders(
   when(() => subsonic.getSong(any())).thenAnswer(
     (inv) async => Result.ok(_song(inv.positionalArguments[0] as String)),
   );
+  // the home viewmodel's resume leg rescans the servers; the chrome platform
+  // fires onResumed at boot, so the stub has to answer
+  when(() => subsonic.rescanServers()).thenAnswer((_) async => 0);
 
   final musicFolders = MockMusicFoldersRepository();
   final debounced = StreamController<void>.broadcast();
@@ -1518,6 +1521,79 @@ void main() {
 
     expect(find.text('Create'), findsOneWidget);
     expect(canonicalWebPath(router.currentPath), '/playlist/create');
+  });
+
+  // Scoped detail URLs: the app writes <serverUuid>:<rawId> into the address
+  // bar, so a reload must resolve the scoped form, not only the raw-id share
+  // link. Regression: on web the path package runs in url style, where a
+  // ':'-bearing segment reads as a scheme-bearing URL and the join dropped the
+  // kind segment, so /release/<uuid>:<id> matched no detail route and reloaded
+  // to home (see shareLinkTabPath).
+  const scopedRelease =
+      '550e8400-e29b-41d4-a716-446655440000:5D0mLXk5bnMMudM39o8RNY';
+  const scopedArtist =
+      '550e8400-e29b-41d4-a716-446655440000:5D0mLXk5bnMMudM39o8RNY';
+  const scopedPlaylist =
+      '550e8400-e29b-41d4-a716-446655440000:6QzMHMo3TU7RTxXDT7CYhG';
+
+  test('scoped share ids keep their kind segment in the tab path', () {
+    expect(
+      shareLinkTabPath('/release/$scopedRelease'),
+      '/home/release/$scopedRelease',
+    );
+    expect(
+      shareLinkTabPath('/artist/$scopedArtist'),
+      '/home/artist/$scopedArtist',
+    );
+    expect(
+      shareLinkTabPath('/playlist/$scopedPlaylist'),
+      '/home/playlist/$scopedPlaylist',
+    );
+    // a percent-encoded colon (some browsers and tools encode ':') keeps the
+    // kind segment too
+    const encoded =
+        '550e8400-e29b-41d4-a716-446655440000%3A5D0mLXk5bnMMudM39o8RNY';
+    expect(shareLinkTabPath('/release/$encoded'), '/home/release/$encoded');
+  });
+
+  test('scoped share links resolve to their detail route', () {
+    final album = router
+        .shareLinkRoutes('/release/$scopedRelease')!
+        .map((r) => _findByName(r, AlbumRoute.name))
+        .nonNulls
+        .single;
+    expect(album.rawPathParams, containsPair('id', scopedRelease));
+
+    final artist = router
+        .shareLinkRoutes('/artist/$scopedArtist')!
+        .map((r) => _findByName(r, ArtistRoute.name))
+        .nonNulls
+        .single;
+    expect(artist.rawPathParams, containsPair('id', scopedArtist));
+
+    final playlist = router
+        .shareLinkRoutes('/playlist/$scopedPlaylist')!
+        .map((r) => _findByName(r, PlaylistRoute.name))
+        .nonNulls
+        .single;
+    expect(playlist.rawPathParams, containsPair('id', scopedPlaylist));
+  });
+
+  testWidgets('a web reload of a scoped release address opens the album', (
+    tester,
+  ) async {
+    // the scoped form the app itself writes must reload to the album, exactly
+    // like the raw-id share link, and the address it rewrites stays canonical
+    final routed = await pumpColdBoot(
+      tester,
+      'https://crossonic.mairup.space/release/$scopedRelease',
+    );
+    expect(routed.currentPath, '/home/release/$scopedRelease');
+    expect(
+      canonicalWebPath(routed.currentPath),
+      '/release/$scopedRelease',
+    );
+    expect(find.text('Test Album'), findsOneWidget);
   });
 }
 
