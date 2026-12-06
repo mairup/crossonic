@@ -10,11 +10,16 @@ import 'dart:async';
 
 import 'package:crossonic/config/boot_report.dart';
 import 'package:crossonic/config/bootstrapper.dart';
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
+
+class MockAuthRepository extends Mock implements AuthRepository {}
 
 /// The boot contract: the first frame never waits for startup. A stage
 /// that throws or hangs is named on the "Starting up" screen with its
@@ -229,6 +234,39 @@ void main() {
       expect(identical(seenLogRepository, logRepository), isTrue);
       expect(seenBoot, isNotNull);
       expect(find.text("APP READY"), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    "the real app path installs the provider list above the tree",
+    (tester) async {
+      // Regression (beta+47 device proof): the real path (no appBuilder)
+      // must wrap its tree in the factory's providers — without the wrap
+      // the first context.read died with "Provider<AuthRepository> not
+      // found" on every launch. With the list installed, the build gets
+      // past AuthRepository and fails on the next provider the shell needs
+      // (ThemeManager): that failure IS the proof the list arrived.
+      await tester.pumpWidget(
+        Bootstrapper(
+          methodChannelService: MethodChannelService(),
+          logRepository: LogRepository(),
+          providerFactory: ({
+            required MethodChannelService methodChannelService,
+            required LogRepository logRepository,
+            BootReport? bootReport,
+          }) async => <SingleChildWidget>[
+            ChangeNotifierProvider<AuthRepository>.value(
+              value: MockAuthRepository(),
+            ),
+          ],
+        ),
+      );
+
+      await tester.pump();
+      final exception = tester.takeException();
+      expect(exception, isNotNull);
+      expect(exception.toString(), contains("ThemeManager"));
+      expect(exception.toString(), isNot(contains("AuthRepository")));
     },
   );
 }

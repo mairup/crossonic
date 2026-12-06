@@ -158,20 +158,28 @@ class _BootstrapperState extends State<Bootstrapper> {
         child: appBuilder(context, providers),
       );
     }
-    return AppShortcuts(
-      child: Builder(
-        builder: (context) {
-          final router = AppRouter(
-            authRepository: context.read(),
-            browserLocation: widget.browserLocation,
-          );
-          final routerConfig = router.config(
-            reevaluateListenable: context.read<AuthRepository>(),
-            deepLinkBuilder: router.deepLink,
-          );
-          registerShareLinkListener(router);
-          return MainApp(routerConfig: routerConfig);
-        },
+    // The real tree reads its repositories from the context (AuthRepository,
+    // ThemeManager, ...): the factory's provider list must be installed above
+    // it, exactly like the pre-bootstrapper main.dart wrapped this subtree.
+    // Dropping the list here cost the beta+47 proof a "Provider<AuthRepository>
+    // not found" error screen on every launch.
+    return MultiProvider(
+      providers: providers,
+      child: AppShortcuts(
+        child: Builder(
+          builder: (context) {
+            final router = AppRouter(
+              authRepository: context.read(),
+              browserLocation: widget.browserLocation,
+            );
+            final routerConfig = router.config(
+              reevaluateListenable: context.read<AuthRepository>(),
+              deepLinkBuilder: router.deepLink,
+            );
+            registerShareLinkListener(router);
+            return MainApp(routerConfig: routerConfig);
+          },
+        ),
       ),
     );
   }
