@@ -91,6 +91,9 @@ class BootReport extends ChangeNotifier {
   static const Duration downloaderTimeout = Duration(seconds: 15);
   static const Duration queueTimeout = Duration(seconds: 10);
   static const Duration favoritesTimeout = Duration(seconds: 10);
+  // The database stage carries its own bounded retry + quarantine + rebuild
+  // logic (see openDatabaseWithRecovery); this is the outer backstop only.
+  static const Duration databaseTimeout = Duration(seconds: 50);
   static const Duration defaultStageTimeout = Duration(seconds: 10);
 
   final List<BootStageRecord> _stages = [];

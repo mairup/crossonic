@@ -7,6 +7,7 @@
  */
 
 import 'package:crossonic/data/repositories/themeManager/theme_manager.dart';
+import 'package:crossonic/ui/common/database_recovery_banner.dart';
 import 'package:crossonic/ui/common/volume_hud.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:material_ui/material_ui.dart';
@@ -75,6 +76,14 @@ class MainApp extends StatelessWidget {
                   // ignore: deprecated_member_use
                   MaterialUiCompatibilityBridge(child: child!),
                   const Positioned.fill(child: VolumeHud()),
+                  // reports a database rebuild/failure after startup; renders
+                  // nothing when the database opened normally
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: DatabaseRecoveryBanner(),
+                  ),
                 ],
               ),
             );

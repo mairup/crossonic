@@ -13,6 +13,7 @@ import 'package:crossonic/data/services/database/converters/log_level_converter.
 import 'package:crossonic/data/services/database/converters/string_list_converter.dart';
 import 'package:crossonic/data/services/database/database.steps.dart';
 import 'package:crossonic/data/services/database/log_interceptor.dart';
+import 'package:crossonic/data/services/database/migration_error.dart';
 import 'package:crossonic/data/services/database/tables/collection_download.dart';
 import 'package:crossonic/data/services/database/tables/cover_cache.dart';
 import 'package:crossonic/data/services/database/tables/download_task.dart';
@@ -63,6 +64,10 @@ part 'database.g.dart';
   include: {'views.drift'},
 )
 class Database extends _$Database {
+  /// The file (native) / storage entry (web) name of the app database. The
+  /// recovery quarantine and the open connection both derive from it.
+  static const String databaseName = 'crossonic_database';
+
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
@@ -245,6 +250,21 @@ class Database extends _$Database {
             '${wrongForeignKeys.map((e) => e.data)}',
           );
         }
+      } catch (e, st) {
+        // Surface any failure of the upgrade chain as a typed error carrying
+        // the version range and the underlying cause. Without this, a stored
+        // database the chain cannot migrate (an uncovered old schema, a
+        // future version after an app downgrade, or a step that throws inside
+        // drift — e.g. the uncaught "Bad state: No element") escapes as a raw
+        // exception. The open path classifies DatabaseMigrationError and
+        // decides between retry, quarantine and rebuild (Mai's policy: try to
+        // migrate, rebuild when impossible, never hang).
+        throw DatabaseMigrationError(
+          fromVersion: from,
+          toVersion: to,
+          cause: e,
+          causeStackTrace: st,
+        );
       } finally {
         await customStatement("PRAGMA foreign_keys = ON");
       }
@@ -258,7 +278,7 @@ class Database extends _$Database {
 
   static QueryExecutor _openConnection() {
     final db = driftDatabase(
-      name: "crossonic_database",
+      name: databaseName,
       native: const DriftNativeOptions(
         databaseDirectory: getApplicationSupportDirectory,
       ),

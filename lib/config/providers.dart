@@ -43,6 +43,7 @@ import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/repositories/themeManager/theme_manager.dart';
 import 'package:crossonic/data/repositories/web_config/web_server_config.dart';
 import 'package:crossonic/data/services/database/database.dart';
+import 'package:crossonic/data/services/database/database_recovery.dart';
 import 'package:crossonic/data/services/media_integration/android.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
@@ -74,7 +75,21 @@ Future<List<SingleChildWidget>> createProviders({
     loadWebServerConfig,
   );
 
-  final database = Database();
+  final databaseResult = await boot.run(
+    "database",
+    () => openDatabaseWithRecovery(createDatabase: Database.new),
+    timeout: BootReport.databaseTimeout,
+  );
+  // The recovery wrapper is internally bounded and never throws; if the
+  // stage backstop still fired, wire the lazy instance anyway — every
+  // database-backed stage below degrades on its own instead of hanging
+  // startup (the beta+46 failure mode). Record a failed recovery report so
+  // the user still sees the recovery banner instead of a silently broken
+  // database.
+  if (databaseResult == null) {
+    DatabaseRecovery.instance.recordStageBackstopFailure();
+  }
+  final database = databaseResult?.database ?? Database();
 
   await boot.run(
     "log persistence",
