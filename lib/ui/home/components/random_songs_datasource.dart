@@ -6,19 +6,26 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
-import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/home/components/data_source.dart';
 import 'package:crossonic/utils/result.dart';
 
+/// The random songs section as ONE merged read over the local source and
+/// every authenticated server, drawn with the home's single seed so the
+/// section is stable for a given seed. A failed source is skipped; only when
+/// every source failed does the section show its failure state.
 class RandomSongsDataSource implements HomeComponentDataSource<Song> {
-  final SubsonicRepository _repository;
+  final MultiSourceLibrary _library;
 
-  RandomSongsDataSource({required this._repository});
+  RandomSongsDataSource({required this._library});
 
   @override
   Future<Result<Iterable<Song>>> get(int count, {String? seed}) async {
-    if (!_repository.supports.randomSeed) seed = null;
-    return await _repository.getRandomSongs(count: count, seed: seed);
+    final result = await _library.randomSongs(count: count, seed: seed);
+    if (result.items.isEmpty && result.failures.isNotEmpty) {
+      return Result.error(allSourcesFailed(result.failures));
+    }
+    return Result.ok(result.items);
   }
 }

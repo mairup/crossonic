@@ -44,6 +44,19 @@ enum AlbumsSortMode {
   starred,
 }
 
+/// The OpenSubsonic album list type a home/albums [AlbumsSortMode] reads
+/// with. Shared by [SubsonicRepository.getAlbums] and the merged home
+/// reads, so the two can never drift apart.
+AlbumListType albumListTypeFor(AlbumsSortMode mode) => switch (mode) {
+  AlbumsSortMode.random => AlbumListType.random,
+  AlbumsSortMode.recentlyAdded => AlbumListType.newest,
+  AlbumsSortMode.highestRated => AlbumListType.highest,
+  AlbumsSortMode.frequentlyPlayed => AlbumListType.frequent,
+  AlbumsSortMode.recentlyPlayed => AlbumListType.recent,
+  AlbumsSortMode.alphabetical => AlbumListType.alphabeticalByName,
+  AlbumsSortMode.starred => AlbumListType.starred,
+};
+
 typedef SearchResult = ({
   Iterable<Song> songs,
   Iterable<Album> albums,
@@ -494,15 +507,7 @@ class SubsonicRepository {
     String? serverId,
   ]) async {
     return getAlbumList(
-      switch (sort) {
-        AlbumsSortMode.random => AlbumListType.random,
-        AlbumsSortMode.recentlyAdded => AlbumListType.newest,
-        AlbumsSortMode.highestRated => AlbumListType.highest,
-        AlbumsSortMode.frequentlyPlayed => AlbumListType.frequent,
-        AlbumsSortMode.recentlyPlayed => AlbumListType.recent,
-        AlbumsSortMode.alphabetical => AlbumListType.alphabeticalByName,
-        AlbumsSortMode.starred => AlbumListType.starred,
-      },
+      albumListTypeFor(sort),
       size: count,
       offset: offset,
       seed: seed,

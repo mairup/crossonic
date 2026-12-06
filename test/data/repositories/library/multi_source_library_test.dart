@@ -181,6 +181,18 @@ void main() {
     ).thenAnswer((_) async => Result.ok(artists));
   }
 
+  void stubStarredArtists(String serverId, List<Artist> artists) {
+    when(
+      () => subsonic.getStarredArtists(serverId: serverId),
+    ).thenAnswer((_) async => Result.ok(artists));
+  }
+
+  void stubStarredArtistsThrowing(String serverId) {
+    when(
+      () => subsonic.getStarredArtists(serverId: serverId),
+    ).thenAnswer((_) async => Result.error(Exception("unreachable")));
+  }
+
   group("starredSongs", () {
     test("collapses the same song on local and two servers to one local row", () async {
       stubRegistry(
@@ -310,6 +322,78 @@ void main() {
     });
   });
 
+  group("starredArtists", () {
+    test("collapses the same artist on local and a server to one local row", () async {
+      stubRegistry(
+        servers: [localServer, server("srvA")],
+        authenticated: {"srvA"},
+      );
+      stubStarredArtists("local", [
+        makeArtist(id: "local:ar1", name: "Same Artist"),
+      ]);
+      stubStarredArtists("srvA", [
+        makeArtist(id: "srvA:5", name: "Same Artist"),
+      ]);
+
+      final result = await library.starredArtists();
+
+      expect(result.items, hasLength(1), reason: "one row per artist");
+      expect(result.items.single.id, "local:ar1", reason: "the local copy wins");
+      expect(result.failures, isEmpty);
+    });
+
+    test("keeps an artist that only one source stars", () async {
+      stubRegistry(
+        servers: [localServer, server("srvA")],
+        authenticated: {"srvA"},
+      );
+      stubStarredArtists("local", [
+        makeArtist(id: "local:ar1", name: "Local Star"),
+      ]);
+      stubStarredArtists("srvA", [
+        makeArtist(id: "srvA:2", name: "Server Star"),
+      ]);
+
+      final result = await library.starredArtists();
+
+      expect(result.items.map((a) => a.id), containsAll([
+        "local:ar1",
+        "srvA:2",
+      ]));
+      expect(result.items, hasLength(2));
+    });
+
+    test("a failing server is listed and does not abort the rest", () async {
+      stubRegistry(
+        servers: [localServer, server("srvA")],
+        authenticated: {"srvA"},
+      );
+      stubStarredArtists("local", [
+        makeArtist(id: "local:ar1", name: "Local Star"),
+      ]);
+      stubStarredArtistsThrowing("srvA");
+
+      final result = await library.starredArtists();
+
+      expect(result.items, hasLength(1), reason: "the reachable source still renders");
+      expect(result.failures, hasLength(1));
+      expect(result.failures.single.serverId, "srvA");
+    });
+
+    test("limit slices the merged list", () async {
+      stubRegistry(servers: [localServer], authenticated: {});
+      stubStarredArtists("local", [
+        makeArtist(id: "local:ar1", name: "One"),
+        makeArtist(id: "local:ar2", name: "Two"),
+        makeArtist(id: "local:ar3", name: "Three"),
+      ]);
+
+      final result = await library.starredArtists(limit: 2);
+
+      expect(result.items, hasLength(2));
+    });
+  });
+
   group("randomSongs", () {
     test("uses one seed across every source", () async {
       stubRegistry(
@@ -387,6 +471,31 @@ void main() {
 
       expect(result.items, hasLength(3), reason: "the duplicate collapses");
       expect(result.items.first.id, "local-1", reason: "local wins the dup");
+    });
+
+    test("a null seed is passed through to every source", () async {
+      stubRegistry(
+        servers: [localServer, server("srvA")],
+        authenticated: {"srvA"},
+      );
+      final seeds = <String?>[];
+      for (final id in ["local", "srvA"]) {
+        when(
+          () => subsonic.getRandomSongs(
+            count: any(named: "count"),
+            seed: any(named: "seed"),
+            serverId: id,
+          ),
+        ).thenAnswer((invocation) async {
+          seeds.add(invocation.namedArguments[#seed] as String?);
+          return Result.ok([makeSong(id: "$id:1", title: "Title-$id")]);
+        });
+      }
+
+      final result = await library.randomSongs(count: 5);
+
+      expect(seeds, [null, null], reason: "the sources draw their own random");
+      expect(result.items, hasLength(2));
     });
   });
 

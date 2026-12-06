@@ -45,6 +45,8 @@ void main() {
     dataSource = MockHomeComponentDataSource();
     homeViewModel = MockHomeViewModel();
     when(() => homeViewModel.seed).thenReturn(null);
+    // the cold-start gate resolves immediately unless a test holds it open
+    when(() => homeViewModel.initialLoad).thenAnswer((_) async {});
   });
 
   HomeSongListViewModel buildViewModel({Stream<bool>? refreshStream}) =>
@@ -85,6 +87,35 @@ void main() {
       expect(vm.songs, isEmpty);
       vm.dispose();
     });
+
+    test(
+      'the first load waits for the cold-start gate before reading, so a '
+      'folder with pre-existing music is not shown as an empty home',
+      () async {
+        final gate = Completer<void>();
+        when(() => homeViewModel.initialLoad).thenAnswer((_) => gate.future);
+        var read = false;
+        when(() => dataSource.get(any(), seed: any(named: 'seed')))
+            .thenAnswer((_) async {
+              read = true;
+              return const Result.ok(<Song>[]);
+            });
+
+        final vm = buildViewModel();
+        expect(vm.status, FetchStatus.loading);
+        await Future.delayed(Duration.zero);
+
+        expect(read, isFalse, reason: 'the read waits for the scan gate');
+        expect(vm.status, FetchStatus.loading);
+
+        gate.complete();
+        await Future.delayed(Duration.zero);
+
+        expect(read, isTrue);
+        expect(vm.status, FetchStatus.success);
+        vm.dispose();
+      },
+    );
   });
 
   group('re-entrancy guard', () {
@@ -206,6 +237,9 @@ void main() {
             .thenAnswer((_) => gate.future);
 
         final vm = buildViewModel(refreshStream: refreshController.stream);
+        // let the first load pass the cold-start gate and reach the data
+        // source, so the dispose lands while the fetch is in flight
+        await Future.delayed(Duration.zero);
         vm.dispose();
 
         gate.complete(Result.ok([makeSong('a')]));

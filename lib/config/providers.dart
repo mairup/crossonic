@@ -24,6 +24,7 @@ import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_folder_wiring.dart';
@@ -152,6 +153,13 @@ Future<List<SingleChildWidget>> createProviders({
     favoritesRepository: favoritesRepository,
     songRepository: songRepository,
     musicFoldersRepository: musicFoldersRepo,
+  );
+
+  // the merged multi-source reads: the home sections (and later the list
+  // pages) read the local library and every authenticated server as ONE view
+  final multiSourceLibrary = MultiSourceLibrary(
+    authRepository: authRepository,
+    subsonicRepository: subsonicRepository,
   );
 
   final settings = SettingsRepository(
@@ -383,6 +391,7 @@ Future<List<SingleChildWidget>> createProviders({
     ChangeNotifierProvider.value(value: queuePrefetcher),
     Provider.value(value: compositeLocalSource),
     Provider.value(value: subsonicRepository),
+    Provider.value(value: multiSourceLibrary),
     Provider.value(value: songRepository),
     Provider.value(value: settings),
     Provider.value(value: coverRepository),

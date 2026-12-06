@@ -4,11 +4,16 @@ import 'package:crossonic/data/repositories/local_library/local_library_scanner.
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
+import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
+import 'package:crossonic/ui/home/components/data_source.dart';
+import 'package:crossonic/ui/home/components/song_list_viewmodel.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
+import 'package:crossonic/utils/fetch_status.dart';
+import 'package:crossonic/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -56,6 +61,10 @@ void main() {
     when(() => sync.localSyncSupported).thenReturn(true);
     when(() => sync.syncFolderIsDefault).thenReturn(true);
     when(() => library.folder).thenReturn(null);
+    // a populated index by default: the cold-start gate skips the scan and
+    // the existing refresh/resume behaviour stays pinned; the cold-start
+    // group below overrides this where it matters
+    when(() => library.hasIndexedSongs).thenReturn(true);
     when(() => downloader.retryFailedDownloads()).thenAnswer((_) async => 0);
     when(() => subsonic.rescanServers()).thenAnswer((_) async => 0);
   });
@@ -573,6 +582,119 @@ void main() {
     );
   });
 
+  group('cold start initial load', () {
+    test(
+      'an empty index with a configured folder scans before the gate settles',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.folder).thenReturn('/music');
+        when(() => library.hasIndexedSongs).thenReturn(false);
+        final gate = Completer<ScanReport>();
+        when(() => library.scan()).thenAnswer((_) => gate.future);
+        final vm = buildViewModel();
+
+        var settled = false;
+        unawaited(vm.initialLoad.then((_) => settled = true));
+        await Future<void>.delayed(Duration.zero);
+
+        expect(settled, isFalse, reason: 'the gate waits for the scan');
+        verify(() => library.scan()).called(1);
+
+        gate.complete(const ScanReport(indexed: 3));
+        await vm.initialLoad;
+        expect(settled, isTrue);
+        vm.dispose();
+      },
+    );
+
+    test(
+      'a populated index does not scan: first paint is not blocked on a walk',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.folder).thenReturn('/music');
+        when(() => library.hasIndexedSongs).thenReturn(true);
+        final vm = buildViewModel();
+
+        await vm.initialLoad;
+
+        verifyNever(() => library.scan());
+        vm.dispose();
+      },
+    );
+
+    test('no folder resolves the gate without scanning', () async {
+      when(() => supports.randomSeed).thenReturn(false);
+      when(() => library.folder).thenReturn(null);
+      final vm = buildViewModel();
+
+      await vm.initialLoad;
+
+      verifyNever(() => library.scan());
+      verifyNever(() => library.hasIndexedSongs);
+      vm.dispose();
+    });
+
+    test(
+      'a failing cold-start scan is logged and does not block the gate',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.folder).thenReturn('/music');
+        when(() => library.hasIndexedSongs).thenReturn(false);
+        when(() => library.scan()).thenAnswer(
+          (_) async => throw Exception('folder not readable'),
+        );
+        final vm = buildViewModel();
+
+        // the gate completes without an error: the sections load with
+        // whatever the sources returned and the next resume or pull asks again
+        await vm.initialLoad;
+        vm.dispose();
+      },
+    );
+
+    test(
+      'a section reads the index after the cold-start scan committed, not '
+      'empty',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.folder).thenReturn('/music');
+        when(() => library.hasIndexedSongs).thenReturn(false);
+        // the fake index the sections read: a realistic scan takes time and
+        // commits the folder's music at the end
+        final index = <String>[];
+        when(() => library.scan()).thenAnswer((_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          index.add('Scanned Album');
+          return const ScanReport(indexed: 1);
+        });
+        final vm = buildViewModel();
+
+        // the section's data source records what the index held at read time
+        List<String>? seenAtRead;
+        final section = HomeSongListViewModel(
+          dataSource: _IndexSnapshotDataSource(() {
+            seenAtRead = List.of(index);
+          }),
+          homeViewModel: vm,
+        );
+
+        expect(section.status, FetchStatus.loading);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        expect(section.status, FetchStatus.success);
+        expect(
+          seenAtRead,
+          contains('Scanned Album'),
+          reason:
+              'the section read after the scan committed: a folder with '
+              'pre-existing music is not shown as an empty home',
+        );
+        section.dispose();
+        vm.dispose();
+      },
+    );
+  });
+
   group('dispose', () {
     test('dispose closes refreshStream', () async {
       when(() => supports.randomSeed).thenReturn(false);
@@ -610,4 +732,19 @@ void main() {
       expect(settled, 0);
     });
   });
+}
+
+/// A data source that snapshots the fake index at read time, so the test can
+/// assert the section read after the cold-start scan committed rather than
+/// before it.
+class _IndexSnapshotDataSource implements HomeComponentDataSource<Song> {
+  _IndexSnapshotDataSource(this._onRead);
+
+  final void Function() _onRead;
+
+  @override
+  Future<Result<Iterable<Song>>> get(int count, {String? seed}) async {
+    _onRead();
+    return const Result.ok(<Song>[]);
+  }
 }

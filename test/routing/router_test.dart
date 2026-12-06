@@ -15,9 +15,11 @@ import 'package:crossonic/data/repositories/audio/queue/queue.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/models/server_features.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/playlist/models/playlist.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -258,10 +260,20 @@ List<SingleChildWidget> _appProviders(
   // would return null and break the provider.
   when(() => cover.coverGeneration(any())).thenReturn(0);
 
+  // the home sections read the merged library: with no registered servers
+  // every merged read resolves to an empty section without touching mocks
+  when(() => auth.servers).thenReturn(<ServerConfig>[]);
+
   return [
     Provider<AuthRepository>.value(value: auth),
     Provider<SettingsRepository>.value(value: settings),
     Provider<SubsonicRepository>.value(value: subsonic),
+    Provider<MultiSourceLibrary>.value(
+      value: MultiSourceLibrary(
+        authRepository: auth,
+        subsonicRepository: subsonic,
+      ),
+    ),
     Provider<MusicFoldersRepository>.value(value: musicFolders),
     Provider<FavoritesRepository>.value(value: favorites),
     Provider<PlaylistRepository>.value(value: playlists),

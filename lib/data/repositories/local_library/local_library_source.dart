@@ -276,6 +276,12 @@ class LocalLibrarySource implements LocalSongSource {
     return _joinPath(folder, row.path);
   }
 
+  /// Whether the index holds any rows. The home cold-start gate reads it to
+  /// tell a populated library (sections load immediately) from an empty one
+  /// (the scan runs before the first section load), so a folder with
+  /// pre-existing music is not shown as an empty home.
+  bool get hasIndexedSongs => _rows.isNotEmpty;
+
   /// Loads the indexed rows the player consults into [_rows].
   Future<void> refresh() async {
     final rows = await (database.select(

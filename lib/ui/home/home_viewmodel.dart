@@ -82,6 +82,9 @@ class HomeViewModel extends ChangeNotifier {
       servers: _subsonic.rescanServers,
       retry: () => _downloader.retryFailedDownloads(),
     );
+    // the cold-start gate runs from construction, before the first section
+    // load reads: an empty index with a configured folder scans first
+    initialLoad = _ensureLocalIndex();
     if (_subsonic.supports.randomSeed) {
       _seed = Random().nextDouble().toString();
     }
@@ -128,6 +131,30 @@ class HomeViewModel extends ChangeNotifier {
     final folder = _library.folder;
     if (folder == null || folder.isEmpty) return null;
     return await _library.scan();
+  }
+
+  /// The cold-start gate the first section load waits for: when the local
+  /// folder is configured but the index holds no rows, the local scan runs
+  /// before the sections read, so a folder with pre-existing music is not
+  /// shown as an empty home. A populated index (or no folder) resolves
+  /// immediately — first paint is not blocked on a folder walk. The scan is
+  /// best-effort: a failure is logged and the sections load with whatever
+  /// the sources returned; the next resume or pull asks again.
+  ///
+  /// Started eagerly in the constructor: the scan then coalesces with the
+  /// resume check's fingerprint-gated scan through the library's in-flight
+  /// scan slot, so a cold start walks the folder once, not twice.
+  late final Future<void> initialLoad;
+
+  Future<void> _ensureLocalIndex() async {
+    final folder = _library.folder;
+    if (folder == null || folder.isEmpty) return;
+    if (_library.hasIndexedSongs) return;
+    try {
+      await _library.scan();
+    } catch (e, st) {
+      Log.debug("home cold start: local scan failed", e: e, st: st);
+    }
   }
 
   /// A pull on the home page: refresh every source concurrently and complete

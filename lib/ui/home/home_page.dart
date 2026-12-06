@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:collection/collection.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/routing/router.gr.dart';
@@ -139,10 +140,10 @@ class HomePage extends StatelessWidget {
         refreshStream: refreshStream,
         dataSource: switch (option) {
           HomeContentOption.randomSongs => RandomSongsDataSource(
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           HomeContentOption.favoriteSongs => FavoriteSongsDataSource(
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           _ => throw Exception(
             "Unknown home content song option: ${option.name}",
@@ -177,23 +178,23 @@ class HomePage extends StatelessWidget {
         dataSource: switch (option) {
           HomeContentOption.recentlyAddedReleases => ReleasesDataSource(
             mode: AlbumsSortMode.recentlyAdded,
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           HomeContentOption.randomReleases => ReleasesDataSource(
             mode: AlbumsSortMode.random,
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           HomeContentOption.favoriteReleases => ReleasesDataSource(
             mode: AlbumsSortMode.starred,
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           HomeContentOption.recentlyPlayedReleases => ReleasesDataSource(
             mode: AlbumsSortMode.recentlyPlayed,
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           HomeContentOption.frequentlyPlayedReleases => ReleasesDataSource(
             mode: AlbumsSortMode.frequentlyPlayed,
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           _ => throw Exception(
             "Unknown home content release option: ${option.name}",
@@ -233,10 +234,10 @@ class HomePage extends StatelessWidget {
         refreshStream: refreshStream,
         dataSource: switch (option) {
           HomeContentOption.randomArtists => RandomArtistsDataSource(
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           HomeContentOption.favoriteArtists => FavoriteArtistsDataSource(
-            repository: context.read(),
+            library: context.read<MultiSourceLibrary>(),
           ),
           _ => throw Exception(
             "Unknown home content artist option: ${option.name}",

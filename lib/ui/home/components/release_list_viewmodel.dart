@@ -68,6 +68,14 @@ class HomeReleaseListViewModel extends ChangeNotifier {
       notifyListeners();
     }
 
+    // cold start with an empty local index: wait for the scan to commit
+    // before reading, so a folder with pre-existing music is not shown as an
+    // empty home; a populated index resolves immediately
+    await _homeViewModel.initialLoad;
+    // the page can be gone by now: notifying a disposed ChangeNotifier throws
+    // and there is nothing left to show the result to
+    if (_disposed) return;
+
     final result = await _dataSource.get(20, seed: _homeViewModel.seed);
     // the page can be gone by now: notifying a disposed ChangeNotifier throws
     // and there is nothing left to show the result to

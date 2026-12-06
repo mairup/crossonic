@@ -89,11 +89,31 @@ class MultiSourceLibrary {
     return (items: items, failures: _failuresOf(legs));
   }
 
+  /// The starred artists of every source, merged by normalized name: an
+  /// artist appears when ANY source stars it, and the row is the winning
+  /// copy's, local first.
+  Future<MultiSourceResult<Artist>> starredArtists({int? limit}) async {
+    final legs = await _fanOut<Artist>((serverId) async {
+      final result = await _subsonic.getStarredArtists(serverId: serverId);
+      return switch (result) {
+        Err(:final error) => _Failure(error),
+        Ok(:final value) => _Items(value.toList()),
+      };
+    });
+    var items = _mergeArtists(legs);
+    if (limit != null && items.length > limit) {
+      items = items.sublist(0, limit);
+    }
+    return (items: items, failures: _failuresOf(legs));
+  }
+
   /// [count] random songs across every source, drawn with ONE seed so the
-  /// section is stable for a given seed.
+  /// section is stable for a given seed. A null seed is passed through: the
+  /// sources then draw their own random (the local source falls back to its
+  /// default seed), which is what the home did before the merged reads.
   Future<MultiSourceResult<Song>> randomSongs({
     required int count,
-    required String seed,
+    String? seed,
   }) async {
     final legs = await _fanOut<Song>((serverId) async {
       final result = await _subsonic.getRandomSongs(

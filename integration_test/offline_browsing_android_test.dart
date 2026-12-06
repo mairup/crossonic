@@ -13,7 +13,7 @@ import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
-import 'package:crossonic/data/repositories/subsonic/models/album.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/main.dart' as app;
@@ -26,7 +26,6 @@ import 'package:crossonic/ui/home/components/release_list_viewmodel.dart';
 import 'package:crossonic/ui/home/home_page.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
 import 'package:crossonic/ui/main/main_page.dart';
-import 'package:crossonic/utils/result.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -173,11 +172,14 @@ void main() {
       expect(rows.length, 18);
       expect(albumKeys.length, 4);
 
-      // Probe the home's own data path: the repository the sections read.
-      final repo = Provider.of<SubsonicRepository>(ctx, listen: false);
-      final probe = await repo.getAlbums(AlbumsSortMode.recentlyAdded, 20);
-      record('PROBE getAlbums: ${probe is Ok ? 'ok' : 'err'} '
-          'albums=${(probe as Ok<Iterable<Album>>).value.map((a) => a.name).toList()}');
+      // Probe the home's own data path: the merged library the sections read.
+      final library = Provider.of<MultiSourceLibrary>(ctx, listen: false);
+      final probe = await library.albums(
+        type: albumListTypeFor(AlbumsSortMode.recentlyAdded),
+        size: 20,
+      );
+      record('PROBE albums: ${probe.items.length} '
+          'albums=${probe.items.map((a) => a.name).toList()}');
 
       // 5. Home shows the local library: its sections fetched an empty index
       // before the scan, so switch to the home tab and ask it to reload. The
@@ -190,7 +192,7 @@ void main() {
         refreshStream: null,
         dataSource: ReleasesDataSource(
           mode: AlbumsSortMode.recentlyAdded,
-          repository: repo,
+          library: library,
         ),
         homeViewModel: homeVm,
       );
