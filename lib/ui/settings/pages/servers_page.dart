@@ -14,28 +14,13 @@ import 'package:crossonic/ui/settings/pages/servers_viewmodel.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+/// Management only: the merged home renders every source, so there is no
+/// browsing source to pick here. The page lists each source's sign-in state
+/// read-only and offers adding (which starts the new server's login) and
+/// removing servers.
 @RoutePage()
 class ServersPage extends StatelessWidget {
   const ServersPage({super.key});
-
-  /// Makes [server] the active server. A server that is not signed in takes
-  /// the user to the login page, whose login runs against the server just
-  /// activated and returns to the app once it succeeds.
-  Future<void> _select(
-    BuildContext context,
-    ServersViewModel viewModel,
-    ServerConfig server,
-  ) async {
-    final authenticated = viewModel.isAuthenticated(server.id);
-    await viewModel.setActive(server.id);
-    if (authenticated || server.isLocal) return;
-    // Allow reevaluateListenable / AuthGuard to complete its redirect before
-    // deciding whether we still need to push LoginRoute.
-    await Future<void>.microtask(() {});
-    if (!context.mounted) return;
-    if (context.router.stack.any((r) => r.name == LoginRoute.name)) return;
-    await context.router.push(const LoginRoute());
-  }
 
   Future<void> _remove(BuildContext context, ServerConfig server) async {
     final confirmed = await ConfirmationDialog.showYesNo(
@@ -62,10 +47,11 @@ class ServersPage extends StatelessWidget {
                   children: [
                     for (final server in servers)
                       ListTile(
+                        // read-only state row: no tap-to-activate, no
+                        // selection marker — the home does not depend on a
+                        // chosen source
                         leading: Icon(
-                          server.id == viewModel.activeServerId
-                              ? Icons.check_circle
-                              : server.isLocal
+                          server.isLocal
                               ? Icons.folder_outlined
                               : Icons.dns_outlined,
                         ),
@@ -86,7 +72,6 @@ class ServersPage extends StatelessWidget {
                                 onPressed: () => _remove(context, server),
                               )
                             : null,
-                        onTap: () => _select(context, viewModel, server),
                       ),
                     const Divider(),
                     ListTile(

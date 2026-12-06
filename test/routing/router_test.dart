@@ -126,10 +126,17 @@ Album _album(String id) => Album(
   musicBrainzId: null,
 );
 
-AuthRepository _auth({required bool authenticated, bool hasServer = true}) {
+AuthRepository _auth({
+  required bool authenticated,
+  bool hasServer = true,
+  bool? hasAuthenticatedServer,
+}) {
   final auth = MockAuthRepository();
   when(() => auth.hasServer).thenReturn(hasServer);
   when(() => auth.isAuthenticated).thenReturn(authenticated);
+  when(() => auth.hasAuthenticatedServer).thenReturn(
+    hasAuthenticatedServer ?? authenticated,
+  );
   when(() => auth.serverUri).thenReturn(Uri.parse('https://music.example.com'));
   when(() => auth.serverFeatures).thenReturn(
     ValueNotifier(
@@ -497,10 +504,11 @@ void main() {
   test('a share link while logged out is stored for after login', () {
     final auth = MockAuthRepository();
     when(() => auth.isAuthenticated).thenReturn(false);
-    // a server exists but is not signed in: the guard shows login, so the
-    // link waits for it
+    // a server exists but is not signed in: on web there is no local source,
+    // so the guard shows login and the link waits for it
     when(() => auth.hasServer).thenReturn(true);
-    final r = AppRouter(authRepository: auth);
+    when(() => auth.hasAuthenticatedServer).thenReturn(false);
+    final r = AppRouter(authRepository: auth, isWeb: true);
 
     r.resolveShareLink('/release/abc');
 
@@ -549,8 +557,10 @@ void main() {
   testWidgets(
     'a share link while logged out keeps the auth page and records the target',
     (tester) async {
+      // web: no local source, so a logged-out user is on the login page and
+      // the link target waits for the sign-in
       final auth = _auth(authenticated: false);
-      final router = AppRouter(authRepository: auth);
+      final router = AppRouter(authRepository: auth, isWeb: true);
       await pumpApp(tester, auth, router);
 
       final usernameField = find.byKey(const ValueKey('username'));
@@ -604,8 +614,10 @@ void main() {
   testWidgets(
     'a cold-start share link while logged out lands on the item after login',
     (tester) async {
+      // web: the logged-out user signs in first, then the recorded target
+      // applies
       final auth = _auth(authenticated: false);
-      final router = AppRouter(authRepository: auth);
+      final router = AppRouter(authRepository: auth, isWeb: true);
       await pumpApp(tester, auth, router);
 
       final launch = StreamController<Uri>();
@@ -637,8 +649,9 @@ void main() {
   testWidgets(
     'the pending share link is applied after login and consumed once',
     (tester) async {
+      // web: the target is recorded while logged out and applied on sign-in
       final auth = _auth(authenticated: false);
-      final router = AppRouter(authRepository: auth);
+      final router = AppRouter(authRepository: auth, isWeb: true);
       await pumpApp(tester, auth, router);
 
       router.shareLinkDeepLink(
@@ -742,6 +755,7 @@ void main() {
       final router = AppRouter(
         authRepository: auth,
         browserLocation: () => Uri.parse(address),
+        isWeb: true,
       );
       await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
 
@@ -940,6 +954,64 @@ void main() {
 
     verify(() => resolver.next(false)).called(1);
     verify(() => router.replaceAll([const MainRoute()])).called(1);
+  });
+
+  test('an unauthenticated active server does not bounce on native', () {
+    // merged home: the local library is always a browsable source on native,
+    // so a server that is registered but not signed in must not force the
+    // login page on a user who is not signing into it right now
+    final auth = _auth(authenticated: false, hasServer: true);
+    final guard = AuthGuard(authRepository: auth);
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(HomeRoute.name);
+    when(() => resolver.next(any())).thenReturn(null);
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.next(true)).called(1);
+    verifyNever(() => router.replaceAll(any()));
+  });
+
+  test('web with another authenticated server does not bounce', () {
+    // the active server is signed out but a second one is signed in, so the
+    // merged home still has a source to render on web
+    final auth = _auth(
+      authenticated: false,
+      hasServer: true,
+      hasAuthenticatedServer: true,
+    );
+    final guard = AuthGuard(authRepository: auth, isWeb: true);
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(HomeRoute.name);
+    when(() => resolver.next(any())).thenReturn(null);
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.next(true)).called(1);
+    verifyNever(() => router.replaceAll(any()));
+  });
+
+  test('web with no authenticated server bounces to login', () {
+    // web has no local source: with nothing signed in there is nothing to
+    // browse, so the login page is the only way in
+    final auth = _auth(
+      authenticated: false,
+      hasServer: true,
+      hasAuthenticatedServer: false,
+    );
+    final guard = AuthGuard(authRepository: auth, isWeb: true);
+    final resolver = MockNavigationResolver();
+    final router = MockStackRouter();
+    when(() => resolver.routeName).thenReturn(HomeRoute.name);
+    when(() => resolver.next(any())).thenReturn(null);
+    when(() => router.replaceAll(any())).thenAnswer((_) async {});
+
+    guard.onNavigation(resolver, router);
+
+    verify(() => resolver.next(false)).called(1);
+    verify(() => router.replaceAll([const LoginRoute()])).called(1);
   });
 
   testWidgets('a web page opened without a share link starts on home', (

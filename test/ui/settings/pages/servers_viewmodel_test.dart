@@ -36,8 +36,6 @@ void main() {
     when(() => auth.addListener(any())).thenReturn(null);
     when(() => auth.removeListener(any())).thenReturn(null);
     when(() => auth.servers).thenReturn([server("A", "a.example.com")]);
-    when(() => auth.activeServerId).thenReturn("A");
-    when(() => auth.setActiveServer(any())).thenAnswer((_) async {});
     when(() => auth.removeServer(any())).thenAnswer((_) async {});
   });
 
@@ -62,8 +60,8 @@ void main() {
     final vm = ServersViewModel(authRepository: auth, isWeb: true);
 
     // The local library is native-only (SAF / dart:io folder index); on web it
-    // must not appear in the list the page renders, so it cannot be selected
-    // and strand the user on a sign-in page that can never authenticate.
+    // must not appear in the list the page renders, so there is no local
+    // source to manage or remove there.
     expect(vm.servers.map((s) => s.id), ["A"]);
     expect(vm.servers.where((s) => s.isLocal), isEmpty);
     vm.dispose();
@@ -81,27 +79,12 @@ void main() {
     vm.dispose();
   });
 
-  test('activeServerId reads through to the repository', () {
-    final vm = buildViewModel();
-    expect(vm.activeServerId, "A");
-    vm.dispose();
-  });
-
   test('isAuthenticated delegates to the repository', () {
     when(() => auth.isServerAuthenticated("A")).thenReturn(true);
     final vm = buildViewModel();
 
     expect(vm.isAuthenticated("A"), isTrue);
     verify(() => auth.isServerAuthenticated("A")).called(1);
-    vm.dispose();
-  });
-
-  test('setActive delegates to the repository', () async {
-    final vm = buildViewModel();
-
-    await vm.setActive("A");
-
-    verify(() => auth.setActiveServer("A")).called(1);
     vm.dispose();
   });
 

@@ -51,8 +51,8 @@ ServerConfig server(String id, String host) =>
     ServerConfig(id: id, label: host, uri: Uri.parse("https://$host"));
 
 /// The acceptance surface: every registered server with its host and sign-in
-/// state, the active marker, switching servers, removing a server, and adding
-/// one through the existing connect flow.
+/// state, read-only (no browsing-source selection), removing a server, and
+/// adding one through the existing connect flow.
 void main() {
   late MockAuthRepository auth;
   late _RecordingRouter router;
@@ -71,7 +71,6 @@ void main() {
     when(() => auth.serverFeatures).thenReturn(ValueNotifier(ServerFeatures()));
     when(() => auth.addListener(any())).thenReturn(null);
     when(() => auth.removeListener(any())).thenReturn(null);
-    when(() => auth.setActiveServer(any())).thenAnswer((_) async {});
     when(() => auth.removeServer(any())).thenAnswer((_) async {});
   });
 
@@ -99,7 +98,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('renders every server with its host and marks the active one', (
+  testWidgets('renders every server with its host and sign-in state', (
     tester,
   ) async {
     stubServers(servers: [a, b], active: "A", authenticated: {"A", "B"});
@@ -109,32 +108,44 @@ void main() {
     expect(find.text("music.example.com"), findsWidgets);
     expect(find.text("other.example.com"), findsWidgets);
     expect(find.textContaining("Signed in"), findsNWidgets(2));
-
-    final activeRow = tester.widget<ListTile>(
-      find.ancestor(
-        of: find.text("music.example.com"),
-        matching: find.byType(ListTile),
-      ),
-    );
-    expect((activeRow.leading as Icon).icon, Icons.check_circle);
-
-    final inactiveRow = tester.widget<ListTile>(
-      find.ancestor(
-        of: find.text("other.example.com"),
-        matching: find.byType(ListTile),
-      ),
-    );
-    expect((inactiveRow.leading as Icon).icon, isNot(Icons.check_circle));
   });
 
-  testWidgets('tapping server B calls setActiveServer("B")', (tester) async {
+  testWidgets('an unsigned-in server reads Not signed in', (tester) async {
+    stubServers(servers: [a, b], active: "A", authenticated: {"A"});
+
+    await pumpPage(tester);
+
+    final rowB = find.ancestor(
+      of: find.text("other.example.com"),
+      matching: find.byType(ListTile),
+    );
+    expect(find.descendant(of: rowB, matching: find.text("Not signed in")),
+        findsOneWidget);
+  });
+
+  testWidgets('has no selection control: no active marker on any row', (
+    tester,
+  ) async {
+    // the merged home renders every source, so the page must not offer a way
+    // to choose what it shows: no check-circle active marker anywhere
     stubServers(servers: [a, b], active: "A", authenticated: {"A", "B"});
+
+    await pumpPage(tester);
+
+    expect(find.byIcon(Icons.check_circle), findsNothing);
+  });
+
+  testWidgets('server rows are read-only: tapping neither activates nor logs in', (
+    tester,
+  ) async {
+    stubServers(servers: [a, b], active: "A", authenticated: {"A"});
     await pumpPage(tester);
 
     await tester.tap(find.text("other.example.com"));
     await tester.pumpAndSettle();
 
-    verify(() => auth.setActiveServer("B")).called(1);
+    // no browsing-source selection: tapping a row changes nothing
+    verifyNever(() => auth.setActiveServer(any()));
     expect(router.pushes, isEmpty);
   });
 
@@ -180,19 +191,5 @@ void main() {
 
     expect(router.pushes, hasLength(1));
     expect(router.pushes.single, ConnectServerRoute.name);
-  });
-
-  testWidgets('selecting a server that is not signed in opens login', (
-    tester,
-  ) async {
-    stubServers(servers: [a, b], active: "A", authenticated: {"A"});
-    await pumpPage(tester);
-
-    await tester.tap(find.text("other.example.com"));
-    await tester.pumpAndSettle();
-
-    verify(() => auth.setActiveServer("B")).called(1);
-    expect(router.pushes, hasLength(1));
-    expect(router.pushes.single, LoginRoute.name);
   });
 }

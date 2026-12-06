@@ -307,6 +307,109 @@ void main() {
     });
   });
 
+  group('write target', () {
+    // the merged-home write rule: a write that needs a single target goes to
+    // the source of the selected item, else the first authenticated real
+    // server, else local — the active server is never the decider
+    Future<PlaylistRepository> buildRepo(AuthRepository auth) async {
+      final repo = PlaylistRepository(
+        subsonic: subsonic,
+        auth: auth,
+        db: database,
+        coverRepository: coverRepo,
+        songDownloader: downloader,
+        songRepository: songRepo,
+      );
+      await pumpEventQueue();
+      return repo;
+    }
+
+    test('create resolves to the first authenticated real server, not the active one', () async {
+      final auth = await createAuthWithTwoServers();
+      final serverA = auth.servers.where((s) => !s.isLocal).first.id;
+      final serverB = auth.servers.where((s) => !s.isLocal).last.id;
+      // connecting made serverB active; the write target must still be the
+      // first authenticated real server (serverA)
+      await auth.setActiveServer(serverB);
+      await pumpEventQueue();
+
+      String? capturedServerId;
+      when(
+        () => subsonic.createPlaylist(
+          any(),
+          playlistName: any(named: 'playlistName'),
+        ),
+      ).thenAnswer((inv) async {
+        capturedServerId =
+            (inv.positionalArguments.first as Connection).serverId;
+        return Result.ok(_playlistModel('pl1', name: 'X'));
+      });
+
+      final repo = await buildRepo(auth);
+      final result = await repo.create('X');
+
+      expect(capturedServerId, serverA);
+      expect(result.tryValue, scopeId(serverA, 'pl1'));
+      repo.dispose();
+    });
+
+    test('create uses the named server (the source of the selected items)', () async {
+      final auth = await createAuthWithTwoServers();
+      final serverB = auth.servers.where((s) => !s.isLocal).last.id;
+
+      String? capturedServerId;
+      when(
+        () => subsonic.createPlaylist(
+          any(),
+          playlistName: any(named: 'playlistName'),
+        ),
+      ).thenAnswer((inv) async {
+        capturedServerId =
+            (inv.positionalArguments.first as Connection).serverId;
+        return Result.ok(_playlistModel('pl1', name: 'X'));
+      });
+
+      final repo = await buildRepo(auth);
+      final result = await repo.create('X', serverId: serverB);
+
+      expect(capturedServerId, serverB);
+      expect(result.tryValue, scopeId(serverB, 'pl1'));
+      repo.dispose();
+    });
+
+    test('create falls back to local when no server is authenticated', () async {
+      final auth = await createAuthWithTwoServers();
+      final serverA = auth.servers.where((s) => !s.isLocal).first.id;
+      // log out both authenticated servers (active first, then serverA)
+      await auth.logout(true);
+      await auth.setActiveServer(serverA);
+      await auth.logout(true);
+      await pumpEventQueue();
+
+      String? capturedServerId;
+      when(
+        () => subsonic.createPlaylist(
+          any(),
+          playlistName: any(named: 'playlistName'),
+        ),
+      ).thenAnswer((inv) async {
+        capturedServerId =
+            (inv.positionalArguments.first as Connection).serverId;
+        return Result.ok(_playlistModel('pl1', name: 'X'));
+      });
+
+      final repo = await buildRepo(auth);
+      final result = await repo.create('X');
+
+      expect(capturedServerId, AuthRepository.localServerId);
+      expect(
+        result.tryValue,
+        scopeId(AuthRepository.localServerId, 'pl1'),
+      );
+      repo.dispose();
+    });
+  });
+
   group('_onAuthChanged', () {
     test('switching active server to local or adding an unauthenticated server never clears downloads', () async {
       final auth = await createAuthWithTwoServers();

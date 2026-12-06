@@ -1133,6 +1133,22 @@ class AuthRepository extends ChangeNotifier {
   bool get hasAuthenticatedServer =>
       _servers.any((s) => !s.isLocal && _authStates.containsKey(s.id));
 
+  /// The server a write that needs a single target (playlist create, upload)
+  /// goes to: the source of the selected item when given, else the first
+  /// authenticated real server, else the local source. The active server is
+  /// an internal login/settings pointer and never decides write targets on
+  /// its own — there is no user-facing choice of write destination.
+  String? writeTargetServerId([String? itemServerId]) {
+    if (itemServerId != null) return itemServerId;
+    for (final s in _servers) {
+      if (!s.isLocal && _authStates.containsKey(s.id)) return s.id;
+    }
+    for (final s in _servers) {
+      if (s.isLocal) return s.id;
+    }
+    return null;
+  }
+
   bool get isAuthenticated {
     final id = _activeServerId;
     return hasServer && id != null && _authStates.containsKey(id);

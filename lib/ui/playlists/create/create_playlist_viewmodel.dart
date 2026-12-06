@@ -9,6 +9,7 @@
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -29,7 +30,14 @@ class CreatePlaylistViewModel extends ChangeNotifier {
     _loading = true;
     notifyListeners();
     try {
-      final result = await _repo.create(name);
+      // the write target follows the selected items: a playlist created from
+      // songs of one server is created on that server, so the track ids added
+      // below resolve there; with no items the repository falls back to the
+      // first authenticated real server, else local
+      final result = await _repo.create(
+        name,
+        serverId: songs.isNotEmpty ? scopeServerId(songs.first.id) : null,
+      );
       switch (result) {
         case Err():
           return result;

@@ -35,10 +35,17 @@ class AppRouter extends RootStackRouter {
   /// so the report-suppression rule is testable off web.
   final String? Function()? browserPath;
 
+  /// Whether the app runs on the web. Injected (default [kIsWeb]) so the
+  /// auth guard and the share-link browse rule are testable off web: the
+  /// local library is a native-only source, so web without any authenticated
+  /// server has nothing to browse and must sign in.
+  final bool isWeb;
+
   AppRouter({
     required this._authRepository,
     this.browserLocation,
     this.browserPath,
+    this.isWeb = kIsWeb,
   });
 
   @override
@@ -50,7 +57,7 @@ class AppRouter extends RootStackRouter {
 
   @override
   List<AutoRouteGuard> get guards => [
-    AuthGuard(authRepository: _authRepository),
+    AuthGuard(authRepository: _authRepository, isWeb: isWeb),
   ];
 
   AutoRouterDelegate? _canonicalDelegate;
@@ -473,11 +480,14 @@ class AppRouter extends RootStackRouter {
     return DeepLink(rootedTabRoutes(link.matches));
   }
 
+  /// Whether the user can browse without signing in first, mirroring the
+  /// auth guard: native always has the local library as a source, web needs
+  /// at least one authenticated server. When false, a share link is recorded
+  /// for after login instead of navigating (the guard shows login).
   bool get _canBrowse =>
       _authRepository.isAuthenticated ||
-      (!kIsWeb &&
-          (!_authRepository.hasServer ||
-              _authRepository.activeServerId == AuthRepository.localServerId));
+      _authRepository.hasAuthenticatedServer ||
+      !isWeb;
 
   /// Routes for a share link, recording the target for after login when the
   /// user is not authenticated (the guard replaces the stack with login).

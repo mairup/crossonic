@@ -46,7 +46,7 @@ void main() {
       CreatePlaylistViewModel(playlistRepository: repo);
 
   test('happy path no desc/songs: returns Ok(id), loading true->false', () async {
-    when(() => repo.create(any()))
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
         .thenAnswer((_) async => const Result.ok('pl-1'));
 
     final vm = buildViewModel();
@@ -63,7 +63,7 @@ void main() {
   });
 
   test('create Err: returns error, no metadata/tracks, loading reset', () async {
-    when(() => repo.create(any()))
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
         .thenAnswer((_) async => Result.error(Exception('network fail')));
 
     final vm = buildViewModel();
@@ -80,7 +80,7 @@ void main() {
 
   test('non-empty description: updatePlaylistMetadata called; empty: not called',
       () async {
-    when(() => repo.create(any()))
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
         .thenAnswer((_) async => const Result.ok('pl-1'));
     when(() => repo.updatePlaylistMetadata(any(), comment: any(named: 'comment')))
         .thenAnswer((_) async => const Result.ok(null));
@@ -98,7 +98,7 @@ void main() {
   });
 
   test('non-empty songs: addTracks called; empty: not called', () async {
-    when(() => repo.create(any()))
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
         .thenAnswer((_) async => const Result.ok('pl-1'));
     when(() => repo.addTracks(any(), any()))
         .thenAnswer((_) async => const Result.ok(null));
@@ -114,7 +114,7 @@ void main() {
   });
 
   test('description Err swallowed: overall still Ok(id)', () async {
-    when(() => repo.create(any()))
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
         .thenAnswer((_) async => const Result.ok('pl-1'));
     when(() => repo.updatePlaylistMetadata(any(), comment: any(named: 'comment')))
         .thenAnswer((_) async => Result.error(Exception('desc fail')));
@@ -127,7 +127,7 @@ void main() {
   });
 
   test('tracks Err swallowed: overall still Ok(id)', () async {
-    when(() => repo.create(any()))
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
         .thenAnswer((_) async => const Result.ok('pl-1'));
     when(() => repo.addTracks(any(), any()))
         .thenAnswer((_) async => Result.error(Exception('add fail')));
@@ -140,7 +140,7 @@ void main() {
   });
 
   test('both desc + songs: both called, returns Ok(id)', () async {
-    when(() => repo.create(any()))
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
         .thenAnswer((_) async => const Result.ok('pl-1'));
     when(() => repo.updatePlaylistMetadata(any(), comment: any(named: 'comment')))
         .thenAnswer((_) async => const Result.ok(null));
@@ -161,7 +161,7 @@ void main() {
   });
 
   test('description Err does not prevent addTracks', () async {
-    when(() => repo.create(any()))
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
         .thenAnswer((_) async => const Result.ok('pl-1'));
     when(() => repo.updatePlaylistMetadata(any(), comment: any(named: 'comment')))
         .thenAnswer((_) async => Result.error(Exception('desc fail')));
@@ -181,7 +181,7 @@ void main() {
   });
 
   test('create throws: finally resets loading and notifies', () async {
-    when(() => repo.create(any())).thenThrow(Exception('unexpected'));
+    when(() => repo.create(any(), serverId: any(named: 'serverId'))).thenThrow(Exception('unexpected'));
 
     final vm = buildViewModel();
     final seen = <bool>[];
@@ -192,5 +192,47 @@ void main() {
 
     expect(seen, containsAll([true, false]));
     expect(vm.loading, isFalse);
+  });
+
+  test('create from songs passes the first song server as the write target', () async {
+    // the merged-home write rule: a playlist created from selected items is
+    // created on the source of those items, so the track ids resolve there
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
+        .thenAnswer((_) async => const Result.ok('pl-1'));
+    when(() => repo.addTracks(any(), any()))
+        .thenAnswer((_) async => const Result.ok(null));
+
+    final vm = buildViewModel();
+    final songs = [makeSong('srvA:s1'), makeSong('srvA:s2')];
+
+    await vm.create('Name', songs: songs);
+
+    verify(() => repo.create('Name', serverId: 'srvA')).called(1);
+  });
+
+  test('create with unscoped songs passes a null write target', () async {
+    // a raw (unscoped) id names no server, so the repository resolves the
+    // write target by its own rule (first authenticated real → local)
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
+        .thenAnswer((_) async => const Result.ok('pl-1'));
+    when(() => repo.addTracks(any(), any()))
+        .thenAnswer((_) async => const Result.ok(null));
+
+    final vm = buildViewModel();
+
+    await vm.create('Name', songs: [makeSong('s1')]);
+
+    verify(() => repo.create('Name', serverId: null)).called(1);
+  });
+
+  test('create without songs passes a null write target', () async {
+    when(() => repo.create(any(), serverId: any(named: 'serverId')))
+        .thenAnswer((_) async => const Result.ok('pl-1'));
+
+    final vm = buildViewModel();
+
+    await vm.create('Name');
+
+    verify(() => repo.create('Name', serverId: null)).called(1);
   });
 }
