@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -27,6 +28,12 @@ class SongsViewModel extends ChangeNotifier {
   final PlaybackManager _playbackManager;
   final SongDownloader _songDownloader;
   final SongRepository _songRepository;
+
+  /// The merged library the home-linked modes (random, favorites) read. When
+  /// null those modes fall back to the active server; the page always provides
+  /// it, so "see all" never falls back. `all` is a search mode and `genre` has
+  /// no merged equivalent — both keep reading the active server.
+  final MultiSourceLibrary? _library;
 
   static final int _pageSize = 500;
 
@@ -76,6 +83,7 @@ class SongsViewModel extends ChangeNotifier {
     required SongsPageMode mode,
     required MusicFoldersRepository musicFolders,
     String? initialSeed,
+    this._library,
   }) : _subsonic = subsonic,
        _genre = "",
        _initialSeed =
@@ -100,7 +108,8 @@ class SongsViewModel extends ChangeNotifier {
     required this._songRepository,
     required MusicFoldersRepository musicFolders,
     required this._genre,
-  }) : _initialSeed = null {
+  }) : _library = null,
+       _initialSeed = null {
     _mode = SongsPageMode.genre;
     refresh();
     _musicFolderSub = musicFolders.debounced.listen((event) {
@@ -178,6 +187,56 @@ class SongsViewModel extends ChangeNotifier {
       songs.removeRange(page * _pageSize, songs.length);
     }
     notifyListeners();
+
+    // the home-linked modes read the merged library when one is available; a
+    // failed source is skipped and only an all-sources-failed read fails.
+    if (_library != null && _mode == SongsPageMode.random) {
+      final result = await _library.randomSongs(
+        count: _pageSize,
+        seed: _seed,
+        offset: page * _pageSize,
+      );
+      if (result.items.isEmpty && result.failures.isNotEmpty) {
+        _status = FetchStatus.failure;
+        notifyListeners();
+        return;
+      }
+      _offline = false;
+      _status = FetchStatus.success;
+      _reachedEnd = result.items.length < _pageSize;
+      songs.addAll(result.items);
+      notifyListeners();
+      return;
+    }
+
+    if (_library != null && _mode == SongsPageMode.favorites) {
+      final result = await _library.starredSongs();
+      if (result.items.isEmpty && result.failures.isNotEmpty) {
+        // the favorites are the list the user deliberately keeps offline, so
+        // a phone without a connection has to fall back to the local library;
+        // the other modes have no local equivalent
+        final local = await _localFavorites();
+        if (local.isNotEmpty) {
+          songs.addAll(local);
+          _offline = true;
+          _reachedEnd = true;
+          _status = FetchStatus.success;
+          notifyListeners();
+          return;
+        }
+        _status = FetchStatus.failure;
+        notifyListeners();
+        return;
+      }
+      _offline = false;
+      _status = FetchStatus.success;
+      // favorites load as one merged list and never page
+      _reachedEnd = true;
+      songs.addAll(result.items);
+      notifyListeners();
+      return;
+    }
+
     final Result<Iterable<Song>> result;
     switch (_mode) {
       case SongsPageMode.random:

@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
@@ -34,6 +37,23 @@ class MockQueueManager extends Mock implements QueueManager {}
 class MockSongDownloader extends Mock implements SongDownloader {}
 
 class MockSongRepository extends Mock implements SongRepository {}
+
+class MockAuthRepository extends Mock implements AuthRepository {}
+
+/// A second source for the merged-read tests: the local source plus one
+/// authenticated server, both contributing to the merged list.
+final localServer = ServerConfig(
+  id: AuthRepository.localServerId,
+  label: "Local library",
+  uri: Uri.parse("local://"),
+  isLocal: true,
+);
+
+ServerConfig remoteServer(String id) => ServerConfig(
+  id: id,
+  label: id,
+  uri: Uri.parse("https://$id.example"),
+);
 
 Song makeSong(String id) => Song(
       id: id,
@@ -900,6 +920,172 @@ void main() {
           seed: any(named: 'seed'),
         ),
       );
+    });
+  });
+
+  // The home-linked modes read the merged library: the local source plus
+  // every authenticated server as ONE list, paged stably, with a dead source
+  // skipped and scoped ids preserved.
+  group('merged reads (MultiSourceLibrary)', () {
+    late MockAuthRepository auth;
+    late MultiSourceLibrary library;
+
+    setUp(() {
+      auth = MockAuthRepository();
+      library = MultiSourceLibrary(
+        authRepository: auth,
+        subsonicRepository: subsonic,
+      );
+      when(() => auth.servers).thenReturn([
+        localServer,
+        remoteServer('srvA'),
+      ]);
+      when(() => auth.isServerAuthenticated(any())).thenAnswer((inv) {
+        final id = inv.positionalArguments.single as String;
+        return id == 'srvA';
+      });
+    });
+
+    SongsViewModel buildMerged({
+      SongsPageMode mode = SongsPageMode.random,
+      String? initialSeed,
+    }) =>
+        SongsViewModel(
+          subsonic: subsonic,
+          playbackManager: playback,
+          songDownloader: songDownloader,
+          songRepository: songRepository,
+          mode: mode,
+          musicFolders: musicFolders,
+          initialSeed: initialSeed,
+          library: library,
+        );
+
+    /// Stubs one source's random draw to return [count] songs carrying that
+    /// source's scoped id. MPL draws with `count: offset + count` and no
+    /// offset of its own, so the merged page is sliced afterwards.
+    void stubRandom(String serverId, {bool fail = false}) {
+      when(
+        () => subsonic.getRandomSongs(
+          count: any(named: 'count'),
+          seed: any(named: 'seed'),
+          serverId: serverId,
+        ),
+      ).thenAnswer((inv) async {
+        if (fail) return Result.error(Exception('unreachable'));
+        final count = inv.namedArguments[#count] as int? ?? 500;
+        return Result.ok(
+          List.generate(count, (i) => makeSong('$serverId:$i')),
+        );
+      });
+    }
+
+    void stubStarred(String serverId, {bool fail = false}) {
+      when(
+        () => subsonic.getStarredSongs(serverId: serverId),
+      ).thenAnswer((_) async {
+        if (fail) return Result.error(Exception('unreachable'));
+        return Result.ok(
+          List.generate(3, (i) => makeSong('$serverId:f$i')),
+        );
+      });
+    }
+
+    test(
+      'random mode pages across two sources without duplicate rows',
+      () async {
+        when(() => supports.randomSeed).thenReturn(true);
+        stubRandom(localServer.id);
+        stubRandom('srvA');
+
+        final vm = buildMerged(
+          mode: SongsPageMode.random,
+          initialSeed: 'seed',
+        );
+        await Future.delayed(Duration.zero);
+
+        expect(vm.status, FetchStatus.success);
+        expect(vm.songs.length, 500);
+        final page0 = vm.songs.map((s) => s.id).toList();
+
+        await vm.nextPage();
+        await Future.delayed(Duration.zero);
+
+        expect(vm.songs.length, 1000);
+        final allIds = vm.songs.map((s) => s.id).toList();
+        // the second page continues the merged order and repeats nothing
+        expect(allIds.toSet().length, 1000);
+        expect(allIds.sublist(0, 500), page0);
+        expect(allIds.skip(500).toSet().intersection(page0.toSet()), isEmpty);
+      },
+    );
+
+    test('favorites mode merges the starred songs of both sources', () async {
+      stubStarred(localServer.id);
+      stubStarred('srvA');
+
+      final vm = buildMerged(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+
+      expect(vm.status, FetchStatus.success);
+      // 3 from each source, merged into one list with no duplicates
+      expect(vm.songs.length, 6);
+      expect(vm.songs.map((s) => s.id).toSet().length, 6);
+    });
+
+    test('a dead second server still shows the living source', () async {
+      stubRandom(localServer.id);
+      stubRandom('srvA', fail: true);
+
+      final vm = buildMerged(
+        mode: SongsPageMode.random,
+        initialSeed: 'seed',
+      );
+      await Future.delayed(Duration.zero);
+
+      expect(vm.status, FetchStatus.success);
+      expect(vm.songs, isNotEmpty);
+      expect(
+        vm.songs.every((s) => s.id.startsWith('${localServer.id}:')),
+        isTrue,
+      );
+    });
+
+    test(
+      'favorites fall back to local downloads when every source failed',
+      () async {
+        stubStarred(localServer.id, fail: true);
+        stubStarred('srvA', fail: true);
+        when(
+          () => songRepository.localFavoriteSongs(),
+        ).thenAnswer((_) async => [makeSong('dl:1')]);
+        when(() => songDownloader.isDownloaded(any())).thenReturn(true);
+
+        final vm = buildMerged(mode: SongsPageMode.favorites);
+        await Future.delayed(Duration.zero);
+
+        expect(vm.status, FetchStatus.success);
+        expect(vm.offline, isTrue);
+        expect(vm.songs.length, 1);
+      },
+    );
+
+    test('rows carry the source-scoped id of the winning copy', () async {
+      stubStarred(localServer.id);
+      stubStarred('srvA');
+
+      final vm = buildMerged(mode: SongsPageMode.favorites);
+      await Future.delayed(Duration.zero);
+
+      expect(vm.songs, isNotEmpty);
+      for (final song in vm.songs) {
+        expect(
+          song.id.startsWith('${localServer.id}:') ||
+              song.id.startsWith('srvA:'),
+          isTrue,
+          reason: 'unscoped song id ${song.id}',
+        );
+      }
     });
   });
 }

@@ -11,7 +11,10 @@ import 'dart:async';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
@@ -31,6 +34,8 @@ import 'package:rxdart/rxdart.dart';
 class MockPlaybackManager extends Mock implements PlaybackManager {}
 
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
+
+class MockAuthRepository extends Mock implements AuthRepository {}
 
 class MockMusicFoldersRepository extends Mock
     implements MusicFoldersRepository {}
@@ -72,6 +77,16 @@ Song makeSong(String id) => Song(
       bitRate: null,
     );
 
+/// The merged library the songs page reads. A single local source keeps the
+/// page tests focused on the favorites path; the multi-source paging itself is
+/// covered at the viewmodel level.
+final localServer = ServerConfig(
+  id: AuthRepository.localServerId,
+  label: "Local library",
+  uri: Uri.parse("local://"),
+  isLocal: true,
+);
+
 void main() {
   setUpAll(() {
     registerFallbackValue(FavoriteType.song);
@@ -79,6 +94,8 @@ void main() {
 
   late MockPlaybackManager playback;
   late MockSubsonicRepository subsonic;
+  late MockAuthRepository auth;
+  late MultiSourceLibrary library;
   late MockMusicFoldersRepository musicFolders;
   late MockServerSupport supports;
   late MockSongDownloader songDownloader;
@@ -94,6 +111,12 @@ void main() {
   setUp(() {
     playback = MockPlaybackManager();
     subsonic = MockSubsonicRepository();
+    auth = MockAuthRepository();
+    library = MultiSourceLibrary(
+      authRepository: auth,
+      subsonicRepository: subsonic,
+    );
+    when(() => auth.servers).thenReturn([localServer]);
     musicFolders = MockMusicFoldersRepository();
     supports = MockServerSupport();
     songDownloader = MockSongDownloader();
@@ -130,7 +153,7 @@ void main() {
       () => songDownloader.setFavoritesDownload(any()),
     ).thenAnswer((_) async => const Result.ok(null));
     when(
-      () => subsonic.getStarredSongs(),
+      () => subsonic.getStarredSongs(serverId: any(named: "serverId")),
     ).thenAnswer((_) async => const Result.ok(<Song>[]));
     when(
       () => subsonic.getRandomSongs(
@@ -152,6 +175,7 @@ void main() {
       providers: [
         Provider<PlaybackManager>.value(value: playback),
         Provider<SubsonicRepository>.value(value: subsonic),
+        Provider<MultiSourceLibrary>.value(value: library),
         ChangeNotifierProvider<MusicFoldersRepository>.value(
           value: musicFolders,
         ),
@@ -175,7 +199,7 @@ void main() {
     tester,
   ) async {
     when(
-      () => subsonic.getStarredSongs(),
+      () => subsonic.getStarredSongs(serverId: any(named: "serverId")),
     ).thenAnswer((_) async => Result.error(Exception("no connection")));
     when(
       () => songRepository.localFavoriteSongs(),
@@ -193,7 +217,7 @@ void main() {
     tester,
   ) async {
     when(
-      () => subsonic.getStarredSongs(),
+      () => subsonic.getStarredSongs(serverId: any(named: "serverId")),
     ).thenAnswer((_) async => Result.ok([makeSong("1")]));
 
     await tester.pumpWidget(buildPage(mode: "favorites"));
@@ -208,7 +232,7 @@ void main() {
     // the favorites sync toggle moved to Settings -> Local Synchronization;
     // the page's header must not keep a second entry for the same setting
     when(
-      () => subsonic.getStarredSongs(),
+      () => subsonic.getStarredSongs(serverId: any(named: "serverId")),
     ).thenAnswer((_) async => Result.ok([makeSong("1")]));
 
     await tester.pumpWidget(buildPage(mode: "favorites"));

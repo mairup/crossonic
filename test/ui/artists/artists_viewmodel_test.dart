@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/auth/server_config.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/server_support.dart';
@@ -12,13 +15,41 @@ import 'package:mocktail/mocktail.dart';
 
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
+class MockAuthRepository extends Mock implements AuthRepository {}
+
 class MockMusicFoldersRepository extends Mock
     implements MusicFoldersRepository {}
 
 class MockServerSupport extends Mock implements ServerSupport {}
 
+/// A second source for the merged-read tests: the local source plus one
+/// authenticated server, both contributing to the merged list.
+final localServer = ServerConfig(
+  id: AuthRepository.localServerId,
+  label: "Local library",
+  uri: Uri.parse("local://"),
+  isLocal: true,
+);
+
+ServerConfig remoteServer(String id) => ServerConfig(
+  id: id,
+  label: id,
+  uri: Uri.parse("https://$id.example"),
+);
+
 Artist makeArtist(String name) => Artist(
       id: 'id-$name',
+      name: name,
+      coverId: 'cover-$name',
+      albums: null,
+      albumCount: null,
+      genres: const [],
+    );
+
+/// An artist carrying its source's scoped id, the form the merged reads keep
+/// so a tap still resolves the owning server.
+Artist scopedArtist(String serverId, String name) => Artist(
+      id: '$serverId:$name',
       name: name,
       coverId: 'cover-$name',
       albums: null,
@@ -237,5 +268,130 @@ void main() {
     await Future.wait([first, second]);
 
     verify(() => subsonic.getArtists()).called(1);
+  });
+
+  // The home-linked modes read the merged library: the local source plus
+  // every authenticated server as ONE list, with a dead source skipped and
+  // scoped ids preserved.
+  group('merged reads (MultiSourceLibrary)', () {
+    late MockAuthRepository auth;
+    late MultiSourceLibrary library;
+
+    setUp(() {
+      auth = MockAuthRepository();
+      library = MultiSourceLibrary(
+        authRepository: auth,
+        subsonicRepository: subsonic,
+      );
+      when(() => auth.servers).thenReturn([
+        localServer,
+        remoteServer('srvA'),
+      ]);
+      when(() => auth.isServerAuthenticated(any())).thenAnswer((inv) {
+        final id = inv.positionalArguments.single as String;
+        return id == 'srvA';
+      });
+    });
+
+    ArtistsViewModel buildMerged(ArtistsPageMode mode) => ArtistsViewModel(
+      subsonic: subsonic,
+      mode: mode,
+      musicFolders: musicFolders,
+      library: library,
+    );
+
+    void stubArtists(
+      String serverId,
+      List<Artist> artists, {
+      bool fail = false,
+    }) {
+      when(
+        () => subsonic.getArtists(serverId: serverId),
+      ).thenAnswer((_) async {
+        if (fail) return Result.error(Exception('unreachable'));
+        return Result.ok(artists);
+      });
+    }
+
+    void stubStarred(
+      String serverId,
+      List<Artist> artists, {
+      bool fail = false,
+    }) {
+      when(
+        () => subsonic.getStarredArtists(serverId: serverId),
+      ).thenAnswer((_) async {
+        if (fail) return Result.error(Exception('unreachable'));
+        return Result.ok(artists);
+      });
+    }
+
+    test('favorites mode merges the starred artists of both sources', () async {
+      stubStarred(localServer.id, [scopedArtist(localServer.id, 'FavLocal')]);
+      stubStarred('srvA', [scopedArtist('srvA', 'FavSrvA')]);
+
+      final vm = buildMerged(ArtistsPageMode.favorites);
+      await vm.load();
+
+      expect(vm.status, FetchStatus.success);
+      expect(vm.artists.length, 2);
+      expect(vm.artists.map((a) => a.name).toSet(), {'FavLocal', 'FavSrvA'});
+    });
+
+    test('random mode merges the artists of both sources', () async {
+      stubArtists(localServer.id, [
+        scopedArtist(localServer.id, 'L1'),
+        scopedArtist(localServer.id, 'L2'),
+      ]);
+      stubArtists('srvA', [scopedArtist('srvA', 'S1')]);
+
+      final vm = buildMerged(ArtistsPageMode.random);
+      await vm.load();
+
+      expect(vm.status, FetchStatus.success);
+      expect(vm.artists.length, 3);
+      expect(vm.artists.map((a) => a.name).toSet(), {'L1', 'L2', 'S1'});
+    });
+
+    test('a dead second server still shows the living source', () async {
+      stubArtists(localServer.id, [scopedArtist(localServer.id, 'L1')]);
+      stubArtists('srvA', const [], fail: true);
+
+      final vm = buildMerged(ArtistsPageMode.random);
+      await vm.load();
+
+      expect(vm.status, FetchStatus.success);
+      expect(vm.artists.length, 1);
+      expect(vm.artists.single.name, 'L1');
+    });
+
+    test('fails only when every source failed', () async {
+      stubArtists(localServer.id, const [], fail: true);
+      stubArtists('srvA', const [], fail: true);
+
+      final vm = buildMerged(ArtistsPageMode.random);
+      await vm.load();
+
+      expect(vm.status, FetchStatus.failure);
+      expect(vm.artists, isEmpty);
+    });
+
+    test('rows carry the source-scoped id of the winning copy', () async {
+      stubStarred(localServer.id, [scopedArtist(localServer.id, 'FavLocal')]);
+      stubStarred('srvA', [scopedArtist('srvA', 'FavSrvA')]);
+
+      final vm = buildMerged(ArtistsPageMode.favorites);
+      await vm.load();
+
+      expect(vm.artists, isNotEmpty);
+      for (final artist in vm.artists) {
+        expect(
+          artist.id.startsWith('${localServer.id}:') ||
+              artist.id.startsWith('srvA:'),
+          isTrue,
+          reason: 'unscoped artist id ${artist.id}',
+        );
+      }
+    });
   });
 }

@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -20,6 +21,12 @@ enum ArtistsPageMode { alphabetical, favorites, random }
 
 class ArtistsViewModel extends ChangeNotifier {
   final SubsonicRepository _subsonic;
+
+  /// The merged library the home-linked modes (favorites, random) read. When
+  /// null those modes fall back to the active server; the page always provides
+  /// it, so "see all" never falls back. [ArtistsPageMode.alphabetical] has no
+  /// merged equivalent and keeps reading the active server.
+  final MultiSourceLibrary? _library;
 
   ArtistsPageMode _mode;
   ArtistsPageMode get mode => _mode;
@@ -50,6 +57,7 @@ class ArtistsViewModel extends ChangeNotifier {
     required this._mode,
     required MusicFoldersRepository musicFolders,
     this._initialSeed,
+    this._library,
   }) {
     _musicFolderSub = musicFolders.debounced.listen((event) {
       load(keepSeed: true);
@@ -74,6 +82,26 @@ class ArtistsViewModel extends ChangeNotifier {
     }
 
     notifyListeners();
+
+    // the home-linked modes read the merged library when one is available; a
+    // failed source is skipped and only an all-sources-failed read fails.
+    if (_library != null &&
+        (_mode == ArtistsPageMode.favorites ||
+            _mode == ArtistsPageMode.random)) {
+      final merged = _mode == ArtistsPageMode.favorites
+          ? await _library.starredArtists()
+          : await _library.artists();
+      if (merged.items.isEmpty && merged.failures.isNotEmpty) {
+        _status = FetchStatus.failure;
+        notifyListeners();
+        return;
+      }
+      artists.addAll(merged.items);
+      _sortArtists();
+      _status = FetchStatus.success;
+      notifyListeners();
+      return;
+    }
 
     final Result<Iterable<Artist>> result;
 

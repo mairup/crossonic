@@ -111,13 +111,18 @@ class MultiSourceLibrary {
   /// section is stable for a given seed. A null seed is passed through: the
   /// sources then draw their own random (the local source falls back to its
   /// default seed), which is what the home did before the merged reads.
+  ///
+  /// Paging asks each source for `offset + count` items from its start,
+  /// merges, deduplicates and only then slices — the same stable-page
+  /// contract as [albums], so consecutive pages never repeat rows.
   Future<MultiSourceResult<Song>> randomSongs({
     required int count,
     String? seed,
+    int offset = 0,
   }) async {
     final legs = await _fanOut<Song>((serverId) async {
       final result = await _subsonic.getRandomSongs(
-        count: count,
+        count: offset + count,
         seed: seed,
         serverId: serverId,
       );
@@ -127,8 +132,8 @@ class MultiSourceLibrary {
       };
     });
     final merged = _mergeSongs(legs);
-    final items = merged.length > count ? merged.sublist(0, count) : merged;
-    return (items: items, failures: _failuresOf(legs));
+    final page = merged.skip(offset).take(count).toList();
+    return (items: page, failures: _failuresOf(legs));
   }
 
   /// The album list of [type] across every source.

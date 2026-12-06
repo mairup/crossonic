@@ -7,6 +7,7 @@
  */
 
 import 'package:auto_route/auto_route.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/ui/common/buttons.dart';
 import 'package:crossonic/ui/common/refresh_scroll_view.dart';
 import 'package:crossonic/ui/common/song_list_sliver.dart';
@@ -65,6 +66,7 @@ class _SongsPageState extends State<SongsPage> {
               orElse: () => SongsPageMode.all,
             ),
         initialSeed: widget.initialSeed,
+        library: context.read<MultiSourceLibrary>(),
       )..nextPage();
     }
     _controller.addListener(_onScroll);
