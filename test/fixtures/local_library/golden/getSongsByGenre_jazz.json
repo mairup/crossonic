@@ -1,0 +1,1346 @@
+{
+  "song": [
+    {
+      "id": "fixture-m03-t02",
+      "parent": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "isDir": false,
+      "title": "Charity Compilation 02",
+      "album": "Charity Compilation",
+      "artist": "Beta Band",
+      "track": 2,
+      "year": 2018,
+      "genre": "Jazz",
+      "coverArt": "fixture-m03-t02",
+      "size": 10480000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 262,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Various Artists/Charity Compilation/02 Charity Compilation 02.opus",
+      "discNumber": 1,
+      "created": "2026-05-17T02:00:00.000Z",
+      "albumId": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        },
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        }
+      ],
+      "displayAlbumArtist": "Various Artists"
+    },
+    {
+      "id": "fixture-m03-t08",
+      "parent": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "isDir": false,
+      "title": "Charity Compilation 08",
+      "album": "Charity Compilation",
+      "artist": "Fiona Feat",
+      "track": 8,
+      "year": 2018,
+      "genre": "Jazz",
+      "coverArt": "fixture-m03-t08",
+      "size": 6960000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 174,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Various Artists/Charity Compilation/08 Charity Compilation 08.m4a",
+      "discNumber": 1,
+      "created": "2026-05-17T08:00:00.000Z",
+      "albumId": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "artistId": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        },
+        {
+          "id": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+          "name": "Fiona Feat"
+        }
+      ],
+      "displayArtist": "Fiona Feat",
+      "albumArtists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        }
+      ],
+      "displayAlbumArtist": "Various Artists"
+    },
+    {
+      "id": "fixture-m03-t14",
+      "parent": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "isDir": false,
+      "title": "Charity Compilation 14",
+      "album": "Charity Compilation",
+      "artist": "Öresund Kvartett",
+      "track": 14,
+      "year": 2018,
+      "genre": "Jazz",
+      "coverArt": "fixture-m03-t14",
+      "size": 8640000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 216,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Various Artists/Charity Compilation/14 Charity Compilation 14.mp3",
+      "discNumber": 1,
+      "created": "2026-05-17T14:00:00.000Z",
+      "albumId": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        },
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        }
+      ],
+      "displayAlbumArtist": "Various Artists"
+    },
+    {
+      "id": "fixture-m02-t01",
+      "parent": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "isDir": false,
+      "title": "Collaboration Vol. 2 01",
+      "album": "Collaboration Vol. 2",
+      "artist": "Guest Vic",
+      "track": 1,
+      "year": 2016,
+      "genre": "Jazz",
+      "size": 7080000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 177,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Collaboration Vol. 2/01 Collaboration Vol. 2 01.flac",
+      "discNumber": 1,
+      "created": "2026-05-21T01:00:00.000Z",
+      "albumId": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "artistId": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        },
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ],
+      "displayArtist": "Guest Vic",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-m02-t03",
+      "parent": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "isDir": false,
+      "title": "Collaboration Vol. 2 03",
+      "album": "Collaboration Vol. 2",
+      "artist": "Beta Band",
+      "track": 3,
+      "year": 2016,
+      "genre": "Jazz",
+      "size": 7640000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 191,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Collaboration Vol. 2/03 Collaboration Vol. 2 03.opus",
+      "discNumber": 1,
+      "created": "2026-05-21T03:00:00.000Z",
+      "albumId": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        },
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-m02-t05",
+      "parent": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "isDir": false,
+      "title": "Collaboration Vol. 2 05",
+      "album": "Collaboration Vol. 2",
+      "artist": "Delta DJ",
+      "track": 5,
+      "year": 2016,
+      "genre": "Jazz",
+      "size": 8200000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 205,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Collaboration Vol. 2/05 Collaboration Vol. 2 05.mp3",
+      "discNumber": 1,
+      "created": "2026-05-21T05:00:00.000Z",
+      "albumId": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "artistId": "r-3de3e606a1b1055e49990e4f951943f6c0d752f4ef3055a045ab26897cc6cff7",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        },
+        {
+          "id": "r-3de3e606a1b1055e49990e4f951943f6c0d752f4ef3055a045ab26897cc6cff7",
+          "name": "Delta DJ"
+        }
+      ],
+      "displayArtist": "Delta DJ",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-m02-t07",
+      "parent": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "isDir": false,
+      "title": "Collaboration Vol. 2 07",
+      "album": "Collaboration Vol. 2",
+      "artist": "Guest Vic",
+      "track": 7,
+      "year": 2016,
+      "genre": "Jazz",
+      "size": 8760000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 219,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Collaboration Vol. 2/07 Collaboration Vol. 2 07.ogg",
+      "discNumber": 1,
+      "created": "2026-05-21T07:00:00.000Z",
+      "albumId": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "artistId": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        },
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ],
+      "displayArtist": "Guest Vic",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a23-t01",
+      "parent": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "isDir": false,
+      "title": "Greatest Hits 01",
+      "album": "Greatest Hits",
+      "artist": "Beta Band",
+      "track": 1,
+      "year": 2012,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a23",
+      "size": 8120000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 203,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Greatest Hits/01 Greatest Hits 01.opus",
+      "discNumber": 1,
+      "created": "2026-06-02T01:00:00.000Z",
+      "albumId": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a23-t03",
+      "parent": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "isDir": false,
+      "title": "Greatest Hits 03",
+      "album": "Greatest Hits",
+      "artist": "Beta Band",
+      "track": 3,
+      "year": 2012,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a23",
+      "size": 8680000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 217,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Greatest Hits/03 Greatest Hits 03.mp3",
+      "discNumber": 1,
+      "created": "2026-06-02T03:00:00.000Z",
+      "albumId": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a23-t05",
+      "parent": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "isDir": false,
+      "title": "Greatest Hits 05",
+      "album": "Greatest Hits",
+      "artist": "Beta Band",
+      "track": 5,
+      "year": 2012,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a23",
+      "size": 9240000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 231,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Greatest Hits/05 Greatest Hits 05.ogg",
+      "discNumber": 1,
+      "created": "2026-06-02T05:00:00.000Z",
+      "albumId": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a08-t01",
+      "parent": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "isDir": false,
+      "title": "Northern Lines 01",
+      "album": "Northern Lines",
+      "artist": "Beta Band",
+      "track": 1,
+      "year": 1994,
+      "genre": "Jazz",
+      "coverArt": "fixture-a08-t01",
+      "size": 8120000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 203,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Northern Lines/01 Northern Lines 01.opus",
+      "discNumber": 1,
+      "created": "2026-08-01T01:00:00.000Z",
+      "albumId": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a08-t03",
+      "parent": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "isDir": false,
+      "title": "Northern Lines 03",
+      "album": "Northern Lines",
+      "artist": "Beta Band",
+      "track": 3,
+      "year": 1994,
+      "genre": "Jazz",
+      "coverArt": "fixture-a08-t03",
+      "size": 8680000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 217,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Northern Lines/03 Northern Lines 03.mp3",
+      "discNumber": 1,
+      "created": "2026-08-01T03:00:00.000Z",
+      "albumId": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a08-t05",
+      "parent": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "isDir": false,
+      "title": "Northern Lines 05",
+      "album": "Northern Lines",
+      "artist": "Beta Band",
+      "track": 5,
+      "year": 1994,
+      "genre": "Jazz",
+      "coverArt": "fixture-a08-t05",
+      "size": 9240000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 231,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Northern Lines/05 Northern Lines 05.ogg",
+      "discNumber": 1,
+      "created": "2026-08-01T05:00:00.000Z",
+      "albumId": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a08-t07",
+      "parent": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "isDir": false,
+      "title": "Northern Lines 07",
+      "album": "Northern Lines",
+      "artist": "Beta Band",
+      "track": 7,
+      "year": 1994,
+      "genre": "Jazz",
+      "coverArt": "fixture-a08-t07",
+      "size": 9800000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 245,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Northern Lines/07 Northern Lines 07.m4a",
+      "discNumber": 1,
+      "created": "2026-08-01T07:00:00.000Z",
+      "albumId": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a11-t02",
+      "parent": "a-b10fb57527866ff3ac585762c62e7ef9ba1099a80055c74fb7392d0601d0d570",
+      "isDir": false,
+      "title": "Tide Charts 02",
+      "album": "Tide Charts",
+      "artist": "Beta Band",
+      "track": 2,
+      "year": 2021,
+      "genre": "Jazz",
+      "size": 7360000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 184,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Beta Band/Tide Charts/02 Tide Charts 02.ogg",
+      "discNumber": 1,
+      "created": "2026-07-20T02:00:00.000Z",
+      "albumId": "a-b10fb57527866ff3ac585762c62e7ef9ba1099a80055c74fb7392d0601d0d570",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a11-t04",
+      "parent": "a-b10fb57527866ff3ac585762c62e7ef9ba1099a80055c74fb7392d0601d0d570",
+      "isDir": false,
+      "title": "Tide Charts 04",
+      "album": "Tide Charts",
+      "artist": "Beta Band",
+      "track": 4,
+      "year": 2021,
+      "genre": "Jazz",
+      "size": 7920000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 198,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Beta Band/Tide Charts/04 Tide Charts 04.m4a",
+      "discNumber": 1,
+      "created": "2026-07-20T04:00:00.000Z",
+      "albumId": "a-b10fb57527866ff3ac585762c62e7ef9ba1099a80055c74fb7392d0601d0d570",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a07-t01",
+      "parent": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "isDir": false,
+      "title": "Velvet Hour 01",
+      "album": "Velvet Hour",
+      "artist": "Beta Band",
+      "track": 1,
+      "year": 1985,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a07",
+      "size": 10200000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 255,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Velvet Hour/01 Velvet Hour 01.ogg",
+      "discNumber": 1,
+      "created": "2026-08-05T01:00:00.000Z",
+      "albumId": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a07-t02",
+      "parent": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "isDir": false,
+      "title": "Velvet Hour 02",
+      "album": "Velvet Hour",
+      "artist": "Beta Band",
+      "track": 2,
+      "year": 1985,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a07",
+      "size": 10480000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 262,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Beta Band/Velvet Hour/02 Velvet Hour 02.opus",
+      "discNumber": 1,
+      "created": "2026-08-05T02:00:00.000Z",
+      "albumId": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a07-t03",
+      "parent": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "isDir": false,
+      "title": "Velvet Hour 03",
+      "album": "Velvet Hour",
+      "artist": "Beta Band",
+      "track": 3,
+      "year": 1985,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a07",
+      "size": 10760000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 269,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Velvet Hour/03 Velvet Hour 03.m4a",
+      "discNumber": 1,
+      "created": "2026-08-05T03:00:00.000Z",
+      "albumId": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a07-t04",
+      "parent": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "isDir": false,
+      "title": "Velvet Hour 04",
+      "album": "Velvet Hour",
+      "artist": "Beta Band",
+      "track": 4,
+      "year": 1985,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a07",
+      "size": 11040000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 276,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Beta Band/Velvet Hour/04 Velvet Hour 04.mp3",
+      "discNumber": 1,
+      "created": "2026-08-05T04:00:00.000Z",
+      "albumId": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a07-t05",
+      "parent": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "isDir": false,
+      "title": "Velvet Hour 05",
+      "album": "Velvet Hour",
+      "artist": "Beta Band",
+      "track": 5,
+      "year": 1985,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a07",
+      "size": 11320000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 283,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Velvet Hour/05 Velvet Hour 05.flac",
+      "discNumber": 1,
+      "created": "2026-08-05T05:00:00.000Z",
+      "albumId": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a07-t06",
+      "parent": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "isDir": false,
+      "title": "Velvet Hour 06",
+      "album": "Velvet Hour",
+      "artist": "Beta Band",
+      "track": 6,
+      "year": 1985,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a07",
+      "size": 11600000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 290,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Beta Band/Velvet Hour/06 Velvet Hour 06.ogg",
+      "discNumber": 1,
+      "created": "2026-08-05T06:00:00.000Z",
+      "albumId": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a07-t07",
+      "parent": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "isDir": false,
+      "title": "Velvet Hour 07",
+      "album": "Velvet Hour",
+      "artist": "Beta Band",
+      "track": 7,
+      "year": 1985,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a07",
+      "size": 11880000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 297,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Velvet Hour/07 Velvet Hour 07.opus",
+      "discNumber": 1,
+      "created": "2026-08-05T07:00:00.000Z",
+      "albumId": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a07-t08",
+      "parent": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "isDir": false,
+      "title": "Velvet Hour 08",
+      "album": "Velvet Hour",
+      "artist": "Beta Band",
+      "track": 8,
+      "year": 1985,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a07",
+      "size": 6960000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 174,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Beta Band/Velvet Hour/08 Velvet Hour 08.m4a",
+      "discNumber": 1,
+      "created": "2026-08-05T08:00:00.000Z",
+      "albumId": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a21-t01",
+      "parent": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "isDir": false,
+      "title": "Winter Sessions 01",
+      "album": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "track": 1,
+      "year": 2023,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a21",
+      "size": 7080000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 177,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Öresund Kvartett/Winter Sessions/01 Winter Sessions 01.flac",
+      "discNumber": 1,
+      "created": "2026-06-10T01:00:00.000Z",
+      "albumId": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a21-t02",
+      "parent": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "isDir": false,
+      "title": "Winter Sessions 02",
+      "album": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "track": 2,
+      "year": 2023,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a21",
+      "size": 7360000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 184,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Öresund Kvartett/Winter Sessions/02 Winter Sessions 02.ogg",
+      "discNumber": 1,
+      "created": "2026-06-10T02:00:00.000Z",
+      "albumId": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a21-t03",
+      "parent": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "isDir": false,
+      "title": "Winter Sessions 03",
+      "album": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "track": 3,
+      "year": 2023,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a21",
+      "size": 7640000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 191,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Öresund Kvartett/Winter Sessions/03 Winter Sessions 03.opus",
+      "discNumber": 1,
+      "created": "2026-06-10T03:00:00.000Z",
+      "albumId": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a21-t04",
+      "parent": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "isDir": false,
+      "title": "Winter Sessions 04",
+      "album": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "track": 4,
+      "year": 2023,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a21",
+      "size": 7920000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 198,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Öresund Kvartett/Winter Sessions/04 Winter Sessions 04.m4a",
+      "discNumber": 1,
+      "created": "2026-06-10T04:00:00.000Z",
+      "albumId": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a21-t05",
+      "parent": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "isDir": false,
+      "title": "Winter Sessions 05",
+      "album": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "track": 5,
+      "year": 2023,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a21",
+      "size": 8200000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 205,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Öresund Kvartett/Winter Sessions/05 Winter Sessions 05.mp3",
+      "discNumber": 1,
+      "created": "2026-06-10T05:00:00.000Z",
+      "albumId": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a21-t06",
+      "parent": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "isDir": false,
+      "title": "Winter Sessions 06",
+      "album": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "track": 6,
+      "year": 0,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a21",
+      "size": 8480000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 212,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Öresund Kvartett/Winter Sessions/06 Winter Sessions 06.flac",
+      "discNumber": 1,
+      "created": "2026-06-10T06:00:00.000Z",
+      "albumId": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    }
+  ]
+}

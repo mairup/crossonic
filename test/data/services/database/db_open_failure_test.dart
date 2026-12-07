@@ -86,7 +86,7 @@ void main() {
 
     test('a probe version mismatch classifies as migrationFailed with the found version', () {
       final failure = classifyDatabaseOpenFailure(
-        StateError('database is at schema version 13, expected 20'),
+        StateError('database is at schema version 13, expected 21'),
       );
       expect(failure.kind, DatabaseOpenFailureKind.migrationFailed);
       expect(failure.schemaVersionOnDisk, 13);
@@ -113,8 +113,8 @@ void main() {
       // not a failed migration.
       final failure = classifyDatabaseOpenFailure(
         StateError(
-          'Database migration 99→20 failed: Bad state: runMigrationSteps '
-          'was asked to downgrade from versions 99 to 20.',
+          'Database migration 99→21 failed: Bad state: runMigrationSteps '
+          'was asked to downgrade from versions 99 to 21.',
         ),
       );
       expect(failure.kind, DatabaseOpenFailureKind.unknownSchema);

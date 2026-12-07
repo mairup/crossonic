@@ -1,0 +1,17 @@
+{
+  "album": [
+    {
+      "id": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "name": "Greatest Hits",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a23",
+      "songCount": 5,
+      "duration": 1085,
+      "created": "2026-06-02T00:00:00.000Z",
+      "year": 2012,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    }
+  ]
+}

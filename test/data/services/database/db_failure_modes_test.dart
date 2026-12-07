@@ -187,7 +187,7 @@ void main() {
       // ...and a fresh, valid database was built in its place at the app
       // schema (the original path exists again — as the new database)
       expect(dbFile().existsSync(), isTrue);
-      expect(await storedVersion(result.database), 20);
+      expect(await storedVersion(result.database), 21);
 
       // the app reaches the recovery state instead of hanging
       expect(result.report.needsAttention, isTrue);
@@ -218,7 +218,7 @@ void main() {
           .toList();
       expect(quarantined, hasLength(1));
       expect(quarantined.single.lengthSync(), 2048);
-      expect(await storedVersion(result.database), 20);
+      expect(await storedVersion(result.database), 21);
       await result.database.close();
     });
   });
@@ -261,13 +261,13 @@ void main() {
           .toList();
       expect(quarantined, hasLength(1));
       expect(dbFile().existsSync(), isTrue);
-      expect(await storedVersion(result.database), 20);
+      expect(await storedVersion(result.database), 21);
       expect(result.report.needsAttention, isTrue);
       await result.database.close();
     });
 
     test('one version above the app schema is also unknown', () async {
-      final file = await plantStamped(21); // schemaVersion is 20
+      final file = await plantStamped(22); // schemaVersion is 21
       final (result, escaped) = await runGuarded(
         () => openDatabaseWithRecovery(
           createDatabase: () => Database(NativeDatabase(file)),
@@ -278,7 +278,7 @@ void main() {
       );
 
       expect(result.report.failure?.kind, DatabaseOpenFailureKind.unknownSchema);
-      expect(result.report.failure?.schemaVersionOnDisk, 21);
+      expect(result.report.failure?.schemaVersionOnDisk, 22);
       expect(result.report.outcome, DatabaseOpenOutcome.rebuilt);
       expect(escaped, isEmpty);
       final quarantined = tempDir
@@ -332,7 +332,7 @@ void main() {
           .where((f) => f.path.contains('$_dbName.sqlite.corrupt-'))
           .toList();
       expect(quarantined, hasLength(1));
-      expect(await storedVersion(result.database), 20);
+      expect(await storedVersion(result.database), 21);
       expect(result.report.needsAttention, isTrue);
       await result.database.close();
     });

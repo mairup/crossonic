@@ -1,0 +1,1323 @@
+{
+  "song": [
+    {
+      "id": "fixture-a09-t06",
+      "parent": "a-67b732a1a272b6653ed7b46396057ef970566ace2b582455a9a98f40ef46a1ae",
+      "isDir": false,
+      "title": "Glass Corridors 06",
+      "album": "Glass Corridors",
+      "artist": "Beta Band",
+      "track": 6,
+      "year": 2007,
+      "genre": "Indie Rock",
+      "coverArt": "cover-fixture-a09",
+      "size": 7440000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 186,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Beta Band/Glass Corridors/06 Glass Corridors 06.m4a",
+      "discNumber": 1,
+      "created": "2026-07-28T06:00:00.000Z",
+      "albumId": "a-67b732a1a272b6653ed7b46396057ef970566ace2b582455a9a98f40ef46a1ae",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Indie Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a02-t04",
+      "parent": "a-fc9869dd0b63693da7fc93ee22b4aeff51479663139bfae3b45e179be36f42a6",
+      "isDir": false,
+      "title": "Second Wave 04",
+      "album": "Second Wave",
+      "artist": "Alpha Artist",
+      "track": 4,
+      "year": 1997,
+      "genre": "Pop",
+      "coverArt": "fixture-a02-t04",
+      "size": 11040000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 276,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Second Wave/04 Second Wave 04.mp3",
+      "discNumber": 1,
+      "created": "2026-08-25T04:00:00.000Z",
+      "albumId": "a-fc9869dd0b63693da7fc93ee22b4aeff51479663139bfae3b45e179be36f42a6",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Pop"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-m03-t07",
+      "parent": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "isDir": false,
+      "title": "Charity Compilation 07",
+      "album": "Charity Compilation",
+      "artist": "Guest Vic",
+      "track": 7,
+      "year": 2018,
+      "genre": "Rock",
+      "coverArt": "fixture-m03-t07",
+      "size": 11880000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 297,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Various Artists/Charity Compilation/07 Charity Compilation 07.opus",
+      "discNumber": 1,
+      "created": "2026-05-17T07:00:00.000Z",
+      "albumId": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "artistId": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        },
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ],
+      "displayArtist": "Guest Vic",
+      "albumArtists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        }
+      ],
+      "displayAlbumArtist": "Various Artists"
+    },
+    {
+      "id": "fixture-s04",
+      "isDir": false,
+      "title": "Night Bus",
+      "artist": "Guest Vic",
+      "track": 4,
+      "year": 2020,
+      "size": 10040000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 251,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Singles/fixture-s04.opus",
+      "discNumber": 1,
+      "created": "2026-04-25T06:00:00.000Z",
+      "artistId": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+      "type": "music",
+      "mediaType": "song",
+      "artists": [
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ],
+      "displayArtist": "Guest Vic",
+      "albumArtists": [
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ]
+    },
+    {
+      "id": "fixture-a03-t07",
+      "parent": "a-fd47dd09a2feecc5d3ae7d3c6dd5a22cb3e00f99a3a9e2c77b498397783b01b6",
+      "isDir": false,
+      "title": "Static Bloom 07",
+      "album": "Static Bloom",
+      "artist": "Alpha Artist",
+      "track": 7,
+      "year": 2003,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a03",
+      "size": 9800000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 245,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Static Bloom/07 Static Bloom 07.m4a",
+      "discNumber": 1,
+      "created": "2026-08-21T07:00:00.000Z",
+      "albumId": "a-fd47dd09a2feecc5d3ae7d3c6dd5a22cb3e00f99a3a9e2c77b498397783b01b6",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t07",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 07",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 7,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 8760000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 219,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/First Light/07 First Light 07.ogg",
+      "discNumber": 1,
+      "created": "2026-08-29T07:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t05",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 05",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 5,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 8200000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 205,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/First Light/05 First Light 05.mp3",
+      "discNumber": 1,
+      "created": "2026-08-29T05:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a11-t05",
+      "parent": "a-b10fb57527866ff3ac585762c62e7ef9ba1099a80055c74fb7392d0601d0d570",
+      "isDir": false,
+      "title": "Tide Charts 05",
+      "album": "Tide Charts",
+      "artist": "Beta Band",
+      "track": 5,
+      "year": 2021,
+      "genre": "Ambient",
+      "size": 8200000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 205,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Tide Charts/05 Tide Charts 05.mp3",
+      "discNumber": 1,
+      "created": "2026-07-20T05:00:00.000Z",
+      "albumId": "a-b10fb57527866ff3ac585762c62e7ef9ba1099a80055c74fb7392d0601d0d570",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Ambient"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a14-t01",
+      "parent": "a-55e3e23734a12374d2549c428fc6065439e40f99be0245b4e6f333be38ee92ea",
+      "isDir": false,
+      "title": "Third Rail 01",
+      "album": "Third Rail",
+      "artist": "The Gamma Trio",
+      "track": 1,
+      "year": 2026,
+      "genre": "Prog Rock",
+      "coverArt": "fixture-a14-t01",
+      "size": 11240000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 281,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/The Gamma Trio/Third Rail/01 Third Rail 01.m4a",
+      "discNumber": 1,
+      "created": "2026-07-08T01:00:00.000Z",
+      "albumId": "a-55e3e23734a12374d2549c428fc6065439e40f99be0245b4e6f333be38ee92ea",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Prog Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a18-t12",
+      "parent": "a-dfd2ba9d351a73e4f1535ece5daf141b7a4e33f9ba1c548064629dda0ea5d86f",
+      "isDir": false,
+      "title": "Chamber Works 12",
+      "album": "Chamber Works",
+      "artist": "Epsilon Ensemble",
+      "track": 12,
+      "year": 2001,
+      "genre": "Classical",
+      "coverArt": "cover-fixture-a18",
+      "size": 11200000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 280,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Epsilon Ensemble/Chamber Works/12 Chamber Works 12.m4a",
+      "discNumber": 1,
+      "created": "2026-06-22T12:00:00.000Z",
+      "albumId": "a-dfd2ba9d351a73e4f1535ece5daf141b7a4e33f9ba1c548064629dda0ea5d86f",
+      "artistId": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Classical"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+          "name": "Epsilon Ensemble"
+        }
+      ],
+      "displayArtist": "Epsilon Ensemble",
+      "albumArtists": [
+        {
+          "id": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+          "name": "Epsilon Ensemble"
+        }
+      ],
+      "displayAlbumArtist": "Epsilon Ensemble"
+    },
+    {
+      "id": "fixture-a14-t04",
+      "parent": "a-55e3e23734a12374d2549c428fc6065439e40f99be0245b4e6f333be38ee92ea",
+      "isDir": false,
+      "title": "Third Rail 04",
+      "album": "Third Rail",
+      "artist": "The Gamma Trio",
+      "track": 4,
+      "year": 2026,
+      "genre": "Prog Rock",
+      "coverArt": "fixture-a14-t04",
+      "size": 6880000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 172,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/The Gamma Trio/Third Rail/04 Third Rail 04.ogg",
+      "discNumber": 1,
+      "created": "2026-07-08T04:00:00.000Z",
+      "albumId": "a-55e3e23734a12374d2549c428fc6065439e40f99be0245b4e6f333be38ee92ea",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Prog Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a01-t04",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 04",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 4,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 7920000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 198,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/First Light/04 First Light 04.m4a",
+      "discNumber": 1,
+      "created": "2026-08-29T04:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a20-t04",
+      "parent": "a-81f5fa43d4ee095a5bd2e1d554f818d4fac786484ab33b801d90addcd2872b0e",
+      "isDir": false,
+      "title": "Öresund Lights 04",
+      "album": "Öresund Lights",
+      "artist": "Öresund Kvartett",
+      "track": 4,
+      "year": 2017,
+      "genre": "Nordic Jazz",
+      "coverArt": "fixture-a20-t04",
+      "size": 10000000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 250,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Öresund Kvartett/Öresund Lights/04 Öresund Lights 04.opus",
+      "discNumber": 1,
+      "created": "2026-06-14T04:00:00.000Z",
+      "albumId": "a-81f5fa43d4ee095a5bd2e1d554f818d4fac786484ab33b801d90addcd2872b0e",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Nordic Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a21-t06",
+      "parent": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "isDir": false,
+      "title": "Winter Sessions 06",
+      "album": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "track": 6,
+      "year": 0,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a21",
+      "size": 8480000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 212,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Öresund Kvartett/Winter Sessions/06 Winter Sessions 06.flac",
+      "discNumber": 1,
+      "created": "2026-06-10T06:00:00.000Z",
+      "albumId": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a22-t03",
+      "parent": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "isDir": false,
+      "title": "Greatest Hits 03",
+      "album": "Greatest Hits",
+      "artist": "Alpha Artist",
+      "track": 3,
+      "year": 2010,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a22",
+      "size": 10760000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 269,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Greatest Hits/03 Greatest Hits 03.m4a",
+      "discNumber": 1,
+      "created": "2026-06-06T03:00:00.000Z",
+      "albumId": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a09-t09",
+      "parent": "a-67b732a1a272b6653ed7b46396057ef970566ace2b582455a9a98f40ef46a1ae",
+      "isDir": false,
+      "title": "Glass Corridors 09",
+      "album": "Glass Corridors",
+      "artist": "Beta Band",
+      "track": 9,
+      "year": 2007,
+      "genre": "Indie Rock",
+      "coverArt": "cover-fixture-a09",
+      "size": 8280000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 207,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Glass Corridors/09 Glass Corridors 09.ogg",
+      "discNumber": 1,
+      "created": "2026-07-28T09:00:00.000Z",
+      "albumId": "a-67b732a1a272b6653ed7b46396057ef970566ace2b582455a9a98f40ef46a1ae",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Indie Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a03-t01",
+      "parent": "a-fd47dd09a2feecc5d3ae7d3c6dd5a22cb3e00f99a3a9e2c77b498397783b01b6",
+      "isDir": false,
+      "title": "Static Bloom 01",
+      "album": "Static Bloom",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 2003,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a03",
+      "size": 8120000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 203,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Static Bloom/01 Static Bloom 01.opus",
+      "discNumber": 1,
+      "created": "2026-08-21T01:00:00.000Z",
+      "albumId": "a-fd47dd09a2feecc5d3ae7d3c6dd5a22cb3e00f99a3a9e2c77b498397783b01b6",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a15-t06",
+      "parent": "a-4ee4e246875e29e9149879858cb14a25844c46145d0de6d8a7f4b8ced6a57793",
+      "isDir": false,
+      "title": "Basslines Vol. 1 06",
+      "album": "Basslines Vol. 1",
+      "artist": "Delta DJ",
+      "track": 6,
+      "year": 1999,
+      "genre": "Hip-Hop",
+      "coverArt": "cover-fixture-a15",
+      "size": 10560000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 264,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Delta DJ/Basslines Vol. 1/06 Basslines Vol. 1 06.mp3",
+      "discNumber": 1,
+      "created": "2026-07-04T06:00:00.000Z",
+      "albumId": "a-4ee4e246875e29e9149879858cb14a25844c46145d0de6d8a7f4b8ced6a57793",
+      "artistId": "r-3de3e606a1b1055e49990e4f951943f6c0d752f4ef3055a045ab26897cc6cff7",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Hip-Hop"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-3de3e606a1b1055e49990e4f951943f6c0d752f4ef3055a045ab26897cc6cff7",
+          "name": "Delta DJ"
+        }
+      ],
+      "displayArtist": "Delta DJ",
+      "albumArtists": [
+        {
+          "id": "r-3de3e606a1b1055e49990e4f951943f6c0d752f4ef3055a045ab26897cc6cff7",
+          "name": "Delta DJ"
+        }
+      ],
+      "displayAlbumArtist": "Delta DJ"
+    },
+    {
+      "id": "fixture-a18-t01",
+      "parent": "a-dfd2ba9d351a73e4f1535ece5daf141b7a4e33f9ba1c548064629dda0ea5d86f",
+      "isDir": false,
+      "title": "Chamber Works 01",
+      "album": "Chamber Works",
+      "artist": "Epsilon Ensemble",
+      "track": 1,
+      "year": 2001,
+      "genre": "Classical",
+      "coverArt": "cover-fixture-a18",
+      "size": 8120000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 203,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Epsilon Ensemble/Chamber Works/01 Chamber Works 01.opus",
+      "discNumber": 1,
+      "created": "2026-06-22T01:00:00.000Z",
+      "albumId": "a-dfd2ba9d351a73e4f1535ece5daf141b7a4e33f9ba1c548064629dda0ea5d86f",
+      "artistId": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Classical"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+          "name": "Epsilon Ensemble"
+        }
+      ],
+      "displayArtist": "Epsilon Ensemble",
+      "albumArtists": [
+        {
+          "id": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+          "name": "Epsilon Ensemble"
+        }
+      ],
+      "displayAlbumArtist": "Epsilon Ensemble"
+    },
+    {
+      "id": "fixture-m03-t08",
+      "parent": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "isDir": false,
+      "title": "Charity Compilation 08",
+      "album": "Charity Compilation",
+      "artist": "Fiona Feat",
+      "track": 8,
+      "year": 2018,
+      "genre": "Jazz",
+      "coverArt": "fixture-m03-t08",
+      "size": 6960000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 174,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Various Artists/Charity Compilation/08 Charity Compilation 08.m4a",
+      "discNumber": 1,
+      "created": "2026-05-17T08:00:00.000Z",
+      "albumId": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "artistId": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        },
+        {
+          "id": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+          "name": "Fiona Feat"
+        }
+      ],
+      "displayArtist": "Fiona Feat",
+      "albumArtists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        }
+      ],
+      "displayAlbumArtist": "Various Artists"
+    },
+    {
+      "id": "fixture-a21-t03",
+      "parent": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "isDir": false,
+      "title": "Winter Sessions 03",
+      "album": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "track": 3,
+      "year": 2023,
+      "genre": "Jazz",
+      "coverArt": "cover-fixture-a21",
+      "size": 7640000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 191,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Öresund Kvartett/Winter Sessions/03 Winter Sessions 03.opus",
+      "discNumber": 1,
+      "created": "2026-06-10T03:00:00.000Z",
+      "albumId": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a20-t03",
+      "parent": "a-81f5fa43d4ee095a5bd2e1d554f818d4fac786484ab33b801d90addcd2872b0e",
+      "isDir": false,
+      "title": "Öresund Lights 03",
+      "album": "Öresund Lights",
+      "artist": "Öresund Kvartett",
+      "track": 3,
+      "year": 2017,
+      "genre": "Jazz",
+      "coverArt": "fixture-a20-t03",
+      "size": 9720000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 243,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Öresund Kvartett/Öresund Lights/03 Öresund Lights 03.ogg",
+      "discNumber": 1,
+      "created": "2026-06-14T03:00:00.000Z",
+      "albumId": "a-81f5fa43d4ee095a5bd2e1d554f818d4fac786484ab33b801d90addcd2872b0e",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayArtist": "Öresund Kvartett",
+      "albumArtists": [
+        {
+          "id": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+          "name": "Öresund Kvartett"
+        }
+      ],
+      "displayAlbumArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "fixture-a19-t07",
+      "parent": "a-e4434457e4bbfd566eeeb1c9880bf8c1d593871123ac319736889a8115037963",
+      "isDir": false,
+      "title": "Nocturnes 07",
+      "album": "Nocturnes",
+      "artist": "Epsilon Ensemble",
+      "track": 7,
+      "year": 2009,
+      "genre": "Classical",
+      "coverArt": "cover-fixture-a19",
+      "size": 7720000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 193,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Epsilon Ensemble/Nocturnes/07 Nocturnes 07.mp3",
+      "discNumber": 1,
+      "created": "2026-06-18T07:00:00.000Z",
+      "albumId": "a-e4434457e4bbfd566eeeb1c9880bf8c1d593871123ac319736889a8115037963",
+      "artistId": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Classical"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+          "name": "Epsilon Ensemble"
+        }
+      ],
+      "displayArtist": "Epsilon Ensemble",
+      "albumArtists": [
+        {
+          "id": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+          "name": "Epsilon Ensemble"
+        }
+      ],
+      "displayAlbumArtist": "Epsilon Ensemble"
+    },
+    {
+      "id": "fixture-a03-t03",
+      "parent": "a-fd47dd09a2feecc5d3ae7d3c6dd5a22cb3e00f99a3a9e2c77b498397783b01b6",
+      "isDir": false,
+      "title": "Static Bloom 03",
+      "album": "Static Bloom",
+      "artist": "Alpha Artist",
+      "track": 3,
+      "year": 2003,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a03",
+      "size": 8680000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 217,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Static Bloom/03 Static Bloom 03.mp3",
+      "discNumber": 1,
+      "created": "2026-08-21T03:00:00.000Z",
+      "albumId": "a-fd47dd09a2feecc5d3ae7d3c6dd5a22cb3e00f99a3a9e2c77b498397783b01b6",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a18-t08",
+      "parent": "a-dfd2ba9d351a73e4f1535ece5daf141b7a4e33f9ba1c548064629dda0ea5d86f",
+      "isDir": false,
+      "title": "Chamber Works 08",
+      "album": "Chamber Works",
+      "artist": "Epsilon Ensemble",
+      "track": 8,
+      "year": 2001,
+      "genre": "Classical",
+      "coverArt": "cover-fixture-a18",
+      "size": 10080000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 252,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Epsilon Ensemble/Chamber Works/08 Chamber Works 08.mp3",
+      "discNumber": 1,
+      "created": "2026-06-22T08:00:00.000Z",
+      "albumId": "a-dfd2ba9d351a73e4f1535ece5daf141b7a4e33f9ba1c548064629dda0ea5d86f",
+      "artistId": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Classical"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+          "name": "Epsilon Ensemble"
+        }
+      ],
+      "displayArtist": "Epsilon Ensemble",
+      "albumArtists": [
+        {
+          "id": "r-54c3403a12f001a615ac93c1fc6dcd560a40001b793cb65f54b7ca0c12d7e402",
+          "name": "Epsilon Ensemble"
+        }
+      ],
+      "displayAlbumArtist": "Epsilon Ensemble"
+    },
+    {
+      "id": "fixture-a04-t05",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 05",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 5,
+      "year": 2011,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a04",
+      "size": 7160000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 179,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/05 Neon Harvest 05.opus",
+      "discNumber": 1,
+      "created": "2026-08-17T05:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a12-t03",
+      "parent": "a-c6b4c2e023686c20af1e24c44144a6c4d2595ef4a0b4556bc38455b4526e3235",
+      "isDir": false,
+      "title": "Gamma Rays 03",
+      "album": "Gamma Rays",
+      "artist": "The Gamma Trio",
+      "track": 3,
+      "year": 1972,
+      "genre": "Prog Rock",
+      "coverArt": "cover-fixture-a12",
+      "size": 10760000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 269,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/The Gamma Trio/Gamma Rays/03 Gamma Rays 03.m4a",
+      "discNumber": 1,
+      "created": "2026-07-16T03:00:00.000Z",
+      "albumId": "a-c6b4c2e023686c20af1e24c44144a6c4d2595ef4a0b4556bc38455b4526e3235",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Prog Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-m02-t01",
+      "parent": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "isDir": false,
+      "title": "Collaboration Vol. 2 01",
+      "album": "Collaboration Vol. 2",
+      "artist": "Guest Vic",
+      "track": 1,
+      "year": 2016,
+      "genre": "Jazz",
+      "size": 7080000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 177,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Beta Band/Collaboration Vol. 2/01 Collaboration Vol. 2 01.flac",
+      "discNumber": 1,
+      "created": "2026-05-21T01:00:00.000Z",
+      "albumId": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "artistId": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Jazz"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        },
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ],
+      "displayArtist": "Guest Vic",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a08-t02",
+      "parent": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "isDir": false,
+      "title": "Northern Lines 02",
+      "album": "Northern Lines",
+      "artist": "Beta Band",
+      "track": 2,
+      "year": 1994,
+      "genre": "Soul",
+      "coverArt": "fixture-a08-t02",
+      "size": 8400000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 210,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Beta Band/Northern Lines/02 Northern Lines 02.m4a",
+      "discNumber": 1,
+      "created": "2026-08-01T02:00:00.000Z",
+      "albumId": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Soul"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayArtist": "Beta Band",
+      "albumArtists": [
+        {
+          "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "name": "Beta Band"
+        }
+      ],
+      "displayAlbumArtist": "Beta Band"
+    },
+    {
+      "id": "fixture-a06-t01",
+      "parent": "a-2f43b89dab7a4059dd6f29188e18b26899a23a496694b10cedf3b4ed2effa337",
+      "isDir": false,
+      "title": "Ochre 01",
+      "album": "Ochre",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 2024,
+      "genre": "Ambient",
+      "coverArt": "fixture-a06-t01",
+      "size": 7080000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 177,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Ochre/01 Ochre 01.flac",
+      "discNumber": 1,
+      "created": "2026-08-09T01:00:00.000Z",
+      "albumId": "a-2f43b89dab7a4059dd6f29188e18b26899a23a496694b10cedf3b4ed2effa337",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Ambient"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    }
+  ]
+}

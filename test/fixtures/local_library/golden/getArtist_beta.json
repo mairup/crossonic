@@ -1,0 +1,99 @@
+{
+  "album": [
+    {
+      "id": "a-fc5d32badb72b5d2d26597b9bb0b80a8be7c1e739acd30aa2ed534831687d716",
+      "name": "Amber Rooms",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a10",
+      "songCount": 6,
+      "duration": 1479,
+      "created": "2026-07-24T00:00:00.000Z",
+      "year": 2015,
+      "genre": "Indie Rock",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "name": "Collaboration Vol. 2",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "songCount": 8,
+      "duration": 1612,
+      "created": "2026-05-21T00:00:00.000Z",
+      "year": 2016,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-67b732a1a272b6653ed7b46396057ef970566ace2b582455a9a98f40ef46a1ae",
+      "name": "Glass Corridors",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a09",
+      "songCount": 10,
+      "duration": 2215,
+      "created": "2026-07-28T00:00:00.000Z",
+      "year": 2007,
+      "genre": "Indie Rock",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "name": "Greatest Hits",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a23",
+      "songCount": 5,
+      "duration": 1085,
+      "created": "2026-06-02T00:00:00.000Z",
+      "year": 2012,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "name": "Northern Lines",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "fixture-a08-t01",
+      "songCount": 7,
+      "duration": 1568,
+      "created": "2026-08-01T00:00:00.000Z",
+      "year": 1994,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-b10fb57527866ff3ac585762c62e7ef9ba1099a80055c74fb7392d0601d0d570",
+      "name": "Tide Charts",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "songCount": 5,
+      "duration": 955,
+      "created": "2026-07-20T00:00:00.000Z",
+      "year": 2021,
+      "genre": "Ambient",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "name": "Velvet Hour",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a07",
+      "songCount": 8,
+      "duration": 2106,
+      "created": "2026-08-05T00:00:00.000Z",
+      "starred": "2026-10-29T09:00:00.000Z",
+      "year": 1985,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    }
+  ],
+  "albumCount": 7,
+  "coverArt": "cover-fixture-a10",
+  "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+  "name": "Beta Band",
+  "starred": "2026-10-30T18:00:00.000Z"
+}

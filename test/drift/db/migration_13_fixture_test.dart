@@ -121,7 +121,7 @@ void main() {
     // The first query opens the database and runs the upgrade chain; a
     // throw here would fail the test (no uncaught exceptions).
     final version = await db.customSelect('PRAGMA user_version').get();
-    expect(version.first.data['user_version'], 20);
+    expect(version.first.data['user_version'], 21);
 
     // --- seeded v13 rows survive, through the v20 typed API --------------
     // Typed reads also prove the converter wire format: artists/genres are
@@ -295,7 +295,7 @@ void main() {
     expect(error, isA<DatabaseMigrationError>());
     final migrationError = error! as DatabaseMigrationError;
     expect(migrationError.fromVersion, 99);
-    expect(migrationError.toVersion, 20);
+    expect(migrationError.toVersion, 21);
     expect(migrationError.isDowngrade, isTrue);
     expect(migrationError.cause, isStateError);
     await db.close();
@@ -329,7 +329,7 @@ void main() {
       throwsA(
         isA<DatabaseMigrationError>()
             .having((e) => e.fromVersion, 'fromVersion', 13)
-            .having((e) => e.toVersion, 'toVersion', 20)
+            .having((e) => e.toVersion, 'toVersion', 21)
             .having((e) => e.isDowngrade, 'isDowngrade', isFalse)
             .having(
               (e) => e.cause,

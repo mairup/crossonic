@@ -1,0 +1,82 @@
+{
+  "album": [
+    {
+      "id": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "name": "Collaboration Vol. 2",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "songCount": 8,
+      "duration": 1612,
+      "created": "2026-05-21T00:00:00.000Z",
+      "year": 2016,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+      "name": "Greatest Hits",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a23",
+      "songCount": 5,
+      "duration": 1085,
+      "created": "2026-06-02T00:00:00.000Z",
+      "year": 2012,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+      "name": "Northern Lines",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "fixture-a08-t01",
+      "songCount": 7,
+      "duration": 1568,
+      "created": "2026-08-01T00:00:00.000Z",
+      "year": 1994,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "name": "Velvet Hour",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a07",
+      "songCount": 8,
+      "duration": 2106,
+      "created": "2026-08-05T00:00:00.000Z",
+      "starred": "2026-10-29T09:00:00.000Z",
+      "year": 1985,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    },
+    {
+      "id": "a-6e831fd8cd7168c009aeab315c7e142fcc8d5482491e9447543c2301a7d04786",
+      "name": "Winter Sessions",
+      "artist": "Öresund Kvartett",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "coverArt": "cover-fixture-a21",
+      "songCount": 6,
+      "duration": 1167,
+      "created": "2026-06-10T00:00:00.000Z",
+      "year": 2023,
+      "genre": "Jazz",
+      "displayArtist": "Öresund Kvartett"
+    },
+    {
+      "id": "a-81f5fa43d4ee095a5bd2e1d554f818d4fac786484ab33b801d90addcd2872b0e",
+      "name": "Öresund Lights",
+      "artist": "Öresund Kvartett",
+      "artistId": "r-80521ed2a3c55f6318a19dc9d34d28b3668cbf466ae678106a205fba25d73ed9",
+      "coverArt": "fixture-a20-t01",
+      "songCount": 7,
+      "duration": 1750,
+      "created": "2026-06-14T00:00:00.000Z",
+      "year": 2017,
+      "genre": "Jazz",
+      "displayArtist": "Öresund Kvartett"
+    }
+  ]
+}

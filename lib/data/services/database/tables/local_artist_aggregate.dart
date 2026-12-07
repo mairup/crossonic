@@ -11,8 +11,9 @@ import 'package:drift/drift.dart';
 /// Cached per-artist rollup of the local index, so `getArtists` can be an
 /// ORDER BY over an index instead of a full re-group in Dart on every read.
 ///
-/// Storage only for now: the local scanner / aggregate writer (follow-up
-/// card) keeps these rows in sync; nothing reads them yet.
+/// The read paths (card t_44959eab) serve `ArtistID3Model` from these rows;
+/// `LocalAggregateWriter` keeps them in step with the index, including the
+/// artist's star date.
 @TableIndex(name: 'local_artist_aggregate_sort', columns: {#indexKey, #name})
 class LocalArtistAggregateTable extends Table {
   /// The local artist id (`localArtistId(name)`, `r-<sha256>` scheme).
@@ -31,6 +32,10 @@ class LocalArtistAggregateTable extends Table {
 
   /// Newest `scanned_at` among the artist's indexed songs.
   late final newestAddedAt = dateTime()();
+
+  /// The favorites row's date when the artist is starred, null otherwise —
+  /// the `ArtistID3Model.starred` value the read paths report.
+  late final starredAt = dateTime().nullable()();
 
   @override
   Set<Column<Object>> get primaryKey => {artistId};

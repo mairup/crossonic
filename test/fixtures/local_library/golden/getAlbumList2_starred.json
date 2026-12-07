@@ -1,0 +1,32 @@
+{
+  "album": [
+    {
+      "id": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "name": "First Light",
+      "artist": "Alpha Artist",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "coverArt": "cover-fixture-a01",
+      "songCount": 8,
+      "duration": 1612,
+      "created": "2026-08-29T00:00:00.000Z",
+      "starred": "2026-10-29T09:00:00.000Z",
+      "year": 1991,
+      "genre": "Rock",
+      "displayArtist": "Alpha Artist"
+    },
+    {
+      "id": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "name": "Velvet Hour",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a07",
+      "songCount": 8,
+      "duration": 2106,
+      "created": "2026-08-05T00:00:00.000Z",
+      "starred": "2026-10-29T09:00:00.000Z",
+      "year": 1985,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    }
+  ]
+}

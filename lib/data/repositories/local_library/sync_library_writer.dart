@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crossonic/data/repositories/local_library/local_aggregate_writer.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart'
     show folderCoverIdFor;
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
@@ -407,6 +408,14 @@ class SyncLibraryWriter {
         );
       }
     });
+    // the synced row is indexed metadata, so the album / artist / genre
+    // rollups recompute from it. Best-effort: a rollup hiccup must not fail
+    // the sync — the next changed scan or mutation recomputes them.
+    try {
+      await LocalAggregateWriter(database: _database).rebuild();
+    } catch (e, st) {
+      Log.debug('sync writer: could not rebuild the aggregates', e: e, st: st);
+    }
   }
 
   /// Writes the album directory's single `cover.jpg`, from the server cover of
@@ -735,6 +744,20 @@ class SyncLibraryCleanup {
       if (!legacy && !managedLayoutFile) continue;
       await _folder.delete(file.location);
       deletedFiles++;
+    }
+    // deleted rows change the album / artist / genre rollups, so recompute
+    // them — but only when a row actually went, so a cleanup that removed no
+    // mapping writes nothing. Best-effort like the other rollup hooks.
+    if (deletedRows > 0) {
+      try {
+        await LocalAggregateWriter(database: _database).rebuild();
+      } catch (e, st) {
+        Log.debug(
+          'sync cleanup: could not rebuild the aggregates',
+          e: e,
+          st: st,
+        );
+      }
     }
     final report = SyncCleanupReport(
       deletedFiles: deletedFiles,

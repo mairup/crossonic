@@ -1,0 +1,82 @@
+{
+  "album": [
+    {
+      "id": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "name": "Charity Compilation",
+      "artist": "Various Artists",
+      "artistId": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+      "coverArt": "fixture-m03-t01",
+      "songCount": 16,
+      "duration": 3750,
+      "created": "2026-05-17T00:00:00.000Z",
+      "year": 2018,
+      "genre": "Rock",
+      "displayArtist": "Various Artists"
+    },
+    {
+      "id": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "name": "Collaboration Vol. 1",
+      "artist": "Alpha Artist",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "coverArt": "cover-fixture-m01",
+      "songCount": 8,
+      "duration": 2028,
+      "created": "2026-05-25T00:00:00.000Z",
+      "year": 2008,
+      "genre": "Rock",
+      "displayArtist": "Alpha Artist"
+    },
+    {
+      "id": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "name": "First Light",
+      "artist": "Alpha Artist",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "coverArt": "cover-fixture-a01",
+      "songCount": 8,
+      "duration": 1612,
+      "created": "2026-08-29T00:00:00.000Z",
+      "starred": "2026-10-29T09:00:00.000Z",
+      "year": 1991,
+      "genre": "Rock",
+      "displayArtist": "Alpha Artist"
+    },
+    {
+      "id": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "name": "Greatest Hits",
+      "artist": "Alpha Artist",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "coverArt": "cover-fixture-a22",
+      "songCount": 5,
+      "duration": 1345,
+      "created": "2026-06-06T00:00:00.000Z",
+      "year": 2010,
+      "genre": "Rock",
+      "displayArtist": "Alpha Artist"
+    },
+    {
+      "id": "a-fc9869dd0b63693da7fc93ee22b4aeff51479663139bfae3b45e179be36f42a6",
+      "name": "Second Wave",
+      "artist": "Alpha Artist",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "coverArt": "fixture-a02-t01",
+      "songCount": 6,
+      "duration": 1635,
+      "created": "2026-08-25T00:00:00.000Z",
+      "year": 1997,
+      "genre": "Rock",
+      "displayArtist": "Alpha Artist"
+    },
+    {
+      "id": "a-0e511923de5785c5dc3062a45f66dab636ed64772c5ff3ca19e1f5f7f8baee68",
+      "name": "Singles Collection",
+      "artist": "Alpha Artist",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "songCount": 4,
+      "duration": 1036,
+      "created": "2026-05-29T00:00:00.000Z",
+      "year": 2020,
+      "genre": "Rock",
+      "displayArtist": "Alpha Artist"
+    }
+  ]
+}

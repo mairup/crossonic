@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
+import 'package:crossonic/data/repositories/local_library/local_aggregate_writer.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
@@ -303,6 +304,20 @@ class LocalLibrarySource implements LocalSongSource {
       // cached sections valid
       if (report.indexed + report.updated + report.removed > 0) {
         await _bumpIndexGeneration();
+        // the aggregate rollups follow the same gate: a scan that changed a
+        // row recomputes them from the new index, a skip-only pass writes
+        // nothing. Best-effort like the generation bump — the rebuild is one
+        // transaction, so a failure leaves the previous rollups intact and the
+        // next changed scan or mutation recomputes them.
+        try {
+          await LocalAggregateWriter(database: database).rebuild();
+        } catch (e, st) {
+          Log.debug(
+            'local library source: could not rebuild the aggregates',
+            e: e,
+            st: st,
+          );
+        }
       }
       return report;
     } finally {
@@ -326,6 +341,9 @@ class LocalLibrarySource implements LocalSongSource {
     _resetPersistedState();
     _rows.clear();
     await database.delete(database.localSongsTable).go();
+    // the rollups go with the songs: clearing the folder removes the affected
+    // artist / album / genre aggregate rows, not just the indexed rows
+    await LocalAggregateWriter(database: database).clear();
     final key = _folderKey;
     if (key != null) {
       try {

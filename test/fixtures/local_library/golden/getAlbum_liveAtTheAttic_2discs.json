@@ -1,0 +1,367 @@
+{
+  "artist": "The Gamma Trio",
+  "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+  "coverArt": "cover-fixture-a13",
+  "created": "2026-07-12T00:00:00.000Z",
+  "displayArtist": "The Gamma Trio",
+  "duration": 1820,
+  "genre": "Prog Rock",
+  "id": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+  "name": "Live at the Attic",
+  "song": [
+    {
+      "id": "fixture-a13-t01",
+      "parent": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "isDir": false,
+      "title": "Live at the Attic 01",
+      "album": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "track": 1,
+      "year": 1978,
+      "genre": "Prog Rock",
+      "coverArt": "cover-fixture-a13",
+      "size": 8120000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 203,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/The Gamma Trio/Live at the Attic/01 Live at the Attic 01.opus",
+      "discNumber": 1,
+      "created": "2026-07-12T01:00:00.000Z",
+      "albumId": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Prog Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a13-t02",
+      "parent": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "isDir": false,
+      "title": "Live at the Attic 02",
+      "album": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "track": 2,
+      "year": 1978,
+      "genre": "Live",
+      "coverArt": "cover-fixture-a13",
+      "size": 8400000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 210,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/The Gamma Trio/Live at the Attic/02 Live at the Attic 02.m4a",
+      "discNumber": 1,
+      "created": "2026-07-12T02:00:00.000Z",
+      "albumId": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Live"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a13-t03",
+      "parent": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "isDir": false,
+      "title": "Live at the Attic 03",
+      "album": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "track": 3,
+      "year": 1978,
+      "genre": "Prog Rock",
+      "coverArt": "cover-fixture-a13",
+      "size": 8680000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 217,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/The Gamma Trio/Live at the Attic/03 Live at the Attic 03.mp3",
+      "discNumber": 1,
+      "created": "2026-07-12T03:00:00.000Z",
+      "albumId": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Prog Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a13-t04",
+      "parent": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "isDir": false,
+      "title": "Live at the Attic 04",
+      "album": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "track": 4,
+      "year": 1978,
+      "genre": "Live",
+      "coverArt": "cover-fixture-a13",
+      "size": 8960000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 224,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/The Gamma Trio/Live at the Attic/04 Live at the Attic 04.flac",
+      "discNumber": 1,
+      "created": "2026-07-12T04:00:00.000Z",
+      "albumId": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Live"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a13-t05",
+      "parent": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "isDir": false,
+      "title": "Live at the Attic 05",
+      "album": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "track": 5,
+      "year": 1978,
+      "genre": "Prog Rock",
+      "coverArt": "cover-fixture-a13",
+      "size": 9240000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 231,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/The Gamma Trio/Live at the Attic/05 Live at the Attic 05.ogg",
+      "discNumber": 2,
+      "created": "2026-07-12T05:00:00.000Z",
+      "albumId": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Prog Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a13-t06",
+      "parent": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "isDir": false,
+      "title": "Live at the Attic 06",
+      "album": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "track": 6,
+      "year": 1978,
+      "genre": "Live",
+      "coverArt": "cover-fixture-a13",
+      "size": 9520000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 238,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/The Gamma Trio/Live at the Attic/06 Live at the Attic 06.opus",
+      "discNumber": 2,
+      "created": "2026-07-12T06:00:00.000Z",
+      "albumId": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Live"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a13-t07",
+      "parent": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "isDir": false,
+      "title": "Live at the Attic 07",
+      "album": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "track": 7,
+      "year": 1978,
+      "genre": "Prog Rock",
+      "coverArt": "cover-fixture-a13",
+      "size": 9800000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 245,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/The Gamma Trio/Live at the Attic/07 Live at the Attic 07.m4a",
+      "discNumber": 2,
+      "created": "2026-07-12T07:00:00.000Z",
+      "albumId": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Prog Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    },
+    {
+      "id": "fixture-a13-t08",
+      "parent": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "isDir": false,
+      "title": "Live at the Attic 08",
+      "album": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "track": 8,
+      "year": 1978,
+      "genre": "Live",
+      "coverArt": "cover-fixture-a13",
+      "size": 10080000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 252,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/The Gamma Trio/Live at the Attic/08 Live at the Attic 08.mp3",
+      "discNumber": 2,
+      "created": "2026-07-12T08:00:00.000Z",
+      "albumId": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Live"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayArtist": "The Gamma Trio",
+      "albumArtists": [
+        {
+          "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+          "name": "The Gamma Trio"
+        }
+      ],
+      "displayAlbumArtist": "The Gamma Trio"
+    }
+  ],
+  "songCount": 8,
+  "year": 1978
+}

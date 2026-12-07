@@ -14,6 +14,11 @@ import 'package:drift/drift.dart';
 @TableIndex(name: 'local_songs_artist', columns: {#artist})
 @TableIndex(name: 'local_songs_server_song', columns: {#serverSongId}, unique: true)
 @TableIndex(name: 'local_songs_match_key', columns: {#matchKey})
+// Annotation-only index (no schema bump — S1 owns schema 20): an index on
+// `local_songs.genre` for genre-scoped queries. Fresh databases create it with
+// the table; databases already on schema 20 pick it up at the next schema bump,
+// when it lands in a migration step like any other index.
+@TableIndex(name: 'local_songs_genre', columns: {#genre})
 class LocalSongsTable extends Table {
   late final uuid = text()();
   late final contentUri = text().nullable()();

@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/local_library/local_aggregate_writer.dart';
 import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
@@ -67,6 +68,116 @@ class LocalSubsonicService extends SubsonicService {
 
   late final KeyValueRepository _keyValues =
       keyValue ?? KeyValueRepository(database: database);
+
+  /// Keeps the S1 aggregate rollups in step with the index and the favorites
+  /// table: a star flips `local_album_aggregate.starred`/`starredAt` (and
+  /// `local_artist_aggregate.starredAt`), and every structural mutation
+  /// rebuilds the rollups (see [LocalAggregateWriter]). The read paths below
+  /// serve from these rollups instead of re-grouping `local_songs` per call.
+  late final LocalAggregateWriter _aggregates = LocalAggregateWriter(
+    database: database,
+  );
+
+  /// The rollups are rebuilt once per service instance when the version
+  /// marker is missing or stale — a database upgraded onto the aggregate
+  /// columns, or one whose rollups predate them. Scan and mutation paths keep
+  /// them current afterwards, so an upgrade never serves empty or NULL
+  /// rollups and a fresh install pays for exactly one rebuild.
+  Future<void>? _aggregatesBootstrap;
+
+  Future<void> _ensureAggregates() =>
+      _aggregatesBootstrap ??= _bootstrapAggregates();
+
+  Future<void> _bootstrapAggregates() async {
+    final version = await _keyValues.loadString(
+      LocalAggregateWriter.aggregatesVersionKey,
+    );
+    if (version != database.schemaVersion.toString()) {
+      await _aggregates.rebuild();
+    }
+  }
+
+  /// The `AlbumID3Model` the read paths report, built from an aggregate row:
+  /// every field the Dart regrouping used to compute per call — the summed
+  /// per-track rounded duration, the oldest scannedAt, the top genre, the
+  /// star date, the artist sort key — is a column here. [song] carries the
+  /// album's tracks for the album-detail path; the list paths leave it null.
+  AlbumID3Model _albumModelFromAggregate(
+    LocalAlbumAggregateTableData row, {
+    List<ChildModel>? song,
+  }) {
+    final albumArtist = row.albumArtistName;
+    return AlbumID3Model(
+      id: row.albumId,
+      name: row.name,
+      version: null,
+      artist: albumArtist.isEmpty ? null : albumArtist,
+      artistId: row.albumArtistId,
+      coverArt: row.coverId,
+      songCount: row.songCount,
+      duration: row.durationSeconds ?? 0,
+      playCount: null,
+      created: row.oldestAddedAt ?? row.newestAddedAt,
+      starred: row.starredAt,
+      year: row.year,
+      genre: row.topGenre,
+      played: null,
+      userRating: null,
+      averageRating: null,
+      recordLabels: null,
+      musicBrainzId: null,
+      releaseMbid: null,
+      genres: null,
+      artists: null,
+      displayArtist: albumArtist.isEmpty ? null : albumArtist,
+      releaseTypes: null,
+      moods: null,
+      sortName: null,
+      originalReleaseDate: null,
+      releaseDate: null,
+      isCompilation: null,
+      explicitStatus: null,
+      discTitles: null,
+      song: song,
+    );
+  }
+
+  /// The `ArtistID3Model` for an aggregate artist row and its owned albums
+  /// (already sorted by name). The artist cover is the first owned album's
+  /// cover, matching the album list the artist page shows.
+  ArtistID3Model _artistModelFromAggregate(
+    LocalArtistAggregateTableData artist,
+    List<AlbumID3Model> ownedAlbums,
+  ) {
+    return ArtistID3Model(
+      id: artist.artistId,
+      name: artist.name,
+      coverArt: ownedAlbums.isEmpty ? null : ownedAlbums.first.coverArt,
+      artistImageUrl: null,
+      albumCount: ownedAlbums.length,
+      starred: artist.starredAt,
+      musicBrainzId: null,
+      sortName: null,
+      roles: null,
+      userRating: null,
+      averageRating: null,
+      album: ownedAlbums,
+    );
+  }
+
+  /// Orders an artist's owned albums the way the old per-call regrouping did:
+  /// by lowercased album name, then the raw name, then the album id as a
+  /// deterministic tie-break.
+  int _compareOwnedAlbums(
+    LocalAlbumAggregateTableData a,
+    LocalAlbumAggregateTableData b,
+  ) {
+    final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    if (byName != 0) return byName;
+    final raw = a.name.compareTo(b.name);
+    if (raw != 0) return raw;
+    return a.albumId.compareTo(b.albumId);
+  }
 
   String _localScopedId(String id) => "local:${scopeRawId(id)}";
 
@@ -199,17 +310,25 @@ class LocalSubsonicService extends SubsonicService {
   }
 
   Future<ScanStatusModel> _scanStatus({bool? fullScan}) async {
-    final rows = await _indexedRows();
-    DateTime? lastScan;
-    for (final row in rows) {
-      if (lastScan == null || row.scannedAt.isAfter(lastScan)) {
-        lastScan = row.scannedAt;
-      }
-    }
+    final songsTable = database.localSongsTable;
+    // The scan status is an aggregate — a COUNT and the newest scanned_at —
+    // answered by queries, never a full-table load.
+    final countRow = await database
+        .customSelect(
+          'SELECT COUNT(*) AS song_count FROM local_songs WHERE state = ?',
+          variables: [Variable.withString('indexed')],
+          readsFrom: {songsTable},
+        )
+        .getSingle();
+    final lastRow = await (database.select(songsTable)
+          ..where((t) => t.state.equals("indexed"))
+          ..orderBy([(t) => OrderingTerm.desc(t.scannedAt)])
+          ..limit(1))
+        .getSingleOrNull();
     return ScanStatusModel(
       scanning: library.scanning,
-      count: rows.length,
-      lastScan: lastScan,
+      count: countRow.read<int>('song_count'),
+      lastScan: lastRow?.scannedAt,
       startTime: library.scanning ? library.scanStart : null,
       fullScan: fullScan,
       scanType: "local",
@@ -375,69 +494,6 @@ class LocalSubsonicService extends SubsonicService {
     Map<String, DateTime> starredSongs = const {},
   }) => [for (final row in rows) _child(row, starred: starredSongs[row.uuid])];
 
-  Map<String, List<LocalSongsTableData>> _albumRows(
-    Iterable<LocalSongsTableData> rows,
-  ) {
-    final groups = <String, List<LocalSongsTableData>>{};
-    for (final row in rows) {
-      final album = row.album;
-      if (album == null) continue;
-      final id = localAlbumId(album, _albumArtistOf(row));
-      groups.putIfAbsent(id, () => []).add(row);
-    }
-    return groups;
-  }
-
-  Map<String, List<MapEntry<String, List<LocalSongsTableData>>>>
-  _albumsByArtistId(Map<String, List<LocalSongsTableData>> albums) {
-    final grouped =
-        <String, List<MapEntry<String, List<LocalSongsTableData>>>>{};
-    for (final entry in albums.entries) {
-      final albumArtist = _albumArtistOf(entry.value.first);
-      if (albumArtist.isEmpty) continue;
-      grouped.putIfAbsent(localArtistId(albumArtist), () => []).add(entry);
-    }
-    return grouped;
-  }
-
-  String? _coverSource(Iterable<LocalSongsTableData> rows) {
-    String? fallback;
-    for (final row in rows) {
-      if (!row.hasCover) continue;
-      if (row.coverId != null) return row.coverId;
-      fallback ??= row.uuid;
-    }
-    return fallback;
-  }
-
-  int? _albumYear(Iterable<LocalSongsTableData> rows) {
-    int? year;
-    for (final row in rows) {
-      final value = row.year;
-      if (value == null || value <= 0) continue;
-      if (year == null || value < year) year = value;
-    }
-    return year;
-  }
-
-  String? _mostCommonGenre(Iterable<LocalSongsTableData> rows) {
-    final counts = <String, int>{};
-    for (final row in rows) {
-      final genre = row.genre;
-      if (genre == null || genre.isEmpty) continue;
-      counts.update(genre, (value) => value + 1, ifAbsent: () => 1);
-    }
-    String? best;
-    var bestCount = 0;
-    for (final entry in counts.entries) {
-      if (entry.value > bestCount) {
-        best = entry.key;
-        bestCount = entry.value;
-      }
-    }
-    return best;
-  }
-
   int _compareNullable<T extends Comparable<Object>>(
     T? a,
     T? b, {
@@ -456,129 +512,6 @@ class LocalSubsonicService extends SubsonicService {
     final track = _compareNullable(a.trackNumber, b.trackNumber);
     if (track != 0) return track;
     return (a.title ?? "").compareTo(b.title ?? "");
-  }
-
-  AlbumID3Model _albumModel(
-    List<LocalSongsTableData> rows,
-    String? coverSource,
-    DateTime? starredDate, {
-    bool withSongs = true,
-    Map<String, DateTime> starredSongs = const {},
-  }) {
-    final first = rows.first;
-    final album = first.album ?? "";
-    final albumArtist = _albumArtistOf(first);
-    final albumId = localAlbumId(album, albumArtist);
-    final songs = _children(
-      rows.toList()..sort(_compareTracks),
-      starredSongs: starredSongs,
-    );
-    final duration = songs.fold<int>(
-      0,
-      (sum, song) => sum + (song.duration ?? 0),
-    );
-    final created = rows
-        .map((row) => row.scannedAt)
-        .reduce((a, b) => a.isBefore(b) ? a : b);
-    return AlbumID3Model(
-      id: albumId,
-      name: album,
-      version: null,
-      artist: albumArtist.isEmpty ? null : albumArtist,
-      artistId: albumArtist.isEmpty ? null : localArtistId(albumArtist),
-      coverArt: coverSource,
-      songCount: rows.length,
-      duration: duration,
-      playCount: null,
-      created: created,
-      starred: starredDate,
-      year: _albumYear(rows),
-      genre: _mostCommonGenre(rows),
-      played: null,
-      userRating: null,
-      averageRating: null,
-      recordLabels: null,
-      musicBrainzId: null,
-      releaseMbid: null,
-      genres: null,
-      artists: null,
-      displayArtist: albumArtist.isEmpty ? null : albumArtist,
-      releaseTypes: null,
-      moods: null,
-      sortName: null,
-      originalReleaseDate: null,
-      releaseDate: null,
-      isCompilation: null,
-      explicitStatus: null,
-      discTitles: null,
-      song: withSongs ? songs : null,
-    );
-  }
-
-  Map<String, String> _artistNamesById(
-    Iterable<LocalSongsTableData> rows, {
-    bool onlyAlbumArtists = false,
-  }) {
-    final byId = <String, String>{};
-    void add(String? name) {
-      if (name == null || name.isEmpty) return;
-      byId.putIfAbsent(localArtistId(name), () => name);
-    }
-
-    for (final row in rows) {
-      if (onlyAlbumArtists) {
-        add(row.albumArtist);
-      } else {
-        add(row.artist);
-        for (final name in row.artists) {
-          add(name);
-        }
-        add(row.albumArtist);
-      }
-    }
-    return byId;
-  }
-
-  ArtistID3Model _artistModel(
-    String id,
-    String name,
-    List<MapEntry<String, List<LocalSongsTableData>>> ownedEntries,
-    Map<String, DateTime> starredAlbums,
-    DateTime? starred,
-  ) {
-    final owned = ownedEntries.toList()
-      ..sort(
-        (a, b) => (a.value.first.album ?? "").toLowerCase().compareTo(
-          (b.value.first.album ?? "").toLowerCase(),
-        ),
-      );
-    final artistAlbums = owned
-        .map(
-          (entry) => _albumModel(
-            entry.value,
-            _coverSource(entry.value),
-            starredAlbums[entry.key],
-            withSongs: false,
-          ),
-        )
-        .toList();
-    // the artist cover is the cover of the artist's first album by name: it
-    // matches the album list the artist page shows and is stable across rescans
-    final cover = owned.isEmpty ? null : _coverSource(owned.first.value);
-    return ArtistID3Model(
-      id: id,
-      name: name,
-      coverArt: cover,
-      artistImageUrl: null,
-      albumCount: artistAlbums.length,
-      starred: starred,
-      musicBrainzId: null,
-      sortName: null,
-      roles: null,
-      userRating: null,
-      averageRating: null,
-      album: artistAlbums,
-    );
   }
 
   Future<Map<String, DateTime>> _favoritesOfType(String type) async {
@@ -854,8 +787,6 @@ class LocalSubsonicService extends SubsonicService {
     return items.sublist(safeOffset, end > items.length ? items.length : end);
   }
 
-  String _normalizedAlbumName(String name) => normalize(name);
-
   @override
   Future<Result<SongsModel>> getSongs(
     Connection con, {
@@ -972,20 +903,38 @@ class LocalSubsonicService extends SubsonicService {
     int? offset,
     List<int> musicFolderIds = const [],
   }) async {
-    final rows = await _indexedRows();
+    await _ensureAggregates();
     final starredSongs = await _favoritesOfType("song");
     final target = normalize(genre);
-    final filtered =
-        rows
-            .where(
-              (row) => row.genre != null && normalize(row.genre!) == target,
-            )
-            .toList()
-          ..sort((a, b) => _compareNames(a.title ?? "", b.title ?? ""));
-    final songs = _children(filtered, starredSongs: starredSongs);
-    return Result.ok(
-      SongsModel(song: _page(songs, count ?? 10, offset ?? 0).toList()),
-    );
+    // Resolve the genre to the exact genre values it matches (trim/case-
+    // insensitive, Unicode-aware) through the small genre rollup, then page
+    // the indexed genre column with a parameterised IN — never the whole
+    // table.
+    final genreRows = await database.select(
+      database.localGenreAggregateTable,
+    ).get();
+    final matches = genreRows
+        .map((row) => row.genre)
+        .where((value) => normalize(value) == target)
+        .toSet();
+    if (matches.isEmpty) {
+      return Result.ok(SongsModel(song: const []));
+    }
+    final rawCount = count ?? 10;
+    final rawOffset = offset ?? 0;
+    final rows = await (database.select(
+      database.localSongsTable,
+    )
+          ..where((t) => t.state.equals("indexed") & t.genre.isIn(matches))
+          ..orderBy([
+            (t) => OrderingTerm.asc(const CustomExpression('lower(title)')),
+            (t) => OrderingTerm.asc(t.title),
+            (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+          ])
+          ..limit(rawCount < 0 ? 0 : rawCount, offset: rawOffset < 0 ? 0 : rawOffset))
+        .get();
+    final songs = _children(rows, starredSongs: starredSongs);
+    return Result.ok(SongsModel(song: songs));
   }
 
   @override
@@ -994,16 +943,41 @@ class LocalSubsonicService extends SubsonicService {
     String artist,
     String title,
   ) async {
-    final targetArtist = normalize(artist);
-    final targetTitle = normalize(title);
-    LocalSongsTableData? row;
-    for (final candidate in await _indexedRows()) {
-      if (normalize(candidate.artist ?? "") == targetArtist &&
-          normalize(candidate.title ?? "") == targetTitle) {
-        row = candidate;
-        break;
-      }
+    // The old code scanned every indexed row for the first artist+title match;
+    // a targeted query finds it. lower(trim(COALESCE(col, ''))) reproduces the
+    // old normalize(value) for the ASCII names lyrics are looked up by, and
+    // ORDER BY rowid keeps the old first-match semantics.
+    final songsTable = database.localSongsTable;
+    final matches =
+        await database
+            .customSelect(
+              "SELECT uuid FROM local_songs WHERE state = ?"
+              " AND lower(trim(COALESCE(artist, ''))) = lower(trim(?))"
+              " AND lower(trim(COALESCE(title, ''))) = lower(trim(?))"
+              " ORDER BY rowid LIMIT 1",
+              variables: [
+                Variable.withString("indexed"),
+                Variable.withString(artist),
+                Variable.withString(title),
+              ],
+              readsFrom: {songsTable},
+            )
+            .get();
+    if (matches.isEmpty) {
+      return Result.error(
+        SubsonicException(
+          SubsonicErrorCode.notFound,
+          "No lyrics for $artist - $title",
+        ),
+      );
     }
+    final row = await (database.select(songsTable)
+          ..where(
+            (t) =>
+                t.uuid.equals(matches.first.read<String>('uuid')) &
+                t.state.equals("indexed"),
+          ))
+        .getSingleOrNull();
     if (row == null) {
       return Result.error(
         SubsonicException(
@@ -1056,30 +1030,24 @@ class LocalSubsonicService extends SubsonicService {
     Connection con, {
     List<int> musicFolderIds = const [],
   }) async {
-    final rows = await _indexedRows();
-    final songCounts = <String, int>{};
-    final albumKeys = <String, Set<String>>{};
-    for (final row in rows) {
-      final genre = row.genre;
-      if (genre == null || genre.isEmpty) continue;
-      songCounts.update(genre, (value) => value + 1, ifAbsent: () => 1);
-      final album = row.album;
-      if (album != null) {
-        albumKeys
-            .putIfAbsent(genre, () => <String>{})
-            .add(localAlbumId(album, _albumArtistOf(row)));
-      }
-    }
-    final genres = songCounts.keys.toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    await _ensureAggregates();
+    // The genre rollup already carries the per-genre song/album counts the
+    // old per-call regrouping computed from the whole index; only the
+    // lowercased display order is applied here (genres are unique).
+    final rows = await database.select(
+      database.localGenreAggregateTable,
+    ).get();
+    rows.sort(
+      (a, b) => a.genre.toLowerCase().compareTo(b.genre.toLowerCase()),
+    );
     return Result.ok(
       GenresModel(
         genre: [
-          for (final genre in genres)
+          for (final row in rows)
             GenreModel(
-              value: genre,
-              albumCount: albumKeys[genre]?.length ?? 0,
-              songCount: songCounts[genre]!,
+              value: row.genre,
+              albumCount: row.albumCount,
+              songCount: row.songCount,
             ),
         ],
       ),
@@ -1178,23 +1146,35 @@ class LocalSubsonicService extends SubsonicService {
     Connection con, {
     List<int> musicFolderIds = const [],
   }) async {
-    final rows = await _indexedRows();
-    final albums = _albumRows(rows);
-    final albumsByArtist = _albumsByArtistId(albums);
-    final starredAlbums = await _favoritesOfType("album");
-    final starredArtists = await _favoritesOfType("artist");
-    final artists = _artistNamesById(rows).entries.toList()
-      ..sort((a, b) => _compareNames(a.value, b.value));
+    await _ensureAggregates();
+    // The rollups replace the per-call regrouping: every credited artist and
+    // every album already has a row, so this reads the two aggregate tables
+    // instead of re-deriving them from the whole song index.
+    final artistRows = await database.select(
+      database.localArtistAggregateTable,
+    ).get();
+    final albumRows = await database.select(
+      database.localAlbumAggregateTable,
+    ).get();
+    final albumsByArtist = <String, List<LocalAlbumAggregateTableData>>{};
+    for (final row in albumRows) {
+      final artistId = row.albumArtistId;
+      if (artistId == null) continue;
+      albumsByArtist.putIfAbsent(artistId, () => []).add(row);
+    }
+    final artists = artistRows.toList()
+      ..sort((a, b) => _compareNames(a.name, b.name));
     final groups = <String, List<ArtistID3Model>>{};
-    for (final entry in artists) {
-      final model = _artistModel(
-        entry.key,
-        entry.value,
-        albumsByArtist[entry.key] ?? const [],
-        starredAlbums,
-        starredArtists[entry.key],
+    for (final artist in artists) {
+      final owned =
+          albumsByArtist[artist.artistId] ??
+          const <LocalAlbumAggregateTableData>[];
+      final ownedSorted = owned.toList()..sort(_compareOwnedAlbums);
+      final model = _artistModelFromAggregate(
+        artist,
+        ownedSorted.map(_albumModelFromAggregate).toList(),
       );
-      groups.putIfAbsent(_indexKey(entry.value), () => []).add(model);
+      groups.putIfAbsent(_indexKey(artist.name), () => []).add(model);
     }
     final keys = groups.keys.toList()..sort(_compareIndexKeys);
     return Result.ok(
@@ -1220,74 +1200,123 @@ class LocalSubsonicService extends SubsonicService {
     bool? onlyAlbumArtists,
     List<int> musicFolderIds = const [],
   }) async {
-    final rows = await _indexedRows();
-    final groups = _albumRows(rows);
-    final albumsByArtist = _albumsByArtistId(groups);
+    await _ensureAggregates();
     final starredSongs = await _favoritesOfType("song");
-    final starredAlbums = await _favoritesOfType("album");
-    final starredArtists = await _favoritesOfType("artist");
     final target = normalize(query);
 
-    bool matches(String? value) =>
-        target.isEmpty || (value != null && normalize(value).contains(target));
+    // Albums: one filtered + paged query over the rollup. The normalised name
+    // is Unicode-aware, so the substring test matches the old
+    // normalize(album).contains(target); an empty query matches everything.
+    final albumTable = database.localAlbumAggregateTable;
+    final albumQuery = database.select(albumTable);
+    if (target.isNotEmpty) {
+      albumQuery.where((t) => t.normalisedName.contains(target));
+    }
+    albumQuery.orderBy([
+      (t) => OrderingTerm.asc(t.normalisedName),
+      (t) => OrderingTerm.asc(t.name),
+      (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+    ]);
+    albumQuery.limit(albumCount ?? 20, offset: albumOffset ?? 0);
+    final albums =
+        (await albumQuery.get()).map(_albumModelFromAggregate).toList();
 
-    final filteredSongs =
-        rows
-            .where(
-              (row) =>
-                  matches(row.title) ||
-                  matches(row.artist) ||
-                  matches(row.album),
-            )
-            .toList()
-          ..sort((a, b) => _compareNames(a.title ?? "", b.title ?? ""));
-    final songs = _children(filteredSongs, starredSongs: starredSongs);
-
-    final filteredAlbums =
-        groups.entries
-            .where((entry) => matches(entry.value.first.album))
-            .toList()
-          ..sort(
-            (a, b) => _compareNames(
-              a.value.first.album ?? "",
-              b.value.first.album ?? "",
-            ),
-          );
-    final albums = filteredAlbums
-        .map(
-          (entry) => _albumModel(
-            entry.value,
-            _coverSource(entry.value),
-            starredAlbums[entry.key],
-            withSongs: false,
-          ),
-        )
-        .toList();
-
-    final artistsById = _artistNamesById(
-      rows,
-      onlyAlbumArtists: onlyAlbumArtists == true,
-    );
-    final filteredArtists =
-        artistsById.entries.where((entry) => matches(entry.value)).toList()
-          ..sort((a, b) => _compareNames(a.value, b.value));
+    // Artists: one filtered + paged query over the rollup. onlyAlbumArtists
+    // keeps artists that own at least one album (the old code's album-artist
+    // restriction), reproduced as album_count > 0.
+    final artistTable = database.localArtistAggregateTable;
+    final artistQuery = database.select(artistTable);
+    if (onlyAlbumArtists == true) {
+      artistQuery.where((t) => t.albumCount.isBiggerThanValue(0));
+    }
+    if (target.isNotEmpty) {
+      artistQuery.where((t) => t.name.contains(target));
+    }
+    artistQuery.orderBy([
+      (t) => OrderingTerm.asc(t.name),
+      (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+    ]);
+    artistQuery.limit(artistCount ?? 20, offset: artistOffset ?? 0);
+    final artistRows = await artistQuery.get();
+    final albumsByArtist = <String, List<LocalAlbumAggregateTableData>>{};
+    if (artistRows.isNotEmpty) {
+      final ownedRows =
+          await (database.select(database.localAlbumAggregateTable)
+                ..where((t) => t.albumArtistId.isIn(
+                      artistRows.map((row) => row.artistId).toList(),
+                    ))
+                ..orderBy([
+                  (t) => OrderingTerm.asc(t.normalisedName),
+                  (t) => OrderingTerm.asc(t.name),
+                  (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+                ]))
+              .get();
+      for (final row in ownedRows) {
+        final artistId = row.albumArtistId;
+        if (artistId == null) continue;
+        albumsByArtist.putIfAbsent(artistId, () => []).add(row);
+      }
+    }
     final artists = [
-      for (final entry in filteredArtists)
-        _artistModel(
-          entry.key,
-          entry.value,
-          albumsByArtist[entry.key] ?? const [],
-          starredAlbums,
-          starredArtists[entry.key],
+      for (final artist in artistRows)
+        _artistModelFromAggregate(
+          artist,
+          (albumsByArtist[artist.artistId] ?? const [])
+              .map(_albumModelFromAggregate)
+              .toList(),
         ),
     ];
 
+    // Songs: title/artist/album are nullable, which drift's typed string
+    // operators don't cover, so filter + sort + page run as one parameterised
+    // query returning just the page's ids. instr(lower(trim(col)), ?) > 0
+    // reproduces the old normalize(value).contains(target) substring test.
+    final songsTable = database.localSongsTable;
+    final songWhere = target.isEmpty
+        ? 'state = ?'
+        : 'state = ? AND (instr(lower(trim(title)), ?) > 0'
+              ' OR instr(lower(trim(artist)), ?) > 0'
+              ' OR instr(lower(trim(album)), ?) > 0)';
+    final songVariables = <Variable>[
+      Variable.withString("indexed"),
+      if (target.isNotEmpty) ...[
+        Variable.withString(target),
+        Variable.withString(target),
+        Variable.withString(target),
+      ],
+      Variable.withInt(songCount ?? 20),
+      Variable.withInt(songOffset ?? 0),
+    ];
+    final songUuids =
+        await database
+            .customSelect(
+              'SELECT uuid FROM local_songs WHERE $songWhere'
+              ' ORDER BY lower(trim(title)), title, rowid'
+              ' LIMIT ? OFFSET ?',
+              variables: songVariables,
+              readsFrom: {songsTable},
+            )
+            .get()
+            .then((rows) => rows.map((row) => row.read<String>('uuid')).toList());
+    final songs = <ChildModel>[];
+    if (songUuids.isNotEmpty) {
+      final rows =
+          await (database.select(songsTable)
+                ..where(
+                  (t) => t.state.equals("indexed") & t.uuid.isIn(songUuids),
+                ))
+              .get();
+      final byUuid = {for (final row in rows) row.uuid: row};
+      songs.addAll(
+        _children(
+          [for (final uuid in songUuids) byUuid[uuid]!],
+          starredSongs: starredSongs,
+        ),
+      );
+    }
+
     return Result.ok(
-      SearchResult3Model(
-        song: _page(songs, songCount ?? 20, songOffset ?? 0),
-        album: _page(albums, albumCount ?? 20, albumOffset ?? 0),
-        artist: _page(artists, artistCount ?? 20, artistOffset ?? 0),
-      ),
+      SearchResult3Model(song: songs, album: albums, artist: artists),
     );
   }
 
@@ -1303,118 +1332,133 @@ class LocalSubsonicService extends SubsonicService {
     String? seed,
     List<int> musicFolderIds = const [],
   }) async {
-    final rows = await _indexedRows();
-    final groups = _albumRows(rows);
-    final starredAlbums = await _favoritesOfType("album");
+    await _ensureAggregates();
+    // Paging clamps mirror the old `_page`: a negative size is an empty page,
+    // a negative offset starts at the first row.
+    final rawSize = size ?? 10;
+    final rawOffset = offset ?? 0;
+    final pageSize = rawSize < 0 ? 0 : rawSize;
+    final pageOffset = rawOffset < 0 ? 0 : rawOffset;
     final seedValue = seed ?? "crossonic";
 
-    DateTime scannedAt(List<LocalSongsTableData> albumRows) => albumRows
-        .map((row) => row.scannedAt)
-        .reduce((a, b) => a.isAfter(b) ? a : b);
+    // The seeded draws hash a caller-supplied seed into the order, which no
+    // index can serve: they read the rollup, draw the page in Dart, and map
+    // it — the same deterministic draw the per-call regrouping produced.
+    if (type == AlbumListType.frequent || type == AlbumListType.random) {
+      final rows = await database.select(
+        database.localAlbumAggregateTable,
+      ).get();
+      rows.sort(
+        (a, b) => _seededKey(seedValue, a.albumId).compareTo(
+          _seededKey(seedValue, b.albumId),
+        ),
+      );
+      final paged = _page(rows, rawSize, rawOffset);
+      return Result.ok(
+        AlbumList2Model(album: paged.map(_albumModelFromAggregate).toList()),
+      );
+    }
 
-    final byYearDesc = fromYear != null && toYear != null && fromYear > toYear;
-    final minYear = fromYear != null && toYear != null
-        ? (fromYear < toYear ? fromYear : toYear)
-        : fromYear;
-    final maxYear = fromYear != null && toYear != null
-        ? (fromYear > toYear ? fromYear : toYear)
-        : toYear;
-
-    var entries = groups.entries.toList();
-
+    // Every other sort is a single ORDER BY + LIMIT/OFFSET query against the
+    // album rollup. The normalised columns carry the Unicode-aware sort keys
+    // the Dart comparator used; `rowid` is the deterministic tie-break that
+    // preserves the old insertion order for equal keys.
+    final query = database.select(database.localAlbumAggregateTable);
     switch (type) {
       case AlbumListType.byYear:
-        entries = entries.where((entry) {
-          final year = _albumYear(entry.value);
-          if (year == null) return false;
-          if (minYear != null && year < minYear) return false;
-          if (maxYear != null && year > maxYear) return false;
-          return true;
-        }).toList();
-        break;
+        final byYearDesc =
+            fromYear != null && toYear != null && fromYear > toYear;
+        final minYear = fromYear != null && toYear != null
+            ? (fromYear < toYear ? fromYear : toYear)
+            : fromYear;
+        final maxYear = fromYear != null && toYear != null
+            ? (fromYear > toYear ? fromYear : toYear)
+            : toYear;
+        query.where((t) => t.year.isNotNull());
+        if (minYear != null) {
+          query.where((t) => t.year.isBiggerOrEqualValue(minYear));
+        }
+        if (maxYear != null) {
+          query.where((t) => t.year.isSmallerOrEqualValue(maxYear));
+        }
+        query.orderBy([
+          if (byYearDesc)
+            (t) => OrderingTerm.desc(t.year, nulls: NullsOrder.last)
+          else
+            (t) => OrderingTerm.asc(t.year, nulls: NullsOrder.last),
+          (t) => OrderingTerm.asc(t.normalisedName),
+          (t) => OrderingTerm.asc(t.name),
+          (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+        ]);
       case AlbumListType.byGenre:
-        final target = genre == null ? null : normalize(genre);
-        entries = entries.where((entry) {
-          if (target == null) return true;
-          final value = _mostCommonGenre(entry.value);
-          return value != null && normalize(value) == target;
-        }).toList();
-        break;
+        if (genre != null) {
+          // Resolve the query genre to the exact top_genre values it matches
+          // (trim/case-insensitive, Unicode-aware) through the small genre
+          // rollup, then match them with a parameterised IN.
+          final target = normalize(genre);
+          final genreRows = await database.select(
+            database.localGenreAggregateTable,
+          ).get();
+          final matches = genreRows
+              .map((row) => row.genre)
+              .where((value) => normalize(value) == target)
+              .toSet();
+          if (matches.isEmpty) {
+            return Result.ok(AlbumList2Model(album: const []));
+          }
+          query.where((t) => t.topGenre.isIn(matches));
+        }
+        query.orderBy([
+          (t) => OrderingTerm.asc(t.normalisedName),
+          (t) => OrderingTerm.asc(t.name),
+          (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+        ]);
       case AlbumListType.starred:
-        entries = entries
-            .where((entry) => starredAlbums.containsKey(entry.key))
-            .toList();
-        break;
+        query.where((t) => t.starred.equals(true));
+        query.orderBy([
+          (t) => OrderingTerm.desc(t.starredAt, nulls: NullsOrder.last),
+          (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+        ]);
       case AlbumListType.alphabeticalByName:
+        query.orderBy([
+          (t) => OrderingTerm.asc(t.normalisedName),
+          (t) => OrderingTerm.asc(t.name),
+          (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+        ]);
       case AlbumListType.alphabeticalByArtist:
+        query.orderBy([
+          (t) => OrderingTerm.asc(
+            t.normalisedAlbumArtist,
+            nulls: NullsOrder.first,
+          ),
+          (t) => OrderingTerm.asc(t.albumArtistName),
+          (t) => OrderingTerm.asc(t.normalisedName),
+          (t) => OrderingTerm.asc(t.name),
+          (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+        ]);
       case AlbumListType.newest:
       case AlbumListType.recent:
+        query.orderBy([
+          (t) => OrderingTerm.desc(t.newestAddedAt),
+          (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+        ]);
       case AlbumListType.highest:
+        query.orderBy([
+          (t) => OrderingTerm.desc(t.year, nulls: NullsOrder.last),
+          (t) => OrderingTerm.asc(t.normalisedName),
+          (t) => OrderingTerm.asc(t.name),
+          (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+        ]);
       case AlbumListType.frequent:
       case AlbumListType.random:
+        // Handled by the seeded draw above.
         break;
     }
-
-    int compare(
-      MapEntry<String, List<LocalSongsTableData>> a,
-      MapEntry<String, List<LocalSongsTableData>> b,
-    ) {
-      final aArtist = _albumArtistOf(a.value.first);
-      final bArtist = _albumArtistOf(b.value.first);
-      final aName = a.value.first.album ?? "";
-      final bName = b.value.first.album ?? "";
-      switch (type) {
-        case AlbumListType.alphabeticalByName:
-          return _compareNames(aName, bName);
-        case AlbumListType.alphabeticalByArtist:
-          final byArtist = _compareNames(aArtist, bArtist);
-          return byArtist != 0 ? byArtist : _compareNames(aName, bName);
-        case AlbumListType.newest:
-        case AlbumListType.recent:
-          return scannedAt(b.value).compareTo(scannedAt(a.value));
-        case AlbumListType.highest:
-          final byYear = _compareNullable(
-            _albumYear(a.value),
-            _albumYear(b.value),
-            desc: true,
-          );
-          return byYear != 0 ? byYear : _compareNames(aName, bName);
-        case AlbumListType.frequent:
-        case AlbumListType.random:
-          return _seededKey(
-            seedValue,
-            a.key,
-          ).compareTo(_seededKey(seedValue, b.key));
-        case AlbumListType.starred:
-          final aStar = starredAlbums[a.key]!;
-          final bStar = starredAlbums[b.key]!;
-          return bStar.compareTo(aStar);
-        case AlbumListType.byYear:
-          final byYear = _compareNullable(
-            _albumYear(a.value),
-            _albumYear(b.value),
-            desc: byYearDesc,
-          );
-          return byYear != 0 ? byYear : _compareNames(aName, bName);
-        case AlbumListType.byGenre:
-          return _compareNames(aName, bName);
-      }
-    }
-
-    entries.sort(compare);
-    final paged = _page(entries, size ?? 10, offset ?? 0);
-    final albums = paged
-        .map(
-          (entry) => _albumModel(
-            entry.value,
-            _coverSource(entry.value),
-            starredAlbums[entry.key],
-            withSongs: false,
-          ),
-        )
-        .toList();
-
-    return Result.ok(AlbumList2Model(album: albums));
+    query.limit(pageSize, offset: pageOffset);
+    final rows = await query.get();
+    return Result.ok(
+      AlbumList2Model(album: rows.map(_albumModelFromAggregate).toList()),
+    );
   }
 
   @override
@@ -1437,25 +1481,32 @@ class LocalSubsonicService extends SubsonicService {
 
   @override
   Future<Result<ArtistID3Model>> getArtist(Connection con, String id) async {
+    await _ensureAggregates();
     final rawId = scopeRawId(id);
-    final rows = await _indexedRows();
-    final name = _artistNamesById(rows)[rawId];
-    if (name == null) {
+    final artist = await (database.select(
+      database.localArtistAggregateTable,
+    )..where((t) => t.artistId.equals(rawId))).getSingleOrNull();
+    if (artist == null) {
       return Result.error(
         SubsonicException(SubsonicErrorCode.notFound, "Unknown artist: $id"),
       );
     }
-    final albums = _albumRows(rows);
-    final albumsByArtist = _albumsByArtistId(albums);
-    final starredAlbums = await _favoritesOfType("album");
-    final starredArtists = await _favoritesOfType("artist");
+    // The artist's owned albums come straight from the per-artist index, in
+    // the name order the old regrouping sorted them into.
+    final ownedRows = await (database.select(
+      database.localAlbumAggregateTable,
+    )
+          ..where((t) => t.albumArtistId.equals(rawId))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.normalisedName),
+            (t) => OrderingTerm.asc(t.name),
+            (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+          ]))
+        .get();
     return Result.ok(
-      _artistModel(
-        rawId,
-        name,
-        albumsByArtist[rawId] ?? const [],
-        starredAlbums,
-        starredArtists[rawId],
+      _artistModelFromAggregate(
+        artist,
+        ownedRows.map(_albumModelFromAggregate).toList(),
       ),
     );
   }
@@ -1466,42 +1517,62 @@ class LocalSubsonicService extends SubsonicService {
     String artistId, {
     List<int> musicFolderIds = const [],
   }) async {
+    await _ensureAggregates();
     final rawId = scopeRawId(artistId);
-    final rows = await _indexedRows();
-    final starredAlbums = await _favoritesOfType("album");
-    final groups = _albumRows(rows);
-    final entries =
-        groups.entries.where((entry) {
-          final albumArtist = _albumArtistOf(entry.value.first);
-          if (albumArtist.isNotEmpty && localArtistId(albumArtist) == rawId) {
-            return false;
-          }
-          return entry.value.any(
-            (row) =>
-                (row.artist != null &&
-                    row.artist!.isNotEmpty &&
-                    localArtistId(row.artist!) == rawId) ||
-                row.artists.any(
-                  (name) => name.isNotEmpty && localArtistId(name) == rawId,
-                ),
-          );
-        }).toList()..sort(
-          (a, b) => _compareNames(
-            a.value.first.album ?? "",
-            b.value.first.album ?? "",
-          ),
-        );
+    final artistAgg =
+        await (database.select(database.localArtistAggregateTable)
+              ..where((t) => t.artistId.equals(rawId)))
+            .getSingleOrNull();
+    if (artistAgg == null) {
+      return Result.ok(AppearsOnModel(album: const []));
+    }
+    // Albums the artist is credited on — the `artist` field or the credited
+    // `artists` list — the old code's per-group credit scan pushed into one
+    // query. The album id is a Dart hash, so the distinct (album, album-
+    // artist) pairs are resolved to ids in Dart; pending/failed rows excluded.
+    final songsTable = database.localSongsTable;
+    final credited =
+        await database
+            .customSelect(
+              "SELECT DISTINCT album, COALESCE(album_artist, artist, '') AS eff_artist"
+              " FROM local_songs WHERE state = ? AND album IS NOT NULL"
+              " AND (lower(trim(artist)) = lower(trim(?))"
+              " OR EXISTS(SELECT 1 FROM json_each(artists) je"
+              " WHERE lower(trim(je.value)) = lower(trim(?))))",
+              variables: [
+                Variable.withString("indexed"),
+                Variable.withString(artistAgg.name),
+                Variable.withString(artistAgg.name),
+              ],
+              readsFrom: {songsTable},
+            )
+            .get();
+    final albumIds = <String>{};
+    for (final row in credited) {
+      // The query guarantees album IS NOT NULL, and eff_artist is a COALESCE,
+      // so both reads are non-null.
+      final album = row.read<String>('album');
+      albumIds.add(localAlbumId(album, row.read<String>('eff_artist')));
+    }
+    if (albumIds.isEmpty) {
+      return Result.ok(AppearsOnModel(album: const []));
+    }
+    // Drop the albums the artist IS the album artist of (the old code's
+    // exclusion — an empty album artist has a null id and stays), then serve
+    // the rest from the rollup sorted by album name.
+    final appearances =
+        await (database.select(database.localAlbumAggregateTable)
+              ..where(
+                (t) =>
+                    t.albumId.isIn(albumIds.toList()) &
+                    (t.albumArtistId.isNull() |
+                        t.albumArtistId.equals(rawId).not()),
+              ))
+            .get();
+    appearances.sort((a, b) => _compareNames(a.name, b.name));
     return Result.ok(
       AppearsOnModel(
-        album: [
-          for (final entry in entries)
-            _albumModel(
-              entry.value,
-              _coverSource(entry.value),
-              starredAlbums[entry.key],
-              withSongs: false,
-            ),
-        ],
+        album: appearances.map(_albumModelFromAggregate).toList(),
       ),
     );
   }
@@ -1512,38 +1583,38 @@ class LocalSubsonicService extends SubsonicService {
     String albumId, {
     List<int> musicFolderIds = const [],
   }) async {
+    await _ensureAggregates();
     final rawId = scopeRawId(albumId);
-    final rows = await _indexedRows();
-    final starredAlbums = await _favoritesOfType("album");
-    final groups = _albumRows(rows);
-    final current = groups[rawId];
-    if (current == null) return Result.ok(AlbumVersionsModel(album: const []));
-    final name = _normalizedAlbumName(current.first.album ?? "");
-    final albumArtist = _albumArtistOf(current.first);
-    final entries =
-        groups.entries.where((entry) {
-          if (entry.key == rawId) return false;
-          if (_normalizedAlbumName(entry.value.first.album ?? "") != name) {
-            return false;
-          }
-          return _albumArtistOf(entry.value.first) != albumArtist;
-        }).toList()..sort(
-          (a, b) => _compareNames(
-            _albumArtistOf(a.value.first),
-            _albumArtistOf(b.value.first),
-          ),
-        );
+    final albumTable = database.localAlbumAggregateTable;
+    final current =
+        await (database.select(albumTable)
+              ..where((t) => t.albumId.equals(rawId)))
+            .getSingleOrNull();
+    if (current == null) {
+      return Result.ok(AlbumVersionsModel(album: const []));
+    }
+    // Same normalised album name, a different album artist — the old code's
+    // regroup over every album; the rollup's normalisedName is the index key,
+    // so this is one targeted query, never a full-table load.
+    final others =
+        await (database.select(albumTable)
+              ..where((t) => t.normalisedName.equals(current.normalisedName))
+              ..orderBy([(t) => OrderingTerm.asc(t.albumArtistName)]))
+            .get();
+    final versions =
+        others
+            .where(
+              (row) =>
+                  row.albumId != rawId &&
+                  row.albumArtistName != current.albumArtistName,
+            )
+            .toList()
+          ..sort(
+            (a, b) => _compareNames(a.albumArtistName, b.albumArtistName),
+          );
     return Result.ok(
       AlbumVersionsModel(
-        album: [
-          for (final entry in entries)
-            _albumModel(
-              entry.value,
-              _coverSource(entry.value),
-              starredAlbums[entry.key],
-              withSongs: false,
-            ),
-        ],
+        album: versions.map(_albumModelFromAggregate).toList(),
       ),
     );
   }
@@ -1565,23 +1636,49 @@ class LocalSubsonicService extends SubsonicService {
 
   @override
   Future<Result<AlbumID3Model>> getAlbum(Connection con, String id) async {
+    await _ensureAggregates();
     final rawId = scopeRawId(id);
-    final rows = await _indexedRows();
-    final albumRows = _albumRows(rows)[rawId];
-    if (albumRows == null) {
+    final album =
+        await (database.select(database.localAlbumAggregateTable)
+              ..where((t) => t.albumId.equals(rawId)))
+            .getSingleOrNull();
+    if (album == null) {
       return Result.error(
         SubsonicException(SubsonicErrorCode.notFound, "Unknown album: $id"),
       );
     }
-    final starredAlbums = await _favoritesOfType("album");
     final starredSongs = await _favoritesOfType("song");
+    // The album's indexed tracks, matched the way the old regroup keyed them:
+    // the same normalised (album, album-artist) pair. One targeted query,
+    // never a full-table load; the rows are then fetched by id.
+    final songsTable = database.localSongsTable;
+    final songUuids =
+        await database
+            .customSelect(
+              "SELECT uuid FROM local_songs WHERE state = ? AND album IS NOT NULL"
+              " AND lower(trim(album)) = lower(trim(?))"
+              " AND lower(trim(COALESCE(album_artist, artist, ''))) = lower(trim(?))",
+              variables: [
+                Variable.withString("indexed"),
+                Variable.withString(album.name),
+                Variable.withString(album.albumArtistName),
+              ],
+              readsFrom: {songsTable},
+            )
+            .get()
+            .then(
+              (rows) => rows.map((row) => row.read<String>('uuid')).toList(),
+            );
+    final rows = songUuids.isEmpty
+        ? <LocalSongsTableData>[]
+        : await (database.select(songsTable)
+              ..where(
+                (t) => t.state.equals("indexed") & t.uuid.isIn(songUuids),
+              ))
+            .get();
+    rows.sort(_compareTracks);
     return Result.ok(
-      _albumModel(
-        albumRows,
-        _coverSource(albumRows),
-        starredAlbums[rawId],
-        starredSongs: starredSongs,
-      ),
+      _albumModelFromAggregate(album, song: _children(rows, starredSongs: starredSongs)),
     );
   }
 
@@ -1605,6 +1702,12 @@ class LocalSubsonicService extends SubsonicService {
       ),
       mode: InsertMode.replace,
     );
+    // Album and artist stars flip the rollups' star-date columns — cached so
+    // the aggregate-served reads stay in step with the favorites table — using
+    // the same instant the favorites row carries. Song stars have no aggregate
+    // column and so touch nothing here.
+    await _aggregates.setAlbumStarred(albumIds, starred: true, at: now);
+    await _aggregates.setArtistStarred(artistIds, starred: true, at: now);
     return const Result.ok(null);
   }
 
@@ -1633,6 +1736,8 @@ class LocalSubsonicService extends SubsonicService {
           .filter((f) => f.type.equals("artist") & f.id.isIn(artists))
           .delete();
     }
+    await _aggregates.setAlbumStarred(albumIds, starred: false);
+    await _aggregates.setArtistStarred(artistIds, starred: false);
     return const Result.ok(null);
   }
 
@@ -1641,49 +1746,63 @@ class LocalSubsonicService extends SubsonicService {
     Connection con, {
     List<int> musicFolderIds = const [],
   }) async {
-    final rows = await _indexedRows();
-    final groups = _albumRows(rows);
-    final albumsByArtist = _albumsByArtistId(groups);
+    await _ensureAggregates();
     final starredSongs = await _favoritesOfType("song");
     final starredAlbums = await _favoritesOfType("album");
     final starredArtists = await _favoritesOfType("artist");
-    final songs = <ChildModel>[];
-    for (final row in rows) {
-      final starred = starredSongs[row.uuid];
-      if (starred != null) songs.add(_child(row, starred: starred));
-    }
-    songs.sort((a, b) => _compareNames(a.title, b.title));
-    final albums = <AlbumID3Model>[];
-    for (final entry in groups.entries) {
-      final starred = starredAlbums[entry.key];
-      if (starred != null) {
-        albums.add(
-          _albumModel(
-            entry.value,
-            _coverSource(entry.value),
-            starred,
-            withSongs: false,
-          ),
-        );
-      }
-    }
-    albums.sort((a, b) => _compareNames(a.name, b.name));
+
+    // Starred songs: the favorites' ids pick the indexed rows directly —
+    // never a full-table load — in the old title order.
+    final songsTable = database.localSongsTable;
+    final songUuids = starredSongs.keys.toList();
+    final songRows = songUuids.isEmpty
+        ? <LocalSongsTableData>[]
+        : await (database.select(songsTable)
+              ..where(
+                (t) => t.state.equals("indexed") & t.uuid.isIn(songUuids),
+              ))
+            .get();
+    songRows.sort((a, b) => _compareNames(a.title ?? "", b.title ?? ""));
+    final songs = _children(songRows, starredSongs: starredSongs);
+
+    // Starred albums: the rollup rows the favorites point at, by name.
+    final albumIds = starredAlbums.keys.toList();
+    final albumRows = albumIds.isEmpty
+        ? <LocalAlbumAggregateTableData>[]
+        : await (database.select(database.localAlbumAggregateTable)
+              ..where((t) => t.albumId.isIn(albumIds)))
+            .get();
+    albumRows.sort((a, b) => _compareNames(a.name, b.name));
+    final albums = albumRows.map(_albumModelFromAggregate).toList();
+
+    // Starred artists: the rollup rows the favorites point at, each with the
+    // albums it is the album artist of — the same order getArtist serves.
+    final artistIds = starredArtists.keys.toList();
+    final artistRows = artistIds.isEmpty
+        ? <LocalArtistAggregateTableData>[]
+        : await (database.select(database.localArtistAggregateTable)
+              ..where((t) => t.artistId.isIn(artistIds)))
+            .get();
     final artists = <ArtistID3Model>[];
-    for (final entry in _artistNamesById(rows).entries) {
-      final starred = starredArtists[entry.key];
-      if (starred != null) {
-        artists.add(
-          _artistModel(
-            entry.key,
-            entry.value,
-            albumsByArtist[entry.key] ?? const [],
-            starredAlbums,
-            starred,
-          ),
-        );
-      }
+    for (final artist in artistRows) {
+      final owned =
+          await (database.select(database.localAlbumAggregateTable)
+                ..where((t) => t.albumArtistId.equals(artist.artistId))
+                ..orderBy([
+                  (t) => OrderingTerm.asc(t.normalisedName),
+                  (t) => OrderingTerm.asc(t.name),
+                  (t) => OrderingTerm.asc(const CustomExpression('rowid')),
+                ]))
+              .get();
+      artists.add(
+        _artistModelFromAggregate(
+          artist,
+          owned.map(_albumModelFromAggregate).toList(),
+        ),
+      );
     }
     artists.sort((a, b) => _compareNames(a.name, b.name));
+
     return Result.ok(
       Starred2Model(song: songs, album: albums, artist: artists),
     );
@@ -1700,34 +1819,58 @@ class LocalSubsonicService extends SubsonicService {
     int? toYear,
     List<int> musicFolderIds = const [],
   }) async {
-    final rows = await _indexedRows();
+    await _ensureAggregates();
     final starredSongs = await _favoritesOfType("song");
-    final target = genre == null ? null : normalize(genre);
     final seedValue = seed ?? "crossonic";
-    final filtered =
-        rows.where((row) {
-          if (target != null) {
-            if (row.genre == null || normalize(row.genre!) != target) {
-              return false;
-            }
-          }
-          if (fromYear != null && (row.year == null || row.year! < fromYear)) {
-            return false;
-          }
-          if (toYear != null && (row.year == null || row.year! > toYear)) {
-            return false;
-          }
-          return true;
-        }).toList()..sort(
-          (a, b) => _seededKey(
-            seedValue,
-            a.uuid,
-          ).compareTo(_seededKey(seedValue, b.uuid)),
-        );
-    final songs = _children(filtered, starredSongs: starredSongs);
-    return Result.ok(
-      RandomSongsModel(song: _page(songs, size ?? 10, offset ?? 0).toList()),
+    final target = genre == null ? null : normalize(genre);
+
+    // Filter in SQL (genre resolved through the rollup, year range), draw the
+    // seeded page over the matching ids in Dart — the order is a hash of the
+    // caller seed, which no index can serve — and fetch just that page's rows.
+    final songs = database.localSongsTable;
+    final idQuery = database.selectOnly(songs)
+      ..addColumns([songs.uuid])
+      ..where(songs.state.equals("indexed"));
+    if (target != null) {
+      final genreRows = await database.select(
+        database.localGenreAggregateTable,
+      ).get();
+      final matches = genreRows
+          .map((row) => row.genre)
+          .where((value) => normalize(value) == target)
+          .toSet();
+      if (matches.isEmpty) {
+        return Result.ok(RandomSongsModel(song: const []));
+      }
+      idQuery.where(songs.genre.isIn(matches));
+    }
+    if (fromYear != null) {
+      idQuery.where(songs.year.isBiggerOrEqualValue(fromYear));
+    }
+    if (toYear != null) {
+      idQuery.where(songs.year.isSmallerOrEqualValue(toYear));
+    }
+    final idRows = await idQuery.get();
+    final uuids = idRows
+        .map((row) => row.read(songs.uuid))
+        .whereType<String>()
+        .toList();
+    uuids.sort(
+      (a, b) => _seededKey(seedValue, a).compareTo(_seededKey(seedValue, b)),
     );
+    final paged = _page(uuids, size ?? 10, offset ?? 0);
+    if (paged.isEmpty) {
+      return Result.ok(RandomSongsModel(song: const []));
+    }
+    final rows = await (database.select(
+      database.localSongsTable,
+    )..where((t) => t.state.equals("indexed") & t.uuid.isIn(paged))).get();
+    final byUuid = {for (final row in rows) row.uuid: row};
+    final songs2 = _children(
+      [for (final uuid in paged) byUuid[uuid]!],
+      starredSongs: starredSongs,
+    );
+    return Result.ok(RandomSongsModel(song: songs2));
   }
 
   /// Reads a cached cover as raw bytes. Local-only: the base class has no such
@@ -1762,14 +1905,22 @@ class LocalSubsonicService extends SubsonicService {
 
   @override
   Future<Result<MusicFoldersModel>> getMusicFolders(Connection con) async {
-    final rows = await _indexedRows();
+    final songsTable = database.localSongsTable;
+    // The folder's song count is an aggregate — a COUNT, never a full load.
+    final countRow = await database
+        .customSelect(
+          'SELECT COUNT(*) AS song_count FROM local_songs WHERE state = ?',
+          variables: [Variable.withString('indexed')],
+          readsFrom: {songsTable},
+        )
+        .getSingle();
     return Result.ok(
       MusicFoldersModel(
         musicFolder: [
           MusicFolderModel(
             id: 1,
             name: library.libraryLabel,
-            songCount: rows.length,
+            songCount: countRow.read<int>('song_count'),
           ),
         ],
       ),

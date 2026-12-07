@@ -1,0 +1,1366 @@
+{
+  "song": [
+    {
+      "id": "fixture-m03-t01",
+      "parent": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "isDir": false,
+      "title": "Charity Compilation 01",
+      "album": "Charity Compilation",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 2018,
+      "genre": "Rock",
+      "coverArt": "fixture-m03-t01",
+      "size": 10200000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 255,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Various Artists/Charity Compilation/01 Charity Compilation 01.ogg",
+      "discNumber": 1,
+      "created": "2026-05-17T01:00:00.000Z",
+      "albumId": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        },
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        }
+      ],
+      "displayAlbumArtist": "Various Artists"
+    },
+    {
+      "id": "fixture-m03-t09",
+      "parent": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "isDir": false,
+      "title": "Charity Compilation 09",
+      "album": "Charity Compilation",
+      "artist": "Alpha Artist",
+      "track": 9,
+      "year": 2018,
+      "genre": "Prog Rock",
+      "coverArt": "fixture-m03-t09",
+      "size": 7240000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 181,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Various Artists/Charity Compilation/09 Charity Compilation 09.mp3",
+      "discNumber": 1,
+      "created": "2026-05-17T09:00:00.000Z",
+      "albumId": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Prog Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        },
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+          "name": "Various Artists"
+        }
+      ],
+      "displayAlbumArtist": "Various Artists"
+    },
+    {
+      "id": "fixture-m01-t01",
+      "parent": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "isDir": false,
+      "title": "Collaboration Vol. 1 01",
+      "album": "Collaboration Vol. 1",
+      "artist": "Guest Vic",
+      "track": 1,
+      "year": 2008,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-m01",
+      "size": 9160000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 229,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Collaboration Vol. 1/01 Collaboration Vol. 1 01.mp3",
+      "discNumber": 1,
+      "created": "2026-05-25T01:00:00.000Z",
+      "albumId": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "artistId": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        },
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ],
+      "displayArtist": "Guest Vic",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-m01-t02",
+      "parent": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "isDir": false,
+      "title": "Collaboration Vol. 1 02",
+      "album": "Collaboration Vol. 1",
+      "artist": "Fiona Feat",
+      "track": 2,
+      "year": 2008,
+      "genre": "Funk",
+      "coverArt": "cover-fixture-m01",
+      "size": 9440000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 236,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Collaboration Vol. 1/02 Collaboration Vol. 1 02.flac",
+      "discNumber": 1,
+      "created": "2026-05-25T02:00:00.000Z",
+      "albumId": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "artistId": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Funk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        },
+        {
+          "id": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+          "name": "Fiona Feat"
+        }
+      ],
+      "displayArtist": "Fiona Feat",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-m01-t03",
+      "parent": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "isDir": false,
+      "title": "Collaboration Vol. 1 03",
+      "album": "Collaboration Vol. 1",
+      "artist": "Alpha Artist",
+      "track": 3,
+      "year": 2008,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-m01",
+      "size": 9720000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 243,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Collaboration Vol. 1/03 Collaboration Vol. 1 03.ogg",
+      "discNumber": 1,
+      "created": "2026-05-25T03:00:00.000Z",
+      "albumId": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        },
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-m01-t04",
+      "parent": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "isDir": false,
+      "title": "Collaboration Vol. 1 04",
+      "album": "Collaboration Vol. 1",
+      "artist": "Guest Vic",
+      "track": 4,
+      "year": 2008,
+      "genre": "Funk",
+      "coverArt": "cover-fixture-m01",
+      "size": 10000000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 250,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Collaboration Vol. 1/04 Collaboration Vol. 1 04.opus",
+      "discNumber": 1,
+      "created": "2026-05-25T04:00:00.000Z",
+      "albumId": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "artistId": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Funk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        },
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ],
+      "displayArtist": "Guest Vic",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-m01-t05",
+      "parent": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "isDir": false,
+      "title": "Collaboration Vol. 1 05",
+      "album": "Collaboration Vol. 1",
+      "artist": "Fiona Feat",
+      "track": 5,
+      "year": 2008,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-m01",
+      "size": 10280000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 257,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Collaboration Vol. 1/05 Collaboration Vol. 1 05.m4a",
+      "discNumber": 1,
+      "created": "2026-05-25T05:00:00.000Z",
+      "albumId": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "artistId": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        },
+        {
+          "id": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+          "name": "Fiona Feat"
+        }
+      ],
+      "displayArtist": "Fiona Feat",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-m01-t06",
+      "parent": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "isDir": false,
+      "title": "Collaboration Vol. 1 06",
+      "album": "Collaboration Vol. 1",
+      "artist": "Alpha Artist",
+      "track": 6,
+      "year": 2008,
+      "genre": "Funk",
+      "coverArt": "cover-fixture-m01",
+      "size": 10560000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 264,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Collaboration Vol. 1/06 Collaboration Vol. 1 06.mp3",
+      "discNumber": 1,
+      "created": "2026-05-25T06:00:00.000Z",
+      "albumId": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Funk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        },
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-m01-t07",
+      "parent": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "isDir": false,
+      "title": "Collaboration Vol. 1 07",
+      "album": "Collaboration Vol. 1",
+      "artist": "Guest Vic",
+      "track": 7,
+      "year": 2008,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-m01",
+      "size": 10840000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 271,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Collaboration Vol. 1/07 Collaboration Vol. 1 07.flac",
+      "discNumber": 1,
+      "created": "2026-05-25T07:00:00.000Z",
+      "albumId": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "artistId": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        },
+        {
+          "id": "r-8b51bb9e02d1c7ba43db10c6e1b24b690bf3e5c05a765242d6c503965ca30d44",
+          "name": "Guest Vic"
+        }
+      ],
+      "displayArtist": "Guest Vic",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-m01-t08",
+      "parent": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "isDir": false,
+      "title": "Collaboration Vol. 1 08",
+      "album": "Collaboration Vol. 1",
+      "artist": "Fiona Feat",
+      "track": 8,
+      "year": 2008,
+      "genre": "Funk",
+      "coverArt": "cover-fixture-m01",
+      "size": 11120000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 278,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Collaboration Vol. 1/08 Collaboration Vol. 1 08.ogg",
+      "discNumber": 1,
+      "created": "2026-05-25T08:00:00.000Z",
+      "albumId": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "artistId": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Funk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        },
+        {
+          "id": "r-3a78eeda0bdf042df339db6eab6e3cf70f76741311ac6213cb533526fdc94ab5",
+          "name": "Fiona Feat"
+        }
+      ],
+      "displayArtist": "Fiona Feat",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t01",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 01",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 7080000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 177,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/First Light/01 First Light 01.flac",
+      "discNumber": 1,
+      "created": "2026-08-29T01:00:00.000Z",
+      "starred": "2026-10-28T12:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t02",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 02",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 2,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 7360000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 184,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/First Light/02 First Light 02.ogg",
+      "discNumber": 1,
+      "created": "2026-08-29T02:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t03",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 03",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 3,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 7640000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 191,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/First Light/03 First Light 03.opus",
+      "discNumber": 1,
+      "created": "2026-08-29T03:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t04",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 04",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 4,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 7920000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 198,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/First Light/04 First Light 04.m4a",
+      "discNumber": 1,
+      "created": "2026-08-29T04:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t05",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 05",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 5,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 8200000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 205,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/First Light/05 First Light 05.mp3",
+      "discNumber": 1,
+      "created": "2026-08-29T05:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t06",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 06",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 6,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 8480000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 212,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/First Light/06 First Light 06.flac",
+      "discNumber": 1,
+      "created": "2026-08-29T06:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t07",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 07",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 7,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 8760000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 219,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/First Light/07 First Light 07.ogg",
+      "discNumber": 1,
+      "created": "2026-08-29T07:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a01-t08",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 08",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 8,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 9040000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 226,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/First Light/08 First Light 08.opus",
+      "discNumber": 1,
+      "created": "2026-08-29T08:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a22-t01",
+      "parent": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "isDir": false,
+      "title": "Greatest Hits 01",
+      "album": "Greatest Hits",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 2010,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a22",
+      "size": 10200000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 255,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Greatest Hits/01 Greatest Hits 01.ogg",
+      "discNumber": 1,
+      "created": "2026-06-06T01:00:00.000Z",
+      "albumId": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a22-t02",
+      "parent": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "isDir": false,
+      "title": "Greatest Hits 02",
+      "album": "Greatest Hits",
+      "artist": "Alpha Artist",
+      "track": 2,
+      "year": 2010,
+      "genre": "Compilation",
+      "coverArt": "cover-fixture-a22",
+      "size": 10480000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 262,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Greatest Hits/02 Greatest Hits 02.opus",
+      "discNumber": 1,
+      "created": "2026-06-06T02:00:00.000Z",
+      "albumId": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Compilation"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a22-t03",
+      "parent": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "isDir": false,
+      "title": "Greatest Hits 03",
+      "album": "Greatest Hits",
+      "artist": "Alpha Artist",
+      "track": 3,
+      "year": 2010,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a22",
+      "size": 10760000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 269,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Greatest Hits/03 Greatest Hits 03.m4a",
+      "discNumber": 1,
+      "created": "2026-06-06T03:00:00.000Z",
+      "albumId": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a22-t04",
+      "parent": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "isDir": false,
+      "title": "Greatest Hits 04",
+      "album": "Greatest Hits",
+      "artist": "Alpha Artist",
+      "track": 4,
+      "year": 2010,
+      "genre": "Compilation",
+      "coverArt": "cover-fixture-a22",
+      "size": 11040000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 276,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Greatest Hits/04 Greatest Hits 04.mp3",
+      "discNumber": 1,
+      "created": "2026-06-06T04:00:00.000Z",
+      "albumId": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Compilation"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a22-t05",
+      "parent": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "isDir": false,
+      "title": "Greatest Hits 05",
+      "album": "Greatest Hits",
+      "artist": "Alpha Artist",
+      "track": 5,
+      "year": 2010,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a22",
+      "size": 11320000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 283,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Greatest Hits/05 Greatest Hits 05.flac",
+      "discNumber": 1,
+      "created": "2026-06-06T05:00:00.000Z",
+      "albumId": "a-ab542f5e5b604b92cf63972c0bd2efa8c90e6ac24c8be83ea58ab2574c9eccbc",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a04-t01",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 01",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 2011,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a04",
+      "size": 11240000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 281,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/01 Neon Harvest 01.m4a",
+      "discNumber": 1,
+      "created": "2026-08-17T01:00:00.000Z",
+      "starred": "2026-10-28T12:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a04-t02",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 02",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 2,
+      "year": 2011,
+      "genre": "Synthpop",
+      "coverArt": "cover-fixture-a04",
+      "size": 11520000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 288,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/02 Neon Harvest 02.mp3",
+      "discNumber": 1,
+      "created": "2026-08-17T02:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Synthpop"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a04-t03",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 03",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 3,
+      "year": 2011,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a04",
+      "size": 11800000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 295,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/03 Neon Harvest 03.flac",
+      "discNumber": 1,
+      "created": "2026-08-17T03:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a04-t04",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 04",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 4,
+      "year": 2011,
+      "genre": "Synthpop",
+      "coverArt": "cover-fixture-a04",
+      "size": 6880000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 172,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/04 Neon Harvest 04.ogg",
+      "discNumber": 1,
+      "created": "2026-08-17T04:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Synthpop"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a04-t05",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 05",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 5,
+      "year": 2011,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a04",
+      "size": 7160000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 179,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/05 Neon Harvest 05.opus",
+      "discNumber": 1,
+      "created": "2026-08-17T05:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a04-t06",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 06",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 6,
+      "year": 2011,
+      "genre": "Synthpop",
+      "coverArt": "cover-fixture-a04",
+      "size": 7440000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 186,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/06 Neon Harvest 06.m4a",
+      "discNumber": 1,
+      "created": "2026-08-17T06:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Synthpop"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a04-t07",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 07",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 7,
+      "year": 2011,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a04",
+      "size": 7720000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 193,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/07 Neon Harvest 07.mp3",
+      "discNumber": 1,
+      "created": "2026-08-17T07:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    }
+  ]
+}

@@ -92,7 +92,7 @@ void main() {
     // The first query opens the database and runs the upgrade chain; a throw
     // here would fail the test (no uncaught exceptions).
     final version = await db.customSelect('PRAGMA user_version').get();
-    expect(version.first.data['user_version'], 20);
+    expect(version.first.data['user_version'], 21);
 
     // --- seeded v19 rows survive ------------------------------------------
     final keyValues = await db.select(db.keyValueTable).get();

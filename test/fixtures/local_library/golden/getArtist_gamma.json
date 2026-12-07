@@ -1,0 +1,47 @@
+{
+  "album": [
+    {
+      "id": "a-c6b4c2e023686c20af1e24c44144a6c4d2595ef4a0b4556bc38455b4526e3235",
+      "name": "Gamma Rays",
+      "artist": "The Gamma Trio",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "coverArt": "cover-fixture-a12",
+      "songCount": 12,
+      "duration": 2872,
+      "created": "2026-07-16T00:00:00.000Z",
+      "year": 1972,
+      "genre": "Prog Rock",
+      "displayArtist": "The Gamma Trio"
+    },
+    {
+      "id": "a-430bfa5ae45bbd6370c9de5350757c48e39cebe6014c34af2402133e1e087654",
+      "name": "Live at the Attic",
+      "artist": "The Gamma Trio",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "coverArt": "cover-fixture-a13",
+      "songCount": 8,
+      "duration": 1820,
+      "created": "2026-07-12T00:00:00.000Z",
+      "year": 1978,
+      "genre": "Prog Rock",
+      "displayArtist": "The Gamma Trio"
+    },
+    {
+      "id": "a-55e3e23734a12374d2549c428fc6065439e40f99be0245b4e6f333be38ee92ea",
+      "name": "Third Rail",
+      "artist": "The Gamma Trio",
+      "artistId": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+      "coverArt": "fixture-a14-t01",
+      "songCount": 6,
+      "duration": 1401,
+      "created": "2026-07-08T00:00:00.000Z",
+      "year": 2026,
+      "genre": "Prog Rock",
+      "displayArtist": "The Gamma Trio"
+    }
+  ],
+  "albumCount": 3,
+  "coverArt": "cover-fixture-a12",
+  "id": "r-268c13b8e5f7e694f79331dc956b5fc8216607db5f79feff909c1c5be0c2a177",
+  "name": "The Gamma Trio"
+}

@@ -1,0 +1,21 @@
+{
+  "album": [
+    {
+      "id": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "name": "Charity Compilation",
+      "artist": "Various Artists",
+      "artistId": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+      "coverArt": "fixture-m03-t01",
+      "songCount": 16,
+      "duration": 3750,
+      "created": "2026-05-17T00:00:00.000Z",
+      "year": 2018,
+      "genre": "Rock",
+      "displayArtist": "Various Artists"
+    }
+  ],
+  "albumCount": 1,
+  "coverArt": "fixture-m03-t01",
+  "id": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+  "name": "Various Artists"
+}

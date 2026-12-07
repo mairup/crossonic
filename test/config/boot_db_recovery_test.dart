@@ -130,7 +130,7 @@ void main() {
     await pumpRecoveryBoot(
       tester,
       StateError(
-        'runMigrationSteps was asked to downgrade from versions 99 to 20. '
+        'runMigrationSteps was asked to downgrade from versions 99 to 21. '
         'Migration steps can only upgrade.',
       ),
     );

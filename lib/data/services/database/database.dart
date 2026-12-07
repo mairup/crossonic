@@ -83,7 +83,7 @@ class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 20;
+  int get schemaVersion => 21;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -284,6 +284,48 @@ class Database extends _$Database {
                 await customStatement('DROP VIEW IF EXISTS local_artists');
                 await m.createView(schema.localAlbums);
                 await m.createView(schema.localArtists);
+              },
+              from20To21: (m, schema) async {
+                // Read-path card (t_44959eab): the aggregates become
+                // self-sufficient for the read paths. The album rollup
+                // carries the AlbumID3Model fields the Dart regrouping used
+                // to compute per call (oldest scannedAt, summed per-track
+                // rounded duration, top genre, star date, artist sort key)
+                // plus an index serving the per-artist album join, and the
+                // artist rollup carries the star date. Existing rollup rows
+                // keep NULLs in the new columns until the next rebuild; the
+                // service bootstraps that on its first read.
+                await m.addColumn(
+                  schema.localAlbumAggregate,
+                  schema.localAlbumAggregate.normalisedAlbumArtist,
+                );
+                await m.addColumn(
+                  schema.localAlbumAggregate,
+                  schema.localAlbumAggregate.durationSeconds,
+                );
+                await m.addColumn(
+                  schema.localAlbumAggregate,
+                  schema.localAlbumAggregate.oldestAddedAt,
+                );
+                await m.addColumn(
+                  schema.localAlbumAggregate,
+                  schema.localAlbumAggregate.topGenre,
+                );
+                await m.addColumn(
+                  schema.localAlbumAggregate,
+                  schema.localAlbumAggregate.starredAt,
+                );
+                await m.addColumn(
+                  schema.localArtistAggregate,
+                  schema.localArtistAggregate.starredAt,
+                );
+                await m.createIndex(schema.localAlbumAggregateArtistId);
+                // The S1 maintenance card annotated local_songs_genre on
+                // local_songs but deliberately did not bump the version or add
+                // a migration step (schemaVersion stayed 20), so databases
+                // that reached v20 never picked the index up. The v21 snapshot
+                // carries it, so create it here for everything upgrading.
+                await m.createIndex(schema.localSongsGenre);
               },
             ),
           ),

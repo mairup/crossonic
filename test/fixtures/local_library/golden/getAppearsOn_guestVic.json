@@ -1,0 +1,42 @@
+{
+  "album": [
+    {
+      "id": "a-3c602685bf9cf1a6dadfd4d7d48c7b4078e73c4fcbb257907109cf5eee98eb85",
+      "name": "Charity Compilation",
+      "artist": "Various Artists",
+      "artistId": "r-52a7427a9de5ea95e760d297bf7fb6a6d46a542da83986abc27e6f73360961a2",
+      "coverArt": "fixture-m03-t01",
+      "songCount": 16,
+      "duration": 3750,
+      "created": "2026-05-17T00:00:00.000Z",
+      "year": 2018,
+      "genre": "Rock",
+      "displayArtist": "Various Artists"
+    },
+    {
+      "id": "a-cef1b96ce5c60ba3e31d0c8b5c3ff49a7394630523b4124321db47350a0d9667",
+      "name": "Collaboration Vol. 1",
+      "artist": "Alpha Artist",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "coverArt": "cover-fixture-m01",
+      "songCount": 8,
+      "duration": 2028,
+      "created": "2026-05-25T00:00:00.000Z",
+      "year": 2008,
+      "genre": "Rock",
+      "displayArtist": "Alpha Artist"
+    },
+    {
+      "id": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+      "name": "Collaboration Vol. 2",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "songCount": 8,
+      "duration": 1612,
+      "created": "2026-05-21T00:00:00.000Z",
+      "year": 2016,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    }
+  ]
+}

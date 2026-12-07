@@ -1,0 +1,45 @@
+{
+  "album": "First Light",
+  "albumArtists": [
+    {
+      "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "name": "Alpha Artist"
+    }
+  ],
+  "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+  "artist": "Alpha Artist",
+  "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+  "artists": [
+    {
+      "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "name": "Alpha Artist"
+    }
+  ],
+  "bitRate": 256,
+  "contentType": "audio/flac",
+  "coverArt": "cover-fixture-a01",
+  "created": "2026-08-29T01:00:00.000Z",
+  "discNumber": 1,
+  "displayAlbumArtist": "Alpha Artist",
+  "displayArtist": "Alpha Artist",
+  "duration": 177,
+  "genre": "Rock",
+  "genres": [
+    {
+      "name": "Rock"
+    }
+  ],
+  "id": "fixture-a01-t01",
+  "isDir": false,
+  "mediaType": "song",
+  "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+  "path": "Fixture Music/Alpha Artist/First Light/01 First Light 01.flac",
+  "samplingRate": 48000,
+  "size": 7080000,
+  "starred": "2026-10-28T12:00:00.000Z",
+  "suffix": "flac",
+  "title": "First Light 01",
+  "track": 1,
+  "type": "music",
+  "year": 1991
+}

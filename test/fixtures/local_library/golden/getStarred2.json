@@ -1,0 +1,265 @@
+{
+  "album": [
+    {
+      "id": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "name": "First Light",
+      "artist": "Alpha Artist",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "coverArt": "cover-fixture-a01",
+      "songCount": 8,
+      "duration": 1612,
+      "created": "2026-08-29T00:00:00.000Z",
+      "starred": "2026-10-29T09:00:00.000Z",
+      "year": 1991,
+      "genre": "Rock",
+      "displayArtist": "Alpha Artist"
+    },
+    {
+      "id": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+      "name": "Velvet Hour",
+      "artist": "Beta Band",
+      "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "coverArt": "cover-fixture-a07",
+      "songCount": 8,
+      "duration": 2106,
+      "created": "2026-08-05T00:00:00.000Z",
+      "starred": "2026-10-29T09:00:00.000Z",
+      "year": 1985,
+      "genre": "Jazz",
+      "displayArtist": "Beta Band"
+    }
+  ],
+  "artist": [
+    {
+      "id": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+      "name": "Beta Band",
+      "coverArt": "cover-fixture-a10",
+      "albumCount": 7,
+      "starred": "2026-10-30T18:00:00.000Z",
+      "album": [
+        {
+          "id": "a-fc5d32badb72b5d2d26597b9bb0b80a8be7c1e739acd30aa2ed534831687d716",
+          "name": "Amber Rooms",
+          "artist": "Beta Band",
+          "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "coverArt": "cover-fixture-a10",
+          "songCount": 6,
+          "duration": 1479,
+          "created": "2026-07-24T00:00:00.000Z",
+          "year": 2015,
+          "genre": "Indie Rock",
+          "displayArtist": "Beta Band"
+        },
+        {
+          "id": "a-4366b546a61184a61cec543aa4bc88a1a1bbbfddba253c4a913f2f81d2f0d3e3",
+          "name": "Collaboration Vol. 2",
+          "artist": "Beta Band",
+          "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "songCount": 8,
+          "duration": 1612,
+          "created": "2026-05-21T00:00:00.000Z",
+          "year": 2016,
+          "genre": "Jazz",
+          "displayArtist": "Beta Band"
+        },
+        {
+          "id": "a-67b732a1a272b6653ed7b46396057ef970566ace2b582455a9a98f40ef46a1ae",
+          "name": "Glass Corridors",
+          "artist": "Beta Band",
+          "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "coverArt": "cover-fixture-a09",
+          "songCount": 10,
+          "duration": 2215,
+          "created": "2026-07-28T00:00:00.000Z",
+          "year": 2007,
+          "genre": "Indie Rock",
+          "displayArtist": "Beta Band"
+        },
+        {
+          "id": "a-36b9a8a24e9592d1857771bb635830b70805ab8becf95441841913afda5e5305",
+          "name": "Greatest Hits",
+          "artist": "Beta Band",
+          "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "coverArt": "cover-fixture-a23",
+          "songCount": 5,
+          "duration": 1085,
+          "created": "2026-06-02T00:00:00.000Z",
+          "year": 2012,
+          "genre": "Jazz",
+          "displayArtist": "Beta Band"
+        },
+        {
+          "id": "a-50a5ac354f95d7847da6164d30bd0ae866e28a2cef5e309c876568624fa2af5b",
+          "name": "Northern Lines",
+          "artist": "Beta Band",
+          "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "coverArt": "fixture-a08-t01",
+          "songCount": 7,
+          "duration": 1568,
+          "created": "2026-08-01T00:00:00.000Z",
+          "year": 1994,
+          "genre": "Jazz",
+          "displayArtist": "Beta Band"
+        },
+        {
+          "id": "a-b10fb57527866ff3ac585762c62e7ef9ba1099a80055c74fb7392d0601d0d570",
+          "name": "Tide Charts",
+          "artist": "Beta Band",
+          "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "songCount": 5,
+          "duration": 955,
+          "created": "2026-07-20T00:00:00.000Z",
+          "year": 2021,
+          "genre": "Ambient",
+          "displayArtist": "Beta Band"
+        },
+        {
+          "id": "a-643b0128305056068e376c58d29e17910eecdc3d55d97d5b2cfeea89562d214c",
+          "name": "Velvet Hour",
+          "artist": "Beta Band",
+          "artistId": "r-2526c4d7525b001169c01072152446542a0aa7fcedbfcb0dc7c54f24ea61d215",
+          "coverArt": "cover-fixture-a07",
+          "songCount": 8,
+          "duration": 2106,
+          "created": "2026-08-05T00:00:00.000Z",
+          "starred": "2026-10-29T09:00:00.000Z",
+          "year": 1985,
+          "genre": "Jazz",
+          "displayArtist": "Beta Band"
+        }
+      ]
+    }
+  ],
+  "song": [
+    {
+      "id": "fixture-a01-t01",
+      "parent": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "isDir": false,
+      "title": "First Light 01",
+      "album": "First Light",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 1991,
+      "genre": "Rock",
+      "coverArt": "cover-fixture-a01",
+      "size": 7080000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 177,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/First Light/01 First Light 01.flac",
+      "discNumber": 1,
+      "created": "2026-08-29T01:00:00.000Z",
+      "starred": "2026-10-28T12:00:00.000Z",
+      "albumId": "a-028baea3a9e8f3bedf581fa71e99d7fb92c6dce0627936d53db425b5375b1b04",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a04-t01",
+      "parent": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "isDir": false,
+      "title": "Neon Harvest 01",
+      "album": "Neon Harvest",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 2011,
+      "genre": "Electronic",
+      "coverArt": "cover-fixture-a04",
+      "size": 11240000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 281,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Neon Harvest/01 Neon Harvest 01.m4a",
+      "discNumber": 1,
+      "created": "2026-08-17T01:00:00.000Z",
+      "starred": "2026-10-28T12:00:00.000Z",
+      "albumId": "a-f7155ac60eb91faa3c03b236e74237d6e0d962dc27e2d1f778018f2e79e66dd7",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Electronic"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-s01",
+      "isDir": false,
+      "title": "Standalone Spark",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 2022,
+      "genre": "Rock",
+      "size": 8000000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 200,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Singles/fixture-s01.mp3",
+      "discNumber": 1,
+      "created": "2026-05-01T06:00:00.000Z",
+      "starred": "2026-10-28T12:00:00.000Z",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Rock"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ]
+    }
+  ]
+}

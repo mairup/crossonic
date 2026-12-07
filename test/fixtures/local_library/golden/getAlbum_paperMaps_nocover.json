@@ -1,0 +1,272 @@
+{
+  "artist": "Alpha Artist",
+  "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+  "created": "2026-08-13T00:00:00.000Z",
+  "displayArtist": "Alpha Artist",
+  "duration": 1479,
+  "genre": "Folk",
+  "id": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+  "name": "Paper Maps",
+  "song": [
+    {
+      "id": "fixture-a05-t01",
+      "parent": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "isDir": false,
+      "title": "Paper Maps 01",
+      "album": "Paper Maps",
+      "artist": "Alpha Artist",
+      "track": 1,
+      "year": 2019,
+      "genre": "Folk",
+      "size": 9160000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 229,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Paper Maps/01 Paper Maps 01.mp3",
+      "discNumber": 1,
+      "created": "2026-08-13T01:00:00.000Z",
+      "albumId": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Folk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a05-t02",
+      "parent": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "isDir": false,
+      "title": "Paper Maps 02",
+      "album": "Paper Maps",
+      "artist": "Alpha Artist",
+      "track": 2,
+      "year": 2019,
+      "genre": "Folk",
+      "size": 9440000,
+      "contentType": "audio/flac",
+      "suffix": "flac",
+      "duration": 236,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Paper Maps/02 Paper Maps 02.flac",
+      "discNumber": 1,
+      "created": "2026-08-13T02:00:00.000Z",
+      "albumId": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Folk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a05-t03",
+      "parent": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "isDir": false,
+      "title": "Paper Maps 03",
+      "album": "Paper Maps",
+      "artist": "Alpha Artist",
+      "track": 3,
+      "year": 2019,
+      "genre": "Folk",
+      "size": 9720000,
+      "contentType": "audio/ogg",
+      "suffix": "ogg",
+      "duration": 243,
+      "bitRate": 128,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Paper Maps/03 Paper Maps 03.ogg",
+      "discNumber": 1,
+      "created": "2026-08-13T03:00:00.000Z",
+      "albumId": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Folk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a05-t04",
+      "parent": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "isDir": false,
+      "title": "Paper Maps 04",
+      "album": "Paper Maps",
+      "artist": "Alpha Artist",
+      "track": 4,
+      "year": 2019,
+      "genre": "Folk",
+      "size": 10000000,
+      "contentType": "audio/opus",
+      "suffix": "opus",
+      "duration": 250,
+      "bitRate": 320,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Paper Maps/04 Paper Maps 04.opus",
+      "discNumber": 1,
+      "created": "2026-08-13T04:00:00.000Z",
+      "albumId": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Folk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a05-t05",
+      "parent": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "isDir": false,
+      "title": "Paper Maps 05",
+      "album": "Paper Maps",
+      "artist": "Alpha Artist",
+      "track": 5,
+      "year": 2019,
+      "genre": "Folk",
+      "size": 10280000,
+      "contentType": "audio/mp4",
+      "suffix": "m4a",
+      "duration": 257,
+      "bitRate": 256,
+      "samplingRate": 48000,
+      "path": "Fixture Music/Alpha Artist/Paper Maps/05 Paper Maps 05.m4a",
+      "discNumber": 1,
+      "created": "2026-08-13T05:00:00.000Z",
+      "albumId": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Folk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    },
+    {
+      "id": "fixture-a05-t06",
+      "parent": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "isDir": false,
+      "title": "Paper Maps 06",
+      "album": "Paper Maps",
+      "artist": "Alpha Artist",
+      "track": 6,
+      "year": 2019,
+      "genre": "Folk",
+      "size": 10560000,
+      "contentType": "audio/mpeg",
+      "suffix": "mp3",
+      "duration": 264,
+      "bitRate": 192,
+      "samplingRate": 44100,
+      "path": "Fixture Music/Alpha Artist/Paper Maps/06 Paper Maps 06.mp3",
+      "discNumber": 1,
+      "created": "2026-08-13T06:00:00.000Z",
+      "albumId": "a-8e1a60adb0cb6ba6fc8edd1c24837909b603852ee2a8603309efb8786299a828",
+      "artistId": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+      "type": "music",
+      "mediaType": "song",
+      "genres": [
+        {
+          "name": "Folk"
+        }
+      ],
+      "artists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayArtist": "Alpha Artist",
+      "albumArtists": [
+        {
+          "id": "r-ef26c0050879cb8d27ab0ae739524eefdf13160fd2728ce24e7771ef580e1bfd",
+          "name": "Alpha Artist"
+        }
+      ],
+      "displayAlbumArtist": "Alpha Artist"
+    }
+  ],
+  "songCount": 6,
+  "year": 2019
+}

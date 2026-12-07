@@ -1,0 +1,94 @@
+{
+  "genre": [
+    {
+      "value": "Ambient",
+      "albumCount": 3,
+      "songCount": 10
+    },
+    {
+      "value": "Classical",
+      "albumCount": 3,
+      "songCount": 21
+    },
+    {
+      "value": "Compilation",
+      "albumCount": 2,
+      "songCount": 4
+    },
+    {
+      "value": "Electronic",
+      "albumCount": 3,
+      "songCount": 17
+    },
+    {
+      "value": "Electronica",
+      "albumCount": 1,
+      "songCount": 7
+    },
+    {
+      "value": "Folk",
+      "albumCount": 1,
+      "songCount": 6
+    },
+    {
+      "value": "Funk",
+      "albumCount": 1,
+      "songCount": 4
+    },
+    {
+      "value": "Hip-Hop",
+      "albumCount": 3,
+      "songCount": 24
+    },
+    {
+      "value": "Indie Rock",
+      "albumCount": 2,
+      "songCount": 16
+    },
+    {
+      "value": "Jazz",
+      "albumCount": 8,
+      "songCount": 34
+    },
+    {
+      "value": "Live",
+      "albumCount": 1,
+      "songCount": 4
+    },
+    {
+      "value": "Neo-Classical",
+      "albumCount": 1,
+      "songCount": 4
+    },
+    {
+      "value": "Nordic Jazz",
+      "albumCount": 1,
+      "songCount": 3
+    },
+    {
+      "value": "Pop",
+      "albumCount": 1,
+      "songCount": 3
+    },
+    {
+      "value": "Prog Rock",
+      "albumCount": 4,
+      "songCount": 26
+    },
+    {
+      "value": "Rock",
+      "albumCount": 6,
+      "songCount": 26
+    },
+    {
+      "value": "Soul",
+      "albumCount": 1,
+      "songCount": 3
+    },
+    {
+      "value": "Synthpop",
+      "albumCount": 1,
+      "songCount": 5
+    }
+  ]
+}

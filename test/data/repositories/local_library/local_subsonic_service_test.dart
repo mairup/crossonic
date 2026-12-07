@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
+import 'package:crossonic/data/repositories/local_library/local_aggregate_writer.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
@@ -220,6 +221,10 @@ void main() {
             scannedAt: DateTime(2026),
           ),
         );
+    // Keep the rollups in step with the directly-inserted row, the way a
+    // production mutation (scan completion, sync upsert) does, so the
+    // aggregate-served read paths see it.
+    await LocalAggregateWriter(database: database).rebuild();
   }
 
   group('server', () {
