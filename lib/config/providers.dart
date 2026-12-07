@@ -27,6 +27,7 @@ import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
+import 'package:crossonic/data/repositories/local_library/local_cover_fallback.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_folder_wiring.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_subsonic_service.dart';
@@ -251,16 +252,23 @@ Future<List<SingleChildWidget>> createProviders({
   ]);
 
   late final CoverRepository coverRepository;
+  late final LocalCoverFallback localCoverFallback;
   coverRepository = CoverRepository(
     authRepository: authRepository,
     subsonicRepository: subsonicRepository,
     database: database,
     // covers of local songs come from the library's own cover store, the same
-    // one the scanner writes into
+    // one the scanner writes into; a miss re-derives the art from the music
+    // files (embedded art first, the album's cover.jpg as the last resort)
     localProvider: (coverId, size) =>
-        coverRepository.readCoverBytes(coverId, size),
+        localCoverFallback.readCoverBytes(coverId, size),
   );
-  localSubsonic.covers = coverRepository;
+  localCoverFallback = LocalCoverFallback(
+    cache: coverRepository,
+    database: database,
+    library: localLibrary,
+  );
+  localSubsonic.covers = localCoverFallback;
   // the library scan writes the art it finds (embedded, or an album's
   // cover.jpg) into the same cover store the UI reads
   localLibrary.coverStore = coverRepository;

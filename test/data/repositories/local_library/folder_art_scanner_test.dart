@@ -41,6 +41,17 @@ class RecordingCoverStore implements LocalCoverStore {
   }
 }
 
+/// A [LocalCoverStore] whose every put fails, as a full or broken cover
+/// cache would.
+class FailingCoverStore implements LocalCoverStore {
+  @override
+  Future<bool> hasReadyCover(String coverId) async => false;
+
+  @override
+  Future<void> putCover(String coverId, List<int> bytes) async =>
+      throw StateError('cover cache is full');
+}
+
 /// An in-memory [SyncFolderSafClient] serving the fixture tree with
 /// `content://` document URIs and a fixed modification time.
 class FakeSyncFolderSafClient implements SyncFolderSafClient {
@@ -412,6 +423,57 @@ void main() {
           expect(row.hasCover, isTrue, reason: name);
           expect(row.coverId, folderCoverId, reason: name);
         }
+      },
+    );
+
+    test(
+      'a failed folder-cover store leaves the row indexed without a cover id',
+      () async {
+        buildUntaggedDir(untaggedDir, [betaPath, gammaPath, deltaPath]);
+        await writeCover(music, untaggedDir, 'cover.jpg', pngOf(red: 120));
+
+        final report = await scannerFor(FailingCoverStore()).scan();
+
+        // the scan survives the store failure: no file is marked unreadable
+        // because of art, and the row simply claims no cover
+        for (final name in [
+          '02 - Beta.ogg',
+          '03 - Gamma.flac',
+          '04 - Delta.opus',
+        ]) {
+          final row = await rowFor('$untaggedDir/$name');
+          expect(row.state, 'indexed', reason: name);
+          expect(row.hasCover, isFalse, reason: name);
+          expect(row.coverId, isNull, reason: name);
+        }
+        expect(report.coversExtracted, 0);
+      },
+    );
+
+    test(
+      'retries a folder cover whose store failed on the next scan',
+      () async {
+        buildUntaggedDir(untaggedDir, [betaPath, gammaPath, deltaPath]);
+        await writeCover(music, untaggedDir, 'cover.jpg', pngOf(red: 120));
+
+        await scannerFor(FailingCoverStore()).scan();
+
+        // the cache recovered: the next scan attaches the art again
+        final store = RecordingCoverStore();
+        final rescan = await scannerFor(store).scan();
+
+        final folderCoverId = folderCoverIdFor(untaggedDir);
+        for (final name in [
+          '02 - Beta.ogg',
+          '03 - Gamma.flac',
+          '04 - Delta.opus',
+        ]) {
+          final row = await rowFor('$untaggedDir/$name');
+          expect(row.hasCover, isTrue, reason: name);
+          expect(row.coverId, folderCoverId, reason: name);
+        }
+        expect(store.covers[folderCoverId], pngOf(red: 120));
+        expect(rescan.coversExtracted, greaterThanOrEqualTo(1));
       },
     );
 

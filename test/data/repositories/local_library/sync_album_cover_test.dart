@@ -8,6 +8,8 @@
 
 import 'dart:io';
 
+import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart'
+    show folderCoverIdFor;
 import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
 import 'package:crossonic/data/repositories/local_library/sync_library_writer.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
@@ -15,6 +17,7 @@ import 'package:crossonic/data/repositories/subsonic/models/date.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/utils/result.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -492,5 +495,88 @@ void main() {
         expect(rows.single.directory, albumDirectory);
       },
     );
+
+    test(
+      'records the album art on the written row and its album siblings',
+      () async {
+        // a sibling row from an earlier sync, claiming no art
+        await database
+            .into(database.localSongsTable)
+            .insert(
+              db.LocalSongsTableCompanion.insert(
+                uuid: 'sibling-uuid',
+                path: '$albumDirectory/00 - Earlier.mp3',
+                album: const Value('Second Album'),
+                albumArtist: const Value('Test Artist'),
+                state: const Value('indexed'),
+                lastModified: DateTime.now(),
+                scannedAt: DateTime.now(),
+              ),
+            );
+
+        final writer = SyncLibraryWriter(
+          database: database,
+          folder: folder,
+          coverBytes: (_) async => pngOf(red: 200),
+        );
+        await writer.writeSong(songFor(1), copiedFixture(1), extension: '.mp3');
+
+        final expectedId = folderCoverIdFor(albumDirectory);
+        final written =
+            await (database.select(
+                  database.localSongsTable,
+                )..where((t) => t.serverSongId.equals('server-song-1')))
+                .getSingle();
+        expect(written.hasCover, isTrue);
+        expect(written.coverId, expectedId);
+
+        final sibling =
+            await (database.select(
+                  database.localSongsTable,
+                )..where((t) => t.uuid.equals('sibling-uuid')))
+                .getSingle();
+        expect(sibling.hasCover, isTrue);
+        expect(sibling.coverId, expectedId);
+      },
+    );
+
+    test(
+      "records the user's own cover on the row without replacing it",
+      () async {
+        final userCover = coverFile(root);
+        userCover.parent.createSync(recursive: true);
+        final userBytes = pngOf(red: 77);
+        userCover.writeAsBytesSync(userBytes);
+
+        final writer = SyncLibraryWriter(
+          database: database,
+          folder: folder,
+          coverBytes: (_) async => pngOf(red: 200),
+        );
+        await writer.writeSong(songFor(1), copiedFixture(1), extension: '.mp3');
+
+        expect(userCover.readAsBytesSync(), userBytes);
+        final row =
+            await (database.select(
+                  database.localSongsTable,
+                )..where((t) => t.serverSongId.equals('server-song-1')))
+                .getSingle();
+        expect(row.hasCover, isTrue);
+        expect(row.coverId, folderCoverIdFor(albumDirectory));
+      },
+    );
+
+    test('leaves the row without a cover id when no art exists', () async {
+      final writer = SyncLibraryWriter(database: database, folder: folder);
+      await writer.writeSong(songFor(2), copiedFixture(2), extension: '.ogg');
+
+      final row =
+          await (database.select(
+                database.localSongsTable,
+              )..where((t) => t.serverSongId.equals('server-song-2')))
+              .getSingle();
+      expect(row.hasCover, isFalse);
+      expect(row.coverId, isNull);
+    });
   });
 }

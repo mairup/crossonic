@@ -138,7 +138,12 @@ class WebHelper {
     // A cover owned by the local library never has an HTTP server to request
     // it from: try downscaling a larger cached copy (scoped or unscoped), then
     // fall back to localProvider / local DB lookup, and fail cleanly if absent.
-    if (scopeServerId(coverId) == AuthRepository.localServerId) {
+    // Unscoped ids belong to the local library too — playlist covers and song
+    // rows carry the raw id — and resolve locally instead of round-tripping a
+    // server that cannot know them.
+    final coverServerId = scopeServerId(coverId);
+    if (coverServerId == AuthRepository.localServerId ||
+        coverServerId == null) {
       final rawId = scopeRawId(coverId);
       final lookupIds = rawId == coverId ? [coverId] : [coverId, rawId];
       final largerCacheObj = await _db.managers.coverCacheTable
@@ -172,7 +177,11 @@ class WebHelper {
         );
         return;
       }
-      throw StateError("Local cover not found: $coverId");
+      if (coverServerId == AuthRepository.localServerId) {
+        throw StateError("Local cover not found: $coverId");
+      }
+      // unscoped and not owned by the local library: a legacy raw remote id —
+      // the server path below answers for it
     }
 
     final uri = _subsonic.getCoverUri(coverId, size: size);

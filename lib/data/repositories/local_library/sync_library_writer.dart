@@ -11,6 +11,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart'
+    show folderCoverIdFor;
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
 import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
 import 'package:crossonic/data/repositories/local_library/tag_reader.dart';
@@ -122,7 +124,21 @@ class SyncLibraryWriter {
         tagged,
         existingLocation: existingAtTarget?.contentUri,
       );
-      await _upsert(uuid, song, targetPath, written, extension);
+      // the album cover is written before the row upsert so the row can
+      // record the art: a completed download shows its album art before the
+      // next scan re-indexes it
+      ({bool hasCover, String? directory}) cover;
+      try {
+        cover = await _writeAlbumCover(song, source);
+      } catch (e, st) {
+        Log.debug(
+          "could not write the album cover for ${song.id}",
+          e: e,
+          st: st,
+        );
+        cover = (hasCover: false, directory: null);
+      }
+      await _upsert(uuid, song, targetPath, written, extension, cover: cover);
       if (byServer != null && byServer.path != targetPath) {
         try {
           final oldLocation =
@@ -138,15 +154,6 @@ class SyncLibraryWriter {
             st: st,
           );
         }
-      }
-      try {
-        await _writeAlbumCover(song, source);
-      } catch (e, st) {
-        Log.debug(
-          "could not write the album cover for ${song.id}",
-          e: e,
-          st: st,
-        );
       }
       Log.debug(
         "sync wrote ${song.id} to '${written.relativePath}' (uuid $uuid)",
@@ -301,12 +308,19 @@ class SyncLibraryWriter {
     Song song,
     String relativePath,
     SyncFolderFile written,
-    String? extension,
-  ) async {
+    String? extension, {
+    ({bool hasCover, String? directory}) cover = (
+      hasCover: false,
+      directory: null,
+    ),
+  }) async {
     final year = song.releaseDate?.year ?? song.originalDate?.year;
     final albumArtist = song.artists.isEmpty
         ? song.displayArtist
         : song.artists.first.name;
+    final coverId = cover.hasCover && cover.directory != null
+        ? folderCoverIdFor(cover.directory!)
+        : null;
     await _database.transaction(() async {
       final atPath = await _findByPath(relativePath);
       if (atPath != null &&
@@ -349,14 +363,38 @@ class SyncLibraryWriter {
               codec: Value(_codecOf(relativePath, extension)),
               bitrate: Value(song.bitRate),
               sampleRate: Value(song.sampleRate),
-              hasCover: const Value(false),
-              coverId: const Value(null),
+              hasCover: Value(coverId != null),
+              coverId: Value(coverId),
               state: const Value('indexed'),
               lastModified: written.lastModified,
               fileSize: Value(written.size),
               scannedAt: DateTime.now(),
             ),
           );
+      // the album's other rows get the same bookkeeping in the same
+      // transaction: a completed download shows its album art before the
+      // next scan re-indexes them. Rows that already carry art (embedded,
+      // from an earlier scan) keep their own cover id.
+      final albumName = song.album?.name;
+      if (coverId != null && albumName != null) {
+        await (_database.update(
+          _database.localSongsTable,
+        )
+              ..where(
+                (t) =>
+                    t.album.equals(albumName) &
+                    t.albumArtist.equals(albumArtist) &
+                    t.state.equals('indexed') &
+                    t.hasCover.equals(false) &
+                    t.uuid.equals(uuid).not(),
+              ))
+            .write(
+              db.LocalSongsTableCompanion(
+                hasCover: const Value(true),
+                coverId: Value(coverId),
+              ),
+            );
+      }
       // the download mapping is an exact link; it is written alongside the
       // serverSongId column so the link table stays the single linking surface
       final serverConfigId = scopeServerId(song.id);
@@ -375,11 +413,19 @@ class SyncLibraryWriter {
   /// [song] or the embedded art of [source]. A cover this app never wrote is
   /// the user's own and is left alone; identical art is not rewritten.
   ///
+  /// Returns whether the directory carries a usable cover after the call —
+  /// written now, already written by an earlier sync, or the user's own — and
+  /// its directory, so [_upsert] records the art on the row: a completed
+  /// download shows its album art before the next scan.
+  ///
   /// The ownership check and the write are one critical section per directory
   /// ([_withCoverLock]): two concurrent song syncs of one album would
   /// otherwise both see "no cover yet" and both create it, and the provider
   /// answers the second create with a collision-renamed `cover.jpg (1)`.
-  Future<void> _writeAlbumCover(Song song, File source) async {
+  Future<({bool hasCover, String? directory})> _writeAlbumCover(
+    Song song,
+    File source,
+  ) async {
     final directory = syncDirectoryFor(song);
     final relativePath = '$directory/$syncAlbumCoverFileName';
     List<int>? bytes;
@@ -403,7 +449,11 @@ class SyncLibraryWriter {
         // an unreadable file has no art to add
       }
     }
-    if (bytes == null || bytes.isEmpty) return;
+    if (bytes == null || bytes.isEmpty) {
+      // no art available: the directory may still carry the user's own cover
+      final existing = await _folder.fileAt(relativePath);
+      return (hasCover: existing != null, directory: directory);
+    }
     // a final non-null binding: the closure below cannot rely on promotion
     final cover = bytes;
     final hash = sha256.convert(cover).toString();
@@ -451,6 +501,9 @@ class SyncLibraryWriter {
           );
       Log.debug("wrote the album cover for '$directory'");
     });
+    // every path through the lock leaves a usable cover.jpg in the directory:
+    // written now, identical art already in place, or the user's own
+    return (hasCover: true, directory: directory);
   }
 
   /// Cover writes for one album directory, serialized process-wide. Each

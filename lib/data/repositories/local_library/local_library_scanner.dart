@@ -277,18 +277,31 @@ class LocalLibraryScanner {
   }
 
   /// Hands [cover]'s bytes to the store once per scan. Returns whether a put
-  /// actually happened.
+  /// actually happened: false for a duplicate (an earlier track of the
+  /// directory already stored them — the bytes are in the store), for a
+  /// missing store, and for a failed one. A store failure must never abort
+  /// the scan: the row simply stays without a cover id and the read-time
+  /// fallback can still re-derive the art from the files.
   Future<bool> _storeFolderCover(
     ({String coverId, List<int> bytes}) cover,
   ) async {
-    if (!_storedFolderCovers.add(cover.coverId)) return false;
     final store = _coverStore;
     if (store == null) return false;
+    if (!_storedFolderCovers.add(cover.coverId)) return false;
     _coversWatch.start();
     _coverBytes += cover.bytes.length;
     try {
       await store.putCover(cover.coverId, cover.bytes);
       return true;
+    } catch (e, st) {
+      // the id is not marked as stored, so a later scan retries the put
+      _storedFolderCovers.remove(cover.coverId);
+      Log.debug(
+        "local library scan: could not store folder cover ${cover.coverId}",
+        e: e,
+        st: st,
+      );
+      return false;
     } finally {
       _coversWatch.stop();
     }
@@ -569,10 +582,10 @@ class LocalLibraryScanner {
         file = await _source.materialize(entry);
         final tags = await _readTags(file);
         final embeddedCover = tags.cover;
-        // hasCover/coverId record that the track has art (embedded bytes or a
-        // folder image); the bytes are only cached when a cover store exists.
-        // Without a store the id still names the source so the view can fall
-        // back to reading the carrying file's art directly.
+        // hasCover/coverId record that the track has art. Embedded art names
+        // the carrying file even without a store (the read-time fallback
+        // re-reads the file's picture); folder art is claimed only when its
+        // bytes reached the store (see below).
         var hasCover = embeddedCover != null;
         String? coverId = hasCover ? uuid : null;
         if (embeddedCover != null) {
@@ -600,8 +613,15 @@ class LocalLibraryScanner {
           );
           if (folder != null) {
             if (await _storeFolderCover(folder)) coversExtracted++;
-            hasCover = true;
-            coverId = folder.coverId;
+            // the cover id is claimed only when the bytes are in the store:
+            // a fresh put this scan, or an earlier track of the directory
+            // that already stored them. A failed store leaves the row
+            // without art (the read-time fallback can still re-derive the
+            // folder image, but the scan does not claim it).
+            if (_storedFolderCovers.contains(folder.coverId)) {
+              hasCover = true;
+              coverId = folder.coverId;
+            }
           }
         }
         // rekeying happens for the affected row only; a metadata change
