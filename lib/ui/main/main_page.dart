@@ -10,6 +10,7 @@ import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/settings_repository.dart';
@@ -124,6 +125,7 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                   sync: context.read<SyncViewModel>(),
                   localLibrary: context.read<LocalLibrarySource>(),
                   downloader: context.read<SongDownloader>(),
+                  snapshotStore: context.read<HomeSnapshotStore>(),
                 );
                 MainPage.homeViewModel = viewModel;
                 // BUG A (release): on a cold start the engine can dispatch

@@ -15,6 +15,7 @@ import 'package:crossonic/data/repositories/audio/queue/queue.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/models/server_features.dart';
+import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -60,6 +61,8 @@ class MockServerSupport extends Mock implements ServerSupport {}
 class MockLocalLibrarySource extends Mock implements LocalLibrarySource {}
 
 class MockAuthRepository extends Mock implements AuthRepository {}
+
+class MockHomeSnapshotStore extends Mock implements HomeSnapshotStore {}
 
 class MockVersionCheckerViewModel extends Mock
     implements VersionCheckerViewModel {}
@@ -123,6 +126,7 @@ void main() {
   late MockLocalLibrarySource library;
   late MockAuthRepository auth;
   late MockVersionCheckerViewModel versionChecker;
+  late MockHomeSnapshotStore snapshotStore;
 
   late BehaviorSubject<Song?> currentSubject;
   late BehaviorSubject<PlaybackStatus> statusSubject;
@@ -144,6 +148,7 @@ void main() {
     library = MockLocalLibrarySource();
     auth = MockAuthRepository();
     versionChecker = MockVersionCheckerViewModel();
+    snapshotStore = MockHomeSnapshotStore();
 
     currentSubject = BehaviorSubject<Song?>.seeded(null);
     statusSubject =
@@ -191,6 +196,17 @@ void main() {
     when(() => library.scanIfChanged()).thenAnswer((_) async => false);
     when(() => subsonic.rescanServers()).thenAnswer((_) async => 0);
 
+    // home sections paint from a persisted snapshot; an empty cache is the
+    // "no snapshot yet" state and the sections load as usual
+    when(() => snapshotStore.read(any())).thenAnswer((_) async => null);
+    when(
+      () => snapshotStore.currentSignature(),
+    ).thenAnswer((_) async => 'gen:0');
+    when(
+      () => snapshotStore.saveIfChanged(any(), any(), any()),
+    ).thenAnswer((_) async => true);
+    when(() => snapshotStore.noteRescanPass()).thenAnswer((_) async {});
+
     when(() => auth.serverFeatures)
         .thenReturn(ValueNotifier(ServerFeatures()));
 
@@ -235,6 +251,7 @@ void main() {
             ),
           ),
           Provider<LocalLibrarySource>.value(value: library),
+          Provider<HomeSnapshotStore>.value(value: snapshotStore),
           ChangeNotifierProvider<AuthRepository>.value(value: auth),
           ChangeNotifierProvider<VersionCheckerViewModel>.value(
             value: versionChecker,

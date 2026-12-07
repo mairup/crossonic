@@ -18,6 +18,7 @@ import 'package:crossonic/data/repositories/auth/models/server_features.dart';
 import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/playlist/models/playlist.dart';
@@ -86,6 +87,8 @@ class MockVersionCheckingSettings extends Mock
     implements VersionCheckingSettings {}
 
 class MockCoverRepository extends Mock implements CoverRepository {}
+
+class MockHomeSnapshotStore extends Mock implements HomeSnapshotStore {}
 
 Song _song(String id) => Song(
   id: id,
@@ -274,6 +277,18 @@ List<SingleChildWidget> _appProviders(
   // every merged read resolves to an empty section without touching mocks
   when(() => auth.servers).thenReturn(<ServerConfig>[]);
 
+  // home sections paint from a persisted snapshot; an empty cache is the
+  // "no snapshot yet" state and the sections load as usual
+  final snapshotStore = MockHomeSnapshotStore();
+  when(() => snapshotStore.read(any())).thenAnswer((_) async => null);
+  when(
+    () => snapshotStore.currentSignature(),
+  ).thenAnswer((_) async => 'gen:0');
+  when(
+    () => snapshotStore.saveIfChanged(any(), any(), any()),
+  ).thenAnswer((_) async => true);
+  when(() => snapshotStore.noteRescanPass()).thenAnswer((_) async {});
+
   return [
     Provider<AuthRepository>.value(value: auth),
     Provider<SettingsRepository>.value(value: settings),
@@ -284,6 +299,7 @@ List<SingleChildWidget> _appProviders(
         subsonicRepository: subsonic,
       ),
     ),
+    Provider<HomeSnapshotStore>.value(value: snapshotStore),
     Provider<MusicFoldersRepository>.value(value: musicFolders),
     Provider<FavoritesRepository>.value(value: favorites),
     Provider<PlaylistRepository>.value(value: playlists),

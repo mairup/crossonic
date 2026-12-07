@@ -12,6 +12,7 @@ import 'dart:math';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
@@ -28,6 +29,12 @@ class HomeViewModel extends ChangeNotifier {
   final SyncViewModel _sync;
   final LocalLibrarySource _library;
   final SongDownloader _downloader;
+
+  /// The home snapshot cache, for stamping the servers when a rescan pass
+  /// starts: their libraries may have changed, so the snapshots computed
+  /// before it are invalid. Optional — without it the home simply never
+  /// invalidates on server rescans.
+  final HomeSnapshotStore? _snapshotStore;
 
   final StreamController<bool> _refreshStream = StreamController.broadcast();
   Stream<bool> get refreshStream => _refreshStream.stream;
@@ -76,6 +83,7 @@ class HomeViewModel extends ChangeNotifier {
     required this._sync,
     required LocalLibrarySource localLibrary,
     required SongDownloader downloader,
+    this._snapshotStore,
   }) : _subsonic = subsonicRepository,
        _multiSource = multiSourceLibrary,
        _library = localLibrary,
@@ -83,7 +91,7 @@ class HomeViewModel extends ChangeNotifier {
     _refreshCoordinator = HomeRefreshCoordinator(
       sections: () => refresh(true),
       local: _scanLocalLibrary,
-      servers: _subsonic.rescanServers,
+      servers: _rescanServersStamped,
       retry: () => _downloader.retryFailedDownloads(),
     );
     // the cold-start gate runs from construction, before the first section
@@ -135,6 +143,21 @@ class HomeViewModel extends ChangeNotifier {
     final folder = _library.folder;
     if (folder == null || folder.isEmpty) return null;
     return await _library.scan();
+  }
+
+  /// A rescan pass over every server, with the home snapshot stamps taken
+  /// first: the pass means the servers' indexes are being rebuilt, so the
+  /// snapshots computed before it are invalid from now on. The stamping is
+  /// best-effort — a failure is logged and the rescans run anyway, because a
+  /// stale snapshot costs one extra refresh, while a skipped rescan costs
+  /// real content.
+  Future<int> _rescanServersStamped() async {
+    try {
+      await _snapshotStore?.noteRescanPass();
+    } catch (e, st) {
+      Log.debug("home: server rescan stamps failed", e: e, st: st);
+    }
+    return _subsonic.rescanServers();
   }
 
   /// The cold-start gate the first section load waits for: when the local
@@ -190,7 +213,7 @@ class HomeViewModel extends ChangeNotifier {
     _multiSource.clearUnreachableVerdicts();
     // kick the server rescans and the fingerprint-gated folder check off
     // concurrently: a resume must reach every source, not just the folder
-    final servers = _subsonic.rescanServers();
+    final servers = _rescanServersStamped();
     var scanned = false;
     try {
       scanned = await _library.scanIfChanged();

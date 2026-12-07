@@ -24,6 +24,7 @@ import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
+import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
@@ -176,6 +177,15 @@ Future<List<SingleChildWidget>> createProviders({
   final multiSourceLibrary = MultiSourceLibrary(
     authRepository: authRepository,
     subsonicRepository: subsonicRepository,
+  );
+
+  // the home snapshot cache: the persisted render payload of every home
+  // section, so a cold start paints the home from the database instead of
+  // waiting for a fan-out over every source
+  final homeSnapshotStore = HomeSnapshotStore(
+    database: database,
+    keyValue: keyValueRepository,
+    auth: authRepository,
   );
 
   final settings = SettingsRepository(
@@ -415,6 +425,7 @@ Future<List<SingleChildWidget>> createProviders({
     Provider.value(value: compositeLocalSource),
     Provider.value(value: subsonicRepository),
     Provider.value(value: multiSourceLibrary),
+    Provider.value(value: homeSnapshotStore),
     Provider.value(value: songRepository),
     Provider.value(value: settings),
     Provider.value(value: coverRepository),

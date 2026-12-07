@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/server_config.dart';
+import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -54,6 +55,8 @@ class MockLocalLibrarySource extends Mock implements LocalLibrarySource {}
 
 class MockSongDownloader extends Mock implements SongDownloader {}
 
+class MockHomeSnapshotStore extends Mock implements HomeSnapshotStore {}
+
 final localServer = ServerConfig(
   id: AuthRepository.localServerId,
   label: "Local library",
@@ -79,6 +82,7 @@ void main() {
   late MockSyncViewModel sync;
   late MockLocalLibrarySource library;
   late MockSongDownloader downloader;
+  late MockHomeSnapshotStore snapshotStore;
   late StreamController<void> musicFolderEvents;
 
   setUp(() {
@@ -90,7 +94,19 @@ void main() {
     sync = MockSyncViewModel();
     library = MockLocalLibrarySource();
     downloader = MockSongDownloader();
+    snapshotStore = MockHomeSnapshotStore();
     musicFolderEvents = StreamController<void>.broadcast();
+
+    // the snapshot store reads nothing here: these tests drive the load
+    // path, and an empty cache is exactly the "no snapshot yet" state
+    when(() => snapshotStore.read(any())).thenAnswer((_) async => null);
+    when(
+      () => snapshotStore.currentSignature(),
+    ).thenAnswer((_) async => 'gen:0');
+    when(
+      () => snapshotStore.saveIfChanged(any(), any(), any()),
+    ).thenAnswer((_) async => true);
+    when(() => snapshotStore.noteRescanPass()).thenAnswer((_) async {});
 
     when(() => subsonic.supports).thenReturn(supports);
     when(() => supports.randomSeed).thenReturn(false);
@@ -127,6 +143,7 @@ void main() {
         providers: [
           Provider<SubsonicRepository>.value(value: subsonic),
           Provider<MultiSourceLibrary>.value(value: multiSource),
+          Provider<HomeSnapshotStore>.value(value: snapshotStore),
           ChangeNotifierProvider<HomeViewModel>(
             create: (_) => HomeViewModel(
               settings: settings,
@@ -136,6 +153,7 @@ void main() {
               sync: sync,
               localLibrary: library,
               downloader: downloader,
+              snapshotStore: snapshotStore,
             ),
           ),
         ],

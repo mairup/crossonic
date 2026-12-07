@@ -53,7 +53,10 @@ class HomeSongList extends StatelessWidget {
               ),
             );
           }
-          return SongListSliver(songs: songs);
+          return withHomeSnapshotUpdatingBar(
+            stale: viewModel.snapshotStale,
+            sliver: SongListSliver(songs: songs),
+          );
         },
       ),
     );

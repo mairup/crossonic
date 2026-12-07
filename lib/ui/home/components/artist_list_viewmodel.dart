@@ -8,6 +8,7 @@
 
 import 'dart:async';
 
+import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
 import 'package:crossonic/ui/home/components/data_source.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
@@ -18,11 +19,27 @@ import 'package:material_ui/material_ui.dart';
 class HomeArtistListViewModel extends ChangeNotifier {
   final HomeComponentDataSource<Artist> _dataSource;
 
+  /// The persisted snapshot of this section, or null when the section does
+  /// not snapshot: a cold start paints the stored models before any source
+  /// is contacted, then refreshes in the background.
+  final HomeSectionSnapshot<Artist>? _snapshot;
+
   List<Artist>? _artists;
   List<Artist> get artists => _artists ?? [];
 
   FetchStatus _status = FetchStatus.initial;
   FetchStatus get status => _status;
+
+  /// Whether the painted content came from a snapshot whose source signature
+  /// no longer matches: it is there for the first frame, but it is not
+  /// final — the background refresh replaces it, and until that settles the
+  /// section shows its subtle updating state instead of claiming success.
+  bool _snapshotStale = false;
+  bool get snapshotStale => _snapshotStale;
+
+  /// Whether any content has been painted (snapshot or a settled load). A
+  /// failed refresh never blanks painted content.
+  bool _painted = false;
 
   StreamSubscription? _refreshStreamSub;
   final HomeViewModel _homeViewModel;
@@ -33,6 +50,7 @@ class HomeArtistListViewModel extends ChangeNotifier {
     required this._dataSource,
     Stream? refreshStream,
     required this._homeViewModel,
+    this._snapshot,
   }) {
     load().then((_) {
       // the page can be popped before the first load settles, and dispose then
@@ -61,6 +79,24 @@ class HomeArtistListViewModel extends ChangeNotifier {
   }
 
   Future<void> _load() async {
+    // Phase 1 — cold start: paint the persisted snapshot before the
+    // cold-start gate and before any network, so the first frame is complete
+    // even when every server is unreachable or asleep. Only the first load
+    // paints a snapshot; a refresh already shows content and goes straight
+    // to the read.
+    if (!_painted && _snapshot != null) {
+      final hit = await _snapshot.load(seed: _homeViewModel.seed);
+      // the page can be gone by now: notifying a disposed ChangeNotifier throws
+      if (_disposed) return;
+      if (hit != null) {
+        _artists = hit.items;
+        _status = FetchStatus.success;
+        _snapshotStale = !hit.fresh;
+        _painted = true;
+        notifyListeners();
+      }
+    }
+
     if (_status != FetchStatus.success) {
       _status = FetchStatus.loading;
       _artists = null;
@@ -81,12 +117,23 @@ class HomeArtistListViewModel extends ChangeNotifier {
     if (_disposed) return;
     switch (result) {
       case Err():
-        _status = FetchStatus.failure;
+        // a failing refresh never blanks the page: painted content stays,
+        // and snapshot content that was stale stays marked as updating —
+        // stale content is never shown as final after a settled refresh
+        if (!_painted) _status = FetchStatus.failure;
       case Ok():
         _status = FetchStatus.success;
+        _snapshotStale = false;
         _artists = result.value.toList();
+        _painted = true;
     }
     notifyListeners();
+
+    // persist for the next cold start, after the new content is on screen:
+    // an unchanged library (same signature, same payload) issues no write
+    if (result case Ok()) {
+      await _snapshot?.save(seed: _homeViewModel.seed, items: _artists!);
+    }
   }
 
   @override
