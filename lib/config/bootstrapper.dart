@@ -110,6 +110,12 @@ class _BootstrapperState extends State<Bootstrapper> {
         logRepository: widget.logRepository,
         bootReport: _boot,
       );
+      // One line that makes a field startup report readable: every stage
+      // with its final state and duration, so "which stage was slow or
+      // missing" no longer needs a debug build to answer (the +53 phone
+      // report could see the migration start and the timeouts, but not
+      // what completed).
+      Log.info("startup complete: ${_boot.describeOneLine()}");
       if (!mounted) return;
       setState(() => _providers = providers);
     } catch (e, st) {

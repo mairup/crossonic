@@ -230,12 +230,63 @@ void main() {
         },
         quarantine: (name) async => 'moved aside',
         attemptTimeout: const Duration(milliseconds: 100),
+        firstAttemptTimeout: const Duration(milliseconds: 100),
       );
 
       // all three attempts hung and were abandoned; the quarantine + rebuild
       // produced a working database instead of waiting forever
       expect(result.report.outcome, DatabaseOpenOutcome.rebuilt);
       expect(created, 4);
+      await result.database.close();
+    });
+
+    test('a slow first open completes within the migration headroom', () async {
+      var created = 0;
+      final result = await openDatabaseWithRecovery(
+        createDatabase: () {
+          created++;
+          // an open that needs longer than the retry timeout but less
+          // than the first attempt's headroom: the migration of an
+          // update on a large database
+          return Database(
+            LazyDatabase(() async {
+              await Future<void>.delayed(const Duration(milliseconds: 120));
+              return NativeDatabase.memory();
+            }),
+          );
+        },
+        attemptTimeout: const Duration(milliseconds: 50),
+        firstAttemptTimeout: const Duration(seconds: 5),
+      );
+
+      // the headroom let the slow open finish on the first attempt
+      // instead of abandoning it and retrying against its own lock
+      expect(result.report.outcome, DatabaseOpenOutcome.opened);
+      expect(result.report.attempts, 1);
+      expect(created, 1);
+      await result.database.close();
+    });
+
+    test('a wedged first attempt is abandoned at the headroom budget and the retry follows', () async {
+      var created = 0;
+      final result = await openDatabaseWithRecovery(
+        createDatabase: () {
+          created++;
+          if (created == 1) {
+            return Database(
+              LazyDatabase(() => Completer<QueryExecutor>().future),
+            );
+          }
+          return Database(NativeDatabase.memory());
+        },
+        attemptTimeout: const Duration(milliseconds: 80),
+        firstAttemptTimeout: const Duration(milliseconds: 100),
+        backoff: Duration.zero,
+      );
+
+      expect(result.report.outcome, DatabaseOpenOutcome.opened);
+      expect(result.report.attempts, 2);
+      expect(created, 2);
       await result.database.close();
     });
 

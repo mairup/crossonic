@@ -23,8 +23,10 @@ enum BootStageStatus {
   failed,
 
   /// the stage did not complete within its timeout; startup stopped
-  /// waiting on it and continued. The underlying operation may still be
-  /// running, but nothing waits for it anymore.
+  /// waiting on it and continued. The underlying operation keeps running
+  /// in the background: when it completes (or fails) afterwards, the
+  /// record is folded back to [ok] (or [failed]) — a timed-out stage is
+  /// not off for the session.
   timedOut,
 }
 
@@ -37,6 +39,12 @@ class BootStageRecord {
   final Object? error;
   final StackTrace? stackTrace;
 
+  /// True when the stage exceeded its timeout but the underlying operation
+  /// kept running and settled afterwards; [BootReport.run] folded the
+  /// result back into this record. The duration then spans the whole
+  /// operation, timeout included.
+  final bool completedLate;
+
   const BootStageRecord({
     required this.name,
     required this.status,
@@ -44,6 +52,7 @@ class BootStageRecord {
     this.endedAt,
     this.error,
     this.stackTrace,
+    this.completedLate = false,
   });
 
   Duration? get duration => endedAt?.difference(startedAt);
@@ -59,8 +68,9 @@ class BootStageRecord {
       case BootStageStatus.ok:
         final d = duration;
         buffer.write(d == null ? ": ok" : ": ok (${d.inMilliseconds} ms)");
+        if (completedLate) buffer.write(", completed after timeout");
       case BootStageStatus.failed:
-        buffer.write(": FAILED");
+        buffer.write(completedLate ? ": FAILED (after timeout)" : ": FAILED");
       case BootStageStatus.timedOut:
         buffer.write(": TIMED OUT");
     }
@@ -92,8 +102,13 @@ class BootReport extends ChangeNotifier {
   static const Duration queueTimeout = Duration(seconds: 10);
   static const Duration favoritesTimeout = Duration(seconds: 10);
   // The database stage carries its own bounded retry + quarantine + rebuild
-  // logic (see openDatabaseWithRecovery); this is the outer backstop only.
-  static const Duration databaseTimeout = Duration(seconds: 50);
+  // logic (see openDatabaseWithRecovery, whose overall budget is kept below
+  // this backstop), and its first open attempt carries migration headroom
+  // beyond the first-frame watchdog: an update's migration on a large
+  // database must finish inside its own budget instead of being abandoned
+  // and retried against the write lock it still holds. This is the outer
+  // backstop only.
+  static const Duration databaseTimeout = Duration(seconds: 60);
   static const Duration defaultStageTimeout = Duration(seconds: 10);
 
   final List<BootStageRecord> _stages = [];
@@ -141,25 +156,59 @@ class BootReport extends ChangeNotifier {
   /// The stage is recorded with its start time. If [body] throws or
   /// exceeds [timeout], the failure is logged, the record is marked, and
   /// `null` is returned — startup continues. On timeout we stop waiting
-  /// on the stage; the underlying future is not cancelled, its result may
-  /// still arrive, but nothing waits for it.
+  /// on the stage, but it is NOT off for the session: the underlying
+  /// future is never cancelled, and a background watch folds its result
+  /// back into the record when it arrives — a stage that completes late
+  /// turns [BootStageStatus.ok] again (and leaves [problems]), one that
+  /// fails late turns [BootStageStatus.failed] with its error.
   Future<T?> run<T>(
     String name,
     Future<T> Function() body, {
     Duration timeout = defaultStageTimeout,
   }) async {
     _start(name);
+    // body() may throw synchronously (a test seam or a non-async closure);
+    // that failure belongs to the stage record, not to createProviders.
+    final Future<T> future;
     try {
-      final result = await body().timeout(timeout);
+      future = body();
+    } catch (e, st) {
+      _update(name, BootStageStatus.failed, error: e, stackTrace: st);
+      Log.error(
+        "startup stage '$name' failed — continuing without it",
+        e: e,
+        st: st,
+      );
+      return null;
+    }
+    try {
+      final result = await future.timeout(timeout);
       _update(name, BootStageStatus.ok);
       return result;
     } on TimeoutException catch (e, st) {
       _update(name, BootStageStatus.timedOut, error: e, stackTrace: st);
       Log.error(
         "startup stage '$name' timed out after ${timeout.inSeconds}s — "
-        "continuing without it",
+        "continuing without it; the stage keeps running and its result "
+        "is folded back when it arrives",
         e: e,
         st: st,
+      );
+      // A timed-out stage is not off for the session: the operation was
+      // never cancelled, so a background watch folds its settled result
+      // back into the record — ok brings the feature (and the report)
+      // back, failed says so with its error.
+      unawaited(
+        future
+            .then<void>((_) => _completeLate(name, BootStageStatus.ok))
+            .catchError(
+              (Object lateError, StackTrace lateStack) => _completeLate(
+                name,
+                BootStageStatus.failed,
+                error: lateError,
+                stackTrace: lateStack,
+              ),
+            ),
       );
       return null;
     } catch (e, st) {
@@ -203,6 +252,58 @@ class BootReport extends ChangeNotifier {
       buffer.writeln("fatal: $fatal");
     }
     return buffer.toString();
+  }
+
+  /// One line: every stage with its state and duration. Logged once
+  /// startup finishes, so a field report can answer "which stage was slow
+  /// or missing" without a debug build.
+  String describeOneLine() {
+    return _stages.map((stage) {
+      final duration = stage.duration;
+      final ms = duration == null ? "" : " ${duration.inMilliseconds}ms";
+      final late = stage.completedLate ? " late" : "";
+      return "${stage.name}: ${stage.status.name}$late$ms";
+    }).join(", ");
+  }
+
+  /// Folds the settled result of a timed-out stage's still-running
+  /// operation back into its record. Only a record that is still
+  /// [BootStageStatus.timedOut] is touched — a stage that already
+  /// completed (or failed) through the normal path is left as it is.
+  void _completeLate(
+    String name,
+    BootStageStatus status, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) {
+    for (var i = _stages.length - 1; i >= 0; i--) {
+      final stage = _stages[i];
+      if (stage.name == name && stage.status == BootStageStatus.timedOut) {
+        _stages[i] = BootStageRecord(
+          name: stage.name,
+          status: status,
+          startedAt: stage.startedAt,
+          endedAt: DateTime.now(),
+          error: error,
+          stackTrace: stackTrace,
+          completedLate: true,
+        );
+        if (status == BootStageStatus.ok) {
+          Log.info(
+            "startup stage '$name' completed after its timeout — the "
+            "feature is available again",
+          );
+        } else {
+          Log.error(
+            "startup stage '$name' failed after its timeout",
+            e: error,
+            st: stackTrace,
+          );
+        }
+        break;
+      }
+    }
+    notifyListeners();
   }
 
   void _start(String name) {

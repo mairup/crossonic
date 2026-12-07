@@ -125,15 +125,21 @@ class DatabaseRecovery {
 ///
 /// A database that cannot be opened poisons its drift instance for good —
 /// the open and migration errors are cached per instance — so every attempt
-/// gets a fresh [createDatabase] instance. Each attempt is bounded by
-/// [attemptTimeout]: an open that hangs is abandoned, never waited on
-/// forever. The whole run — attempts, [backoff], quarantine and rebuild —
-/// is further bounded by [overallTimeout] (kept below the outer startup
-/// backstop, BootReport.databaseTimeout), so startup can never wait on the
-/// database longer than that budget. After [maxAttempts]
-/// failures the stored database is moved aside (native: renamed for
-/// forensics; web: removed — see [quarantineDriftDatabase]) and one final
-/// fresh open builds a new database at the current schema.
+/// gets a fresh [createDatabase] instance. The FIRST attempt carries the
+/// migration headroom ([firstAttemptTimeout], deliberately beyond the
+/// first-frame watchdog): an update's migration on a large database can
+/// legitimately run past the watchdog, and abandoning it mid-transaction
+/// would retry against the abandoned instance's own write lock and walk
+/// towards quarantine — data loss for a database that only needed a little
+/// more time. Later attempts get the standard [attemptTimeout]: an open
+/// that hangs is abandoned, never waited on forever. The whole run —
+/// attempts, [backoff], quarantine and rebuild — is further bounded by
+/// [overallTimeout] (kept below the outer startup backstop,
+/// BootReport.databaseTimeout), so startup can never wait on the database
+/// longer than that budget. After [maxAttempts] failures the stored
+/// database is moved aside (native: renamed for forensics; web: removed —
+/// see [quarantineDriftDatabase]) and one final fresh open builds a new
+/// database at the current schema.
 ///
 /// This never throws: the worst case ([DatabaseOpenOutcome.failed]) returns
 /// the degraded instance so the startup wiring continues and each
@@ -143,9 +149,10 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
   required Database Function() createDatabase,
   Future<String?> Function(String databaseName)? quarantine,
   Duration attemptTimeout = const Duration(seconds: 10),
+  Duration firstAttemptTimeout = const Duration(seconds: 30),
   Duration backoff = const Duration(milliseconds: 250),
   int maxAttempts = 3,
-  Duration overallTimeout = const Duration(seconds: 40),
+  Duration overallTimeout = const Duration(seconds: 55),
 }) async {
   quarantine ??= quarantineDriftDatabase;
 
@@ -166,10 +173,15 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
   for (var attempt = 1; attempt <= maxAttempts; attempt++) {
     if (remaining() < minAttemptBudget) break;
     attemptsMade = attempt;
+    // The first attempt carries the migration headroom; retries get the
+    // standard budget. Both are capped by what is left of the overall run.
+    final attemptBudget = attempt == 1
+        ? _minDuration(firstAttemptTimeout, remaining())
+        : _minDuration(attemptTimeout, remaining());
     Database? database;
     try {
       database = createDatabase();
-      await _probe(database).timeout(_minDuration(attemptTimeout, remaining()));
+      await _probe(database).timeout(attemptBudget);
       final report = DatabaseRecoveryReport(
         outcome: DatabaseOpenOutcome.opened,
         attempts: attempt,
