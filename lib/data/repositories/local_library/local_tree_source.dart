@@ -7,6 +7,7 @@
  */
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:flutter/foundation.dart';
@@ -101,11 +102,26 @@ class FileSystemTreeSource implements LocalTreeSource {
   }
 
   /// Every file under the root, before any audio/cover filter is applied.
+  ///
+  /// The walk and its per-file stats are IO/CPU bound and run for thousands
+  /// of entries on a real library, so they happen inside [Isolate.run]; the
+  /// closure captures only [root] (a String) and the walk itself is a static
+  /// function. Web never reaches this class ([treeSourceFor] returns null
+  /// there), but the guard keeps the inline path anywhere isolates are
+  /// unavailable.
   Future<List<LocalTreeEntry>> _files() async {
     final directory = Directory(root);
     if (!await directory.exists()) {
       throw FileSystemException("Sync folder is not accessible", root);
     }
+    if (kIsWeb) return _walk(root);
+    return Isolate.run(() => _walk(root));
+  }
+
+  /// The recursive walk itself: runs inside the [Isolate.run] above, so it
+  /// may only touch [root] and top-level helpers.
+  static Future<List<LocalTreeEntry>> _walk(String root) async {
+    final directory = Directory(root);
     final entries = <LocalTreeEntry>[];
     await for (final entity in directory.list(
       recursive: true,

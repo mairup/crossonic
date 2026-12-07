@@ -10,6 +10,7 @@ import 'package:crossonic/data/repositories/audio/players/local_song_source.dart
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
+import 'package:crossonic/data/repositories/local_library/scan_worker.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
@@ -107,7 +108,7 @@ class LocalLibrarySource implements LocalSongSource {
       final listingStartedAt = DateTime.now();
       final entries = await source.list();
       final folderImages = await _safeListFolderImages(source);
-      final fingerprint = LocalLibraryScanner.fingerprintOf(
+      final fingerprint = await LocalLibraryScanner.fingerprintOfIsolate(
         entries,
         folderImages: folderImages,
       );
@@ -149,7 +150,7 @@ class LocalLibrarySource implements LocalSongSource {
       final listingStartedAt = DateTime.now();
       final entries = await source.list();
       final folderImages = await _safeListFolderImages(source);
-      final fingerprint = LocalLibraryScanner.fingerprintOf(
+      final fingerprint = await LocalLibraryScanner.fingerprintOfIsolate(
         entries,
         folderImages: folderImages,
       );
@@ -203,12 +204,17 @@ class LocalLibrarySource implements LocalSongSource {
   }) async {
     scanning = true;
     scanStart = DateTime.now();
+    // The tag reads (and the embedded-art decode behind them) run on a
+    // worker isolate for the duration of this pass; web has no isolates and
+    // the tests keep the scanner worker-less, so both read inline as before.
+    final worker = kIsWeb ? null : ScanWorker();
     try {
       final report =
           await LocalLibraryScanner(
             database: database,
             source: source,
             coverStore: coverStore,
+            worker: worker,
           ).scan(
             entries: entries,
             folderImages: folderImages,
@@ -219,6 +225,7 @@ class LocalLibrarySource implements LocalSongSource {
       _fingerprint = fingerprint;
       return report;
     } finally {
+      await worker?.dispose();
       scanning = false;
       await refresh();
     }

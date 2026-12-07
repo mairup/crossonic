@@ -8,6 +8,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
@@ -15,12 +16,14 @@ import 'package:crossonic/data/repositories/linking/match_key.dart';
 import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
+import 'package:crossonic/data/repositories/local_library/scan_worker.dart';
 import 'package:crossonic/data/repositories/local_library/tag_reader.dart';
 import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 /// The cover id the scanner assigns to a directory's standalone folder image.
@@ -59,6 +62,11 @@ class LocalLibraryScanner {
   final LocalCoverStore? _coverStore;
   final TagReader _tagReader;
 
+  /// The tag-reading isolate, null in tests and on web: the scan then reads
+  /// inline exactly as before. Created and disposed per scan by
+  /// [LocalLibrarySource], never shared across passes.
+  final ScanWorker? worker;
+
   /// Folder-image entries indexed by directory and lowercased basename, built
   /// once at the start of a scan.
   final Map<String, Map<String, LocalTreeEntry>> _imagesByDirectory = {};
@@ -70,11 +78,22 @@ class LocalLibraryScanner {
   /// Cover ids whose bytes were already handed to the store during this scan.
   final _storedFolderCovers = <String>{};
 
+  /// Phase instrumentation of one scan pass. The scanner is created per
+  /// scan, so these accumulate within a single pass and are logged once at
+  /// debug level when [scan] finishes — evidence for where a slow scan
+  /// spends its time, not guesswork.
+  final Stopwatch _tagsWatch = Stopwatch();
+  final Stopwatch _coversWatch = Stopwatch();
+  final Stopwatch _dbWatch = Stopwatch();
+  int _tagFiles = 0;
+  int _coverBytes = 0;
+
   LocalLibraryScanner({
     required this._database,
     required this._source,
     this._coverStore,
     this._tagReader = const AudioMetadataTagReader(),
+    this.worker,
   });
 
   /// A cheap fingerprint of a listing (audio files and standalone folder cover
@@ -95,6 +114,63 @@ class LocalLibraryScanner {
     }
 
     return "${digest(entries)}:${digest(folderImages)}";
+  }
+
+  /// Listings above this size get their fingerprint computed off the UI
+  /// isolate; smaller ones stay inline (the spawn would cost more than the
+  /// digest).
+  static const int _fingerprintIsolateThreshold = 500;
+
+  /// [fingerprintOf] for a large listing, computed inside [Isolate.run]:
+  /// only the (relativePath, mtimeMs, size) records the digest reads cross
+  /// the port. The digest is byte-identical to the inline one, so a
+  /// fingerprint computed under either path compares equal — the threshold
+  /// may move between two scans of the same folder.
+  static Future<String> fingerprintOfIsolate(
+    List<LocalTreeEntry> entries, {
+    List<LocalTreeEntry> folderImages = const [],
+  }) {
+    if (kIsWeb ||
+        entries.length + folderImages.length <=
+            _fingerprintIsolateThreshold) {
+      return Future.value(
+        fingerprintOf(entries, folderImages: folderImages),
+      );
+    }
+    final audioRecords = [
+      for (final entry in entries)
+        (
+          entry.relativePath,
+          entry.lastModified.millisecondsSinceEpoch,
+          entry.size,
+        ),
+    ];
+    final imageRecords = [
+      for (final entry in folderImages)
+        (
+          entry.relativePath,
+          entry.lastModified.millisecondsSinceEpoch,
+          entry.size,
+        ),
+    ];
+    return Isolate.run(
+      () => _fingerprintFromRecords(audioRecords, imageRecords),
+    );
+  }
+
+  static String _fingerprintFromRecords(
+    List<(String, int, int)> audioRecords,
+    List<(String, int, int)> imageRecords,
+  ) {
+    String digest(List<(String, int, int)> records) {
+      final parts = <String>[
+        for (final (path, mtime, size) in records)
+          "$path\u0000$mtime\u0000$size",
+      ]..sort();
+      return sha256.convert(utf8.encode(parts.join("\n"))).toString();
+    }
+
+    return "${digest(audioRecords)}:${digest(imageRecords)}";
   }
 
   /// Fills the linking columns of a row indexed before they existed, without
@@ -208,8 +284,14 @@ class LocalLibraryScanner {
     if (!_storedFolderCovers.add(cover.coverId)) return false;
     final store = _coverStore;
     if (store == null) return false;
-    await store.putCover(cover.coverId, cover.bytes);
-    return true;
+    _coversWatch.start();
+    _coverBytes += cover.bytes.length;
+    try {
+      await store.putCover(cover.coverId, cover.bytes);
+      return true;
+    } finally {
+      _coversWatch.stop();
+    }
   }
 
   Future<List<LocalTreeEntry>> _safeListFolderImages() async {
@@ -267,6 +349,19 @@ class LocalLibraryScanner {
     final pendingBackfills = <db.LocalSongsTableData>[];
     final pendingFuzzyPrunes = <({String uuid, String? exactServerSongId})>[];
 
+    final phaseWatch = Stopwatch()..start();
+    var filesSinceYield = 0;
+
+    /// Yields to the event loop every [_dbBatchSize] files: the pass is
+    /// IO-bound and the scan worker provides the parallelism, the yield only
+    /// keeps the UI event loop breathing between batches (also when a stretch
+    /// indexes nothing and no flush is due).
+    Future<void> yieldPass() async {
+      if (++filesSinceYield < _dbBatchSize) return;
+      filesSinceYield = 0;
+      await Future<void>.delayed(Duration.zero);
+    }
+
     Future<void> flushBatch() async {
       if (pendingUpserts.isEmpty &&
           pendingCoverUpdates.isEmpty &&
@@ -283,6 +378,7 @@ class LocalLibraryScanner {
       pendingBackfills.clear();
       pendingFuzzyPrunes.clear();
 
+      _dbWatch.start();
       await _database.transaction(() async {
         for (final companion in upserts) {
           await _database
@@ -307,6 +403,7 @@ class LocalLibraryScanner {
           await _pruneFuzzyLinks(prune.uuid, prune.exactServerSongId);
         }
       });
+      _dbWatch.stop();
     }
 
     int pendingCount() =>
@@ -375,6 +472,8 @@ class LocalLibraryScanner {
         skipped++;
         if (pendingCount() >= _dbBatchSize) {
           await flushBatch();
+        } else {
+          await yieldPass();
         }
         continue;
       }
@@ -383,7 +482,7 @@ class LocalLibraryScanner {
       File? file;
       try {
         file = await _source.materialize(entry);
-        final tags = _tagReader.read(file);
+        final tags = await _readTags(file);
         final embeddedCover = tags.cover;
         // hasCover/coverId record that the track has art (embedded bytes or a
         // folder image); the bytes are only cached when a cover store exists.
@@ -393,8 +492,22 @@ class LocalLibraryScanner {
         String? coverId = hasCover ? uuid : null;
         if (embeddedCover != null) {
           if (_coverStore != null) {
-            await _coverStore.putCover(uuid, embeddedCover);
-            coversExtracted++;
+            // a cover-store failure must not abort the row into unreadable:
+            // the file is indexed, the art is simply not cached this pass
+            _coversWatch.start();
+            _coverBytes += embeddedCover.length;
+            try {
+              await _coverStore.putCover(uuid, embeddedCover);
+              coversExtracted++;
+            } catch (e, st) {
+              Log.debug(
+                "local library scan: could not store cover for ${entry.relativePath}",
+                e: e,
+                st: st,
+              );
+            } finally {
+              _coversWatch.stop();
+            }
           }
         } else {
           final folder = await _folderCover(
@@ -495,6 +608,8 @@ class LocalLibraryScanner {
 
       if (pendingCount() >= _dbBatchSize) {
         await flushBatch();
+      } else {
+        await yieldPass();
       }
     }
 
@@ -536,7 +651,38 @@ class LocalLibraryScanner {
       "skipped=$skipped unreadable=$unreadable removed=$removed "
       "covers=$coversExtracted",
     );
+    phaseWatch.stop();
+    Log.debug(
+      "local library scan phases: total=${phaseWatch.elapsedMilliseconds}ms "
+      "tags=${_tagsWatch.elapsedMilliseconds}ms/$_tagFiles files "
+      "covers=${_coversWatch.elapsedMilliseconds}ms/$_coverBytes bytes "
+      "db=${_dbWatch.elapsedMilliseconds}ms worker=${worker != null}",
+    );
     return report;
+  }
+
+  /// Reads the tags of a materialized [file]: through the scan worker when
+  /// one is attached (the parse and the embedded-art decode then run off the
+  /// UI isolate), inline otherwise. A worker hiccup (timeout, restart,
+  /// fallback) answers null and the file is read inline, so a pass never
+  /// stalls on the worker; a parse error inside the worker is the file's own
+  /// and propagates like an inline one. The worker always reads with the
+  /// default [AudioMetadataTagReader]; an injected test reader implies no
+  /// worker.
+  Future<LocalTags> _readTags(File file) async {
+    _tagsWatch.start();
+    _tagFiles++;
+    try {
+      final worker = this.worker;
+      if (worker == null) return _tagReader.read(file);
+      final result = await worker.read(file.path);
+      if (result == null) return _tagReader.read(file);
+      final tags = result.tags;
+      if (tags != null) return tags;
+      throw StateError(result.error ?? 'unreadable ${file.path}');
+    } finally {
+      _tagsWatch.stop();
+    }
   }
 }
 

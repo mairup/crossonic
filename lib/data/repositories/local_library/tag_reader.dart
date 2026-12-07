@@ -50,6 +50,17 @@ abstract class TagReader {
   LocalTags read(File file);
 }
 
+/// Reads the [LocalTags] of the file at [path]. Top-level (not a method on
+/// an instance) so a background isolate can call it without shipping one
+/// across the port; the mapping is pure. [wantCover] false skips the
+/// embedded-art decode.
+LocalTags readLocalTagsFromFile(String path, {bool wantCover = true}) {
+  return const AudioMetadataTagReader().readFromFile(
+    path,
+    wantCover: wantCover,
+  );
+}
+
 /// A [TagReader] built on `package:audio_metadata_reader`.
 ///
 /// Parser exceptions are allowed to propagate so the caller can record the
@@ -58,8 +69,11 @@ class AudioMetadataTagReader implements TagReader {
   const AudioMetadataTagReader();
 
   @override
-  LocalTags read(File file) {
-    return switch (readAllMetadata(file, getImage: true)) {
+  LocalTags read(File file) => readFromFile(file.path);
+
+  /// Reads from the file at [path]; see [readLocalTagsFromFile].
+  LocalTags readFromFile(String path, {bool wantCover = true}) {
+    return switch (readAllMetadata(File(path), getImage: wantCover)) {
       final Mp3Metadata mp3 => _fromMp3(mp3),
       final VorbisMetadata vorbis => fromVorbis(vorbis),
       final Mp4Metadata mp4 => fromMp4(mp4),

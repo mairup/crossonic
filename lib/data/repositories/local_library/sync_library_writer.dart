@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
 import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
@@ -26,6 +27,7 @@ import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -104,7 +106,7 @@ class SyncLibraryWriter {
       '${source.path}.crossonic-tagged-${DateTime.now().microsecondsSinceEpoch}',
     );
     try {
-      _tagWriter.write(source, tagged, song, extension: extension);
+      await _embedTags(source, tagged, song, extension: extension);
       final byServer = await _findByServer(song.id);
       final targetPath = await _resolveTargetPath(
         song,
@@ -167,6 +169,86 @@ class SyncLibraryWriter {
       (_database.select(
         _database.localSongsTable,
       )..where((t) => t.serverSongId.equals(serverSongId))).getSingleOrNull();
+
+  /// Embeds [song]'s tags into the tagged copy of [source].
+  ///
+  /// The write is a whole-file read plus a container rewrite, so it runs off
+  /// the UI isolate whenever the default [EmbeddingMetadataWriter] is in
+  /// use: a custom writer may capture closures and cannot cross a port, and
+  /// web has no isolates — both stay inline. The song's lazy collections
+  /// (a DB row's `.map()` results hold closures) are materialised into
+  /// concrete lists so only plain data rides the isolate message.
+  Future<void> _embedTags(
+    File source,
+    File tagged,
+    Song song, {
+    String? extension,
+  }) async {
+    if (kIsWeb || _tagWriter is! EmbeddingMetadataWriter) {
+      _tagWriter.write(source, tagged, song, extension: extension);
+      return;
+    }
+    final sendable = Song(
+      id: song.id,
+      coverId: song.coverId,
+      title: song.title,
+      displayArtist: song.displayArtist,
+      artists: song.artists.toList(),
+      album: song.album,
+      genres: song.genres.toList(),
+      duration: song.duration,
+      bpm: song.bpm,
+      trackNr: song.trackNr,
+      discNr: song.discNr,
+      trackGain: song.trackGain,
+      albumGain: song.albumGain,
+      fallbackGain: song.fallbackGain,
+      originalDate: song.originalDate,
+      releaseDate: song.releaseDate,
+      contentType: song.contentType,
+      sampleRate: song.sampleRate,
+      bitDepth: song.bitDepth,
+      bitRate: song.bitRate,
+      size: song.size,
+      suffix: song.suffix,
+    );
+    final sourcePath = source.path;
+    final taggedPath = tagged.path;
+    await _embedTagsInIsolate(sourcePath, taggedPath, sendable, extension);
+  }
+
+  /// The tag write inside [Isolate.run]. A static function on purpose: the
+  /// closure it spawns captures only its sendable arguments — a closure
+  /// written inside an instance method or another closure would drag `this`
+  /// (and with it the database connection, which cannot cross a port) into
+  /// the isolate message. Same reason as `web_helper.dart`'s resize helper.
+  static Future<void> _embedTagsInIsolate(
+    String sourcePath,
+    String taggedPath,
+    Song sendable,
+    String? extension,
+  ) {
+    return Isolate.run(() {
+      const EmbeddingMetadataWriter().write(
+        File(sourcePath),
+        File(taggedPath),
+        sendable,
+        extension: extension,
+      );
+    });
+  }
+
+  /// The embedded-art read inside [Isolate.run]; see [_embedTagsInIsolate]
+  /// for why this lives in a static function.
+  static Future<Uint8List?> _readEmbeddedCoverBytes(String path) {
+    return Isolate.run(() => readLocalTagsFromFile(path).cover);
+  }
+
+  /// The cover JPEG decode/re-encode inside [Isolate.run]; see
+  /// [_embedTagsInIsolate] for why this lives in a static function.
+  static Future<List<int>> _reencodeCoverJpeg(List<int> cover) {
+    return Isolate.run(() => syncAlbumCoverJpeg(cover));
+  }
 
   Future<db.LocalSongsTableData?> _findByPath(String relativePath) =>
       (_database.select(
@@ -310,7 +392,13 @@ class SyncLibraryWriter {
     }
     if (bytes == null || bytes.isEmpty) {
       try {
-        bytes = _tagReader.read(source).cover;
+        // the embedded-art read parses the whole file and decodes the
+        // picture payload: off the UI isolate when the default reader is
+        // in use (a custom reader may capture closures), inline on web
+        final sourcePath = source.path;
+        bytes = kIsWeb || _tagReader is! AudioMetadataTagReader
+            ? _tagReader.read(source).cover
+            : await _readEmbeddedCoverBytes(sourcePath);
       } catch (_) {
         // an unreadable file has no art to add
       }
@@ -334,7 +422,12 @@ class SyncLibraryWriter {
         '${DateTime.now().microsecondsSinceEpoch}',
       );
       try {
-        await temporary.writeAsBytes(syncAlbumCoverJpeg(cover));
+        // the JPEG decode/re-encode is the single biggest per-song finalize
+        // cost: it runs off the UI isolate (web keeps it inline)
+        final jpeg = kIsWeb
+            ? syncAlbumCoverJpeg(cover)
+            : await _reencodeCoverJpeg(cover);
+        await temporary.writeAsBytes(jpeg);
         await _folder.writeFile(
           relativePath,
           temporary,

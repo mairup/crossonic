@@ -13,6 +13,7 @@ import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
+import 'package:crossonic/data/repositories/local_library/scan_worker.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
@@ -64,6 +65,15 @@ class RecordingCoverStore implements LocalCoverStore {
   Future<void> putCover(String coverId, List<int> bytes) async {
     order.add(coverId);
     covers[coverId] = List<int>.from(bytes);
+  }
+}
+
+/// A [LocalCoverStore] whose every put fails, as a full or broken cover
+/// cache would.
+class FailingCoverStore implements LocalCoverStore {
+  @override
+  Future<void> putCover(String coverId, List<int> bytes) async {
+    throw const FileSystemException('cover store is unavailable');
   }
 }
 
@@ -578,4 +588,84 @@ void main() {
     final remaining = await allRows();
     expect(remaining.map((r) => r.uuid), ['uuid-concurrent-write']);
   });
+
+  test(
+    'a scan with the worker isolate indexes the same library as inline',
+    () async {
+      final worker = ScanWorker();
+      addTearDown(worker.dispose);
+      final store = RecordingCoverStore();
+
+      final report = await LocalLibraryScanner(
+        database: database,
+        source: FileSystemTreeSource(music.path),
+        coverStore: store,
+        worker: worker,
+      ).scan();
+
+      expect(report.indexed, 18);
+      expect(report.unreadable, 2);
+      expect(report.coversExtracted, 4);
+      expect(store.covers, hasLength(4));
+
+      final rows = await allRows();
+      expect(rows, hasLength(20));
+      final opening = await rowFor(openingPath);
+      expect(opening.title, 'Opening Track');
+      expect(opening.artist, 'Test Artist');
+      expect(opening.album, 'First Album');
+      expect(opening.trackNumber, 1);
+      expect(opening.state, 'indexed');
+      for (final path in [corruptPath, brokenPath]) {
+        expect((await rowFor(path)).state, 'unreadable', reason: path);
+      }
+    },
+  );
+
+  test(
+    'a cover-store failure keeps the row indexed, never unreadable',
+    () async {
+      final report = await LocalLibraryScanner(
+        database: database,
+        source: FileSystemTreeSource(music.path),
+        coverStore: FailingCoverStore(),
+      ).scan();
+
+      expect(report.indexed, 18);
+      expect(report.unreadable, 2);
+      expect(report.coversExtracted, 0);
+
+      final opening = await rowFor(openingPath);
+      expect(opening.state, 'indexed');
+      expect(opening.hasCover, isTrue);
+      expect(opening.coverId, opening.uuid);
+    },
+  );
+
+  test(
+    'fingerprintOfIsolate matches the inline digest across the threshold',
+    () async {
+      LocalTreeEntry entry(int i) => LocalTreeEntry(
+        relativePath: 'Artist ${i ~/ 100}/Album $i/track $i.mp3',
+        documentUri: null,
+        lastModified: DateTime.utc(2024, 1, 1).add(Duration(minutes: i)),
+        size: 1000 + i,
+        isTemporary: false,
+      );
+
+      final small = [for (var i = 0; i < 100; i++) entry(i)];
+      expect(
+        await LocalLibraryScanner.fingerprintOfIsolate(small),
+        LocalLibraryScanner.fingerprintOf(small),
+        reason: 'under the threshold stays inline and identical',
+      );
+
+      final large = [for (var i = 0; i < 600; i++) entry(i)];
+      expect(
+        await LocalLibraryScanner.fingerprintOfIsolate(large),
+        LocalLibraryScanner.fingerprintOf(large),
+        reason: 'over the threshold the isolate digest is byte-identical',
+      );
+    },
+  );
 }
