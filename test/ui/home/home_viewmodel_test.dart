@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -21,6 +22,8 @@ class MockHomeLayoutSettings extends Mock implements HomeLayoutSettings {}
 
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
+class MockMultiSourceLibrary extends Mock implements MultiSourceLibrary {}
+
 class MockMusicFoldersRepository extends Mock
     implements MusicFoldersRepository {}
 
@@ -35,6 +38,7 @@ class MockSongDownloader extends Mock implements SongDownloader {}
 void main() {
   late MockHomeLayoutSettings settings;
   late MockSubsonicRepository subsonic;
+  late MockMultiSourceLibrary multiSource;
   late MockMusicFoldersRepository musicFolders;
   late MockServerSupport supports;
   late MockSyncViewModel sync;
@@ -45,6 +49,7 @@ void main() {
   setUp(() {
     settings = MockHomeLayoutSettings();
     subsonic = MockSubsonicRepository();
+    multiSource = MockMultiSourceLibrary();
     musicFolders = MockMusicFoldersRepository();
     supports = MockServerSupport();
     sync = MockSyncViewModel();
@@ -76,6 +81,7 @@ void main() {
   HomeViewModel buildViewModel() => HomeViewModel(
     settings: settings,
     subsonicRepository: subsonic,
+    multiSourceLibrary: multiSource,
     musicFolders: musicFolders,
     sync: sync,
     localLibrary: library,
@@ -347,6 +353,19 @@ void main() {
       vm.dispose();
     });
 
+    test(
+      'a pull retries every source: it clears the cached unreachable verdicts',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        final vm = buildViewModel();
+
+        await vm.refreshAll();
+
+        verify(() => multiSource.clearUnreachableVerdicts()).called(1);
+        vm.dispose();
+      },
+    );
+
     test('two pulls at once run the work once and both settle', () async {
       when(() => supports.randomSeed).thenReturn(false);
       when(() => library.folder).thenReturn('/music');
@@ -488,6 +507,20 @@ void main() {
       await sub.cancel();
       vm.dispose();
     });
+
+    test(
+      'a resume retries every source: it clears the cached unreachable verdicts',
+      () async {
+        when(() => supports.randomSeed).thenReturn(false);
+        when(() => library.scanIfChanged()).thenAnswer((_) async => false);
+        final vm = buildViewModel();
+
+        await vm.onResumed();
+
+        verify(() => multiSource.clearUnreachableVerdicts()).called(1);
+        vm.dispose();
+      },
+    );
 
     test(
       'a resume whose folder changed rescans and reloads the home',

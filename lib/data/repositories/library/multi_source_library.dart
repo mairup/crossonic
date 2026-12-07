@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
+
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/linking/match_key.dart';
@@ -48,11 +50,35 @@ class MultiSourceLibrary {
   final AuthRepository _auth;
   final SubsonicRepository _subsonic;
 
+  /// The per-leg budget for merged reads: the connect+response time one
+  /// source is allowed before the read gives up on it and merges everything
+  /// else. Independent of the general HTTP client timeout, so one dead
+  /// server cannot stall the home for the full 15 s.
+  final Duration legBudget;
+
+  /// How long an "unreachable" verdict is cached per source, so consecutive
+  /// section loads in one home load do not each pay the full budget against
+  /// the same dead host. Cleared on a successful read, on expiry, and by
+  /// [clearUnreachableVerdicts] when a resume or refresh gesture retries
+  /// every source.
+  final Duration unreachableCooldown;
+
+  /// serverId -> the cached unreachable verdict, set when a leg misses
+  /// [legBudget] with a [TimeoutException].
+  final Map<String, _UnreachableVerdict> _unreachable = {};
+
   MultiSourceLibrary({
     required AuthRepository authRepository,
     required SubsonicRepository subsonicRepository,
+    this.legBudget = SubsonicRepository.serverLegBudget,
+    this.unreachableCooldown = const Duration(seconds: 45),
   }) : _auth = authRepository,
        _subsonic = subsonicRepository;
+
+  /// Clears every cached unreachable verdict: the next read retries the
+  /// source instead of skipping it. The pull-to-refresh gesture and the
+  /// resume hook call this, so a gesture always retries every source.
+  void clearUnreachableVerdicts() => _unreachable.clear();
 
   /// The sources a merged read fans out over: the local source first (it is
   /// always displayed and never filtered out), then every authenticated
@@ -181,38 +207,77 @@ class MultiSourceLibrary {
     return (items: items, failures: _failuresOf(legs));
   }
 
-  /// Runs [read] over every source in order, recording failures instead of
-  /// throwing. The legs keep the source order (local first) so the merge can
-  /// apply the local-wins rule.
+  /// Runs [read] over every source CONCURRENTLY, recording failures instead
+  /// of throwing. [Future.wait] keeps the legs in source order (local
+  /// first), so the merge applies the local-wins rule deterministically no
+  /// matter which leg settles first. Each leg is bounded by [legBudget]: a
+  /// source that misses the budget is a failure for that read, and the
+  /// merged result returns everything else.
   Future<List<_Leg<T>>> _fanOut<T>(
     Future<_LegOutcome<T>> Function(String serverId) read,
   ) async {
-    final out = <_Leg<T>>[];
-    for (final server in _sources()) {
-      try {
-        final outcome = await read(server.id);
-        switch (outcome) {
-          case _Failure(:final error):
-            Log.debug(
-              "multi-source read failed for ${server.id}",
-              e: error,
-              tag: "MultiSourceLibrary",
-            );
-            out.add((server: server, items: const [], error: error));
-          case _Items(:final items):
-            out.add((server: server, items: items, error: null));
-        }
-      } catch (e, st) {
-        Log.debug(
-          "multi-source read threw for ${server.id}",
-          e: e,
-          st: st,
-          tag: "MultiSourceLibrary",
-        );
-        out.add((server: server, items: const [], error: e));
+    return Future.wait([
+      for (final server in _sources()) _readLeg(server, read),
+    ]);
+  }
+
+  /// One source leg: the cached-unreachable shortcut, the budgeted read and
+  /// the verdict bookkeeping. Never throws — a failing source stays a
+  /// failure leg, exactly as the sequential fan-out recorded it.
+  Future<_Leg<T>> _readLeg<T>(
+    ServerConfig server,
+    Future<_LegOutcome<T>> Function(String serverId) read,
+  ) async {
+    final verdict = _unreachable[server.id];
+    if (verdict != null) {
+      if (verdict.until.isAfter(DateTime.now())) {
+        // within the cooldown: report the cached verdict without paying the
+        // budget against the same dead host again
+        return (server: server, items: <T>[], error: verdict.error);
       }
+      _unreachable.remove(server.id);
     }
-    return out;
+    try {
+      final outcome = await read(server.id).timeout(legBudget);
+      switch (outcome) {
+        case _Failure(:final error):
+          Log.debug(
+            "multi-source read failed for ${server.id}",
+            e: error,
+            tag: "MultiSourceLibrary",
+          );
+          return (server: server, items: <T>[], error: error);
+        case _Items(:final items):
+          // a successful read clears any stale unreachable verdict
+          _unreachable.remove(server.id);
+          return (server: server, items: items, error: null);
+      }
+    } on TimeoutException {
+      // the source missed the budget: cache the verdict for the cooldown so
+      // the next section load in this home load skips it instead of paying
+      // the full budget again
+      final error = TimeoutException(
+        "source ${server.id} missed the ${legBudget.inMilliseconds} ms leg budget",
+      );
+      _unreachable[server.id] = _UnreachableVerdict(
+        until: DateTime.now().add(unreachableCooldown),
+        error: error,
+      );
+      Log.debug(
+        "multi-source read timed out for ${server.id}",
+        e: error,
+        tag: "MultiSourceLibrary",
+      );
+      return (server: server, items: <T>[], error: error);
+    } catch (e, st) {
+      Log.debug(
+        "multi-source read threw for ${server.id}",
+        e: e,
+        st: st,
+        tag: "MultiSourceLibrary",
+      );
+      return (server: server, items: <T>[], error: e);
+    }
   }
 
   List<SourceFailure> _failuresOf<T>(List<_Leg<T>> legs) => [
@@ -315,6 +380,14 @@ class MultiSourceLibrary {
 
 /// One source leg of a fan-out: its items, or the error it failed with.
 typedef _Leg<T> = ({ServerConfig server, List<T> items, Object? error});
+
+/// A cached "this source is unreachable" verdict: until [until], reads skip
+/// the source and report [error] without paying the leg budget again.
+class _UnreachableVerdict {
+  _UnreachableVerdict({required this.until, required this.error});
+  final DateTime until;
+  final Object error;
+}
 
 /// Internal outcome of one source leg.
 sealed class _LegOutcome<T> {}

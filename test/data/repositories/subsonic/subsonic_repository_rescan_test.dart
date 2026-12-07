@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
+
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/song/song_repository.dart';
@@ -184,6 +186,81 @@ void main() {
     verifyNever(() => service.getScanStatus(any()));
     verifyNever(
       () => service.startScan(any(), fullScan: any(named: "fullScan")),
+    );
+  });
+
+  test(
+    "rescanServers bounds a dead server by the budget and still rescans the "
+    "alive one",
+    () async {
+      when(() => auth.servers).thenReturn([
+        server("srvDead", "dead.example"),
+        server("srvAlive", "alive.example"),
+      ]);
+      stubServer("srvDead", "dead.example");
+      stubServer("srvAlive", "alive.example");
+      // the dead server's status check never answers: only the budget ends it
+      final never = Completer<Result<ScanStatusModel>>();
+      when(() => service.getScanStatus(any())).thenAnswer((invocation) async {
+        final con = invocation.positionalArguments.single as Connection;
+        if (con.baseUri.host == "dead.example") return never.future;
+        return Result.ok(status(scanning: false));
+      });
+      when(
+        () => service.startScan(any(), fullScan: false),
+      ).thenAnswer((_) async => Result.ok(status(scanning: true)));
+
+      const budget = Duration(milliseconds: 300);
+      final sw = Stopwatch()..start();
+      final started = await repository.rescanServers(budget: budget);
+      sw.stop();
+
+      expect(started, 1, reason: "the reachable server was still rescanned");
+      expect(
+        sw.elapsed,
+        lessThan(budget * 3),
+        reason:
+            "the dead leg is bounded by the budget, not the 15 s HTTP timeout",
+      );
+      final captured =
+          verify(() => service.startScan(captureAny(), fullScan: false))
+              .captured
+              .single as Connection;
+      expect(captured.baseUri.host, "alive.example");
+    },
+  );
+
+  test("rescanServers runs the server legs concurrently", () async {
+    when(() => auth.servers).thenReturn([
+      server("srvA", "a.example"),
+      server("srvB", "b.example"),
+    ]);
+    stubServer("srvA", "a.example");
+    stubServer("srvB", "b.example");
+    // both servers answer slowly (150 ms per call): sequential legs would
+    // take 2 x (150 + 150) ms, concurrent legs ~300 ms
+    when(() => service.getScanStatus(any())).thenAnswer((_) async {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      return Result.ok(status(scanning: false));
+    });
+    when(() => service.startScan(any(), fullScan: false)).thenAnswer(
+      (_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        return Result.ok(status(scanning: true));
+      },
+    );
+
+    final sw = Stopwatch()..start();
+    final started = await repository.rescanServers(
+      budget: const Duration(seconds: 5),
+    );
+    sw.stop();
+
+    expect(started, 2);
+    expect(
+      sw.elapsed,
+      lessThan(const Duration(milliseconds: 450)),
+      reason: "the two legs overlap instead of summing",
     );
   });
 }

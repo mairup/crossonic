@@ -78,6 +78,14 @@ class SubsonicRepository {
   final SongRepository _songs;
   final MusicFoldersRepository _musicFolders;
 
+  /// The budget for one server leg of a concurrent fan-out — the merged home
+  /// reads in MultiSourceLibrary and [rescanServers]: the connect+response
+  /// time a single server is allowed before the read gives up on it and
+  /// returns everything else. Independent of the general HTTP client timeout
+  /// (15 s) in SubsonicService, so one unreachable server cannot stall the
+  /// home for the full timeout.
+  static const Duration serverLegBudget = Duration(seconds: 5);
+
   /// The support of the active server; existing view code depends on it.
   ServerSupport get supports => supportsFor(null);
 
@@ -390,25 +398,49 @@ class SubsonicRepository {
   ///
   /// The local source is skipped (its scan is fingerprint-gated in
   /// [LocalLibrarySource.scanIfChanged]); servers that are not authenticated
-  /// or already scanning are skipped too. One unreachable server is reported
-  /// as its own empty leg and never aborts the rest. Returns the number of
-  /// servers a scan was actually started on.
-  Future<int> rescanServers() async {
-    var started = 0;
+  /// are skipped too. The server legs run CONCURRENTLY, each bounded by
+  /// [budget] (default [serverLegBudget]): one unreachable server is
+  /// reported as its own failed leg and never stalls or aborts the rest, so
+  /// a dead host cannot gate the pull-to-refresh coordinator. Returns the
+  /// number of servers a scan was actually started on.
+  Future<int> rescanServers({Duration budget = serverLegBudget}) async {
+    final legs = <Future<bool>>[];
     for (final server in _auth.servers) {
-      if (server.isLocal || server.id == AuthRepository.localServerId) continue;
+      if (server.isLocal || server.id == AuthRepository.localServerId) {
+        continue;
+      }
       if (!_auth.isServerAuthenticated(server.id)) continue;
-      final status = await getScanStatus(serverId: server.id);
+      legs.add(_rescanServer(server.id, budget));
+    }
+    final started = await Future.wait(legs);
+    return started.where((didStart) => didStart).length;
+  }
+
+  /// One server's rescan leg: the status check, then the start, each call
+  /// bounded by [budget]. A leg that misses the budget or errors is this
+  /// server's own failure — it is never thrown and never gates the others.
+  Future<bool> _rescanServer(String serverId, Duration budget) async {
+    try {
+      final status = await getScanStatus(serverId: serverId).timeout(budget);
       switch (status) {
         case Err():
-          continue; // an unreachable server never aborts the rest
+          return false; // an unreachable server is its own failed leg
         case Ok():
-          if (status.value.scanning) continue; // an in-flight scan is not stacked
+          if (status.value.scanning) {
+            return false; // an in-flight scan is not stacked
+          }
       }
-      final result = await startScan(serverId: server.id);
-      if (result is Ok) started++;
+      final result = await startScan(serverId: serverId).timeout(budget);
+      return result is Ok;
+    } catch (e, st) {
+      Log.debug(
+        "rescan leg failed for $serverId",
+        e: e,
+        st: st,
+        tag: "SubsonicRepository",
+      );
+      return false;
     }
-    return started;
   }
 
   Future<Result<Iterable<Artist>>> getArtists({String? serverId}) async {

@@ -118,20 +118,20 @@ void main() {
     HomeContentOption option,
   ) async {
     when(() => settings.selectedOptions).thenReturn([option]);
+    final multiSource = MultiSourceLibrary(
+      authRepository: auth,
+      subsonicRepository: subsonic,
+    );
     await tester.pumpWidget(
       MultiProvider(
         providers: [
           Provider<SubsonicRepository>.value(value: subsonic),
-          Provider<MultiSourceLibrary>.value(
-            value: MultiSourceLibrary(
-              authRepository: auth,
-              subsonicRepository: subsonic,
-            ),
-          ),
+          Provider<MultiSourceLibrary>.value(value: multiSource),
           ChangeNotifierProvider<HomeViewModel>(
             create: (_) => HomeViewModel(
               settings: settings,
               subsonicRepository: subsonic,
+              multiSourceLibrary: multiSource,
               musicFolders: musicFolders,
               sync: sync,
               localLibrary: library,

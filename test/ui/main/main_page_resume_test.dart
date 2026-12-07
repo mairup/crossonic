@@ -15,6 +15,7 @@ import 'package:crossonic/data/repositories/audio/queue/queue.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/models/server_features.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
@@ -227,6 +228,12 @@ void main() {
             value: musicFolders,
           ),
           Provider<SubsonicRepository>.value(value: subsonic),
+          Provider<MultiSourceLibrary>.value(
+            value: MultiSourceLibrary(
+              authRepository: auth,
+              subsonicRepository: subsonic,
+            ),
+          ),
           Provider<LocalLibrarySource>.value(value: library),
           ChangeNotifierProvider<AuthRepository>.value(value: auth),
           ChangeNotifierProvider<VersionCheckerViewModel>.value(

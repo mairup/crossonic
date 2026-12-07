@@ -6,6 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
+
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
@@ -654,6 +656,314 @@ void main() {
       final result = await library.artists(limit: 2);
 
       expect(result.items, hasLength(2));
+    });
+  });
+
+  group("fan-out budget and cooldown", () {
+    /// A library with injected budgets, so the tests measure the bound in
+    /// milliseconds instead of the production default.
+    MultiSourceLibrary budgeted({
+      Duration legBudget = const Duration(milliseconds: 300),
+      Duration cooldown = const Duration(seconds: 30),
+    }) => MultiSourceLibrary(
+      authRepository: auth,
+      subsonicRepository: subsonic,
+      legBudget: legBudget,
+      unreachableCooldown: cooldown,
+    );
+
+    test(
+      "a source that never answers is a failure within the budget and the "
+      "local items still render",
+      () async {
+        stubRegistry(
+          servers: [localServer, server("srvDead")],
+          authenticated: {"srvDead"},
+        );
+        stubStarred("local", [makeSong(id: "local:s1")]);
+        // the dead source's leg never completes: only the budget can end it
+        final never = Completer<Result<Iterable<Song>>>();
+        when(
+          () => subsonic.getStarredSongs(serverId: "srvDead"),
+        ).thenAnswer((_) => never.future);
+
+        const budget = Duration(milliseconds: 300);
+        final lib = budgeted(legBudget: budget);
+        final sw = Stopwatch()..start();
+        final result = await lib.starredSongs();
+        sw.stop();
+
+        expect(
+          result.items.map((s) => s.id),
+          ["local:s1"],
+          reason: "the live source still renders",
+        );
+        expect(result.failures, hasLength(1));
+        expect(result.failures.single.serverId, "srvDead");
+        expect(result.failures.single.error, isA<TimeoutException>());
+        expect(
+          sw.elapsed,
+          lessThan(budget * 3),
+          reason: "the wall time stays under budget x a small factor",
+        );
+      },
+    );
+
+    test(
+      "a source that answers late but inside the budget has its items merged",
+      () async {
+        stubRegistry(
+          servers: [localServer, server("srvLate")],
+          authenticated: {"srvLate"},
+        );
+        stubStarred("local", [makeSong(id: "local:s1")]);
+        when(() => subsonic.getStarredSongs(serverId: "srvLate")).thenAnswer(
+          (_) async {
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+            return Result.ok([makeSong(id: "srvLate:s2", title: "Late")]);
+          },
+        );
+
+        final lib = budgeted(legBudget: const Duration(seconds: 2));
+        final result = await lib.starredSongs();
+
+        expect(
+          result.items.map((s) => s.id),
+          containsAll(["local:s1", "srvLate:s2"]),
+          reason: "the late answer lands inside the budget and merges",
+        );
+        expect(result.failures, isEmpty);
+      },
+    );
+
+    test(
+      "the legs run concurrently: two slow sources overlap instead of summing",
+      () async {
+        stubRegistry(
+          servers: [localServer, server("srvA")],
+          authenticated: {"srvA"},
+        );
+        when(() => subsonic.getStarredSongs(serverId: "local")).thenAnswer(
+          (_) async {
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+            return Result.ok([makeSong(id: "local:s1")]);
+          },
+        );
+        when(() => subsonic.getStarredSongs(serverId: "srvA")).thenAnswer(
+          (_) async {
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+            // a distinct title: _songKey dedupes by title/artist/album/duration,
+            // and with the defaults both songs would collapse into one
+            return Result.ok([makeSong(id: "srvA:s2", title: "Remote")]);
+          },
+        );
+
+        final lib = budgeted(legBudget: const Duration(seconds: 2));
+        final sw = Stopwatch()..start();
+        final result = await lib.starredSongs();
+        sw.stop();
+
+        expect(result.items, hasLength(2));
+        expect(
+          sw.elapsed,
+          lessThan(const Duration(milliseconds: 320)),
+          reason: "two 200 ms legs overlap; sequential would take ~400 ms",
+        );
+      },
+    );
+
+    test(
+      "the merged order is identical whether the slow leg is local or remote",
+      () async {
+        Future<List<String>> mergedIds({
+          required Duration localDelay,
+          required Duration remoteDelay,
+        }) async {
+          final a = MockAuthRepository();
+          final s = MockSubsonicRepository();
+          final lib = MultiSourceLibrary(
+            authRepository: a,
+            subsonicRepository: s,
+            legBudget: const Duration(seconds: 2),
+          );
+          when(() => a.servers).thenReturn([localServer, server("srvA")]);
+          when(() => a.isServerAuthenticated(any())).thenReturn(true);
+          when(() => s.getStarredSongs(serverId: "local")).thenAnswer(
+            (_) async {
+              await Future<void>.delayed(localDelay);
+              return Result.ok([
+                makeSong(id: "local:s1", title: "One"),
+                makeSong(id: "local:s2", title: "Two"),
+              ]);
+            },
+          );
+          when(() => s.getStarredSongs(serverId: "srvA")).thenAnswer(
+            (_) async {
+              await Future<void>.delayed(remoteDelay);
+              return Result.ok([
+                makeSong(id: "srvA:s3", title: "Three"),
+                makeSong(id: "srvA:s4", title: "Four"),
+              ]);
+            },
+          );
+          final result = await lib.starredSongs();
+          return result.items.map((song) => song.id).toList();
+        }
+
+        final slowLocal = await mergedIds(
+          localDelay: const Duration(milliseconds: 200),
+          remoteDelay: Duration.zero,
+        );
+        final slowRemote = await mergedIds(
+          localDelay: Duration.zero,
+          remoteDelay: const Duration(milliseconds: 200),
+        );
+
+        expect(
+          slowLocal,
+          slowRemote,
+          reason: "the merge follows the registry order, not the settle order",
+        );
+        expect(
+          slowLocal,
+          ["local:s1", "srvA:s3", "local:s2", "srvA:s4"],
+          reason: "round-robin over the sources, local first",
+        );
+      },
+    );
+
+    test(
+      "a second read within the cooldown skips the dead host and still "
+      "reports the failure",
+      () async {
+        stubRegistry(
+          servers: [localServer, server("srvDead")],
+          authenticated: {"srvDead"},
+        );
+        stubStarred("local", [makeSong(id: "local:s1")]);
+        final never = Completer<Result<Iterable<Song>>>();
+        when(
+          () => subsonic.getStarredSongs(serverId: "srvDead"),
+        ).thenAnswer((_) => never.future);
+
+        final lib = budgeted(
+          legBudget: const Duration(milliseconds: 300),
+          cooldown: const Duration(seconds: 30),
+        );
+
+        final first = await lib.starredSongs();
+        expect(first.failures.single.serverId, "srvDead");
+
+        // the next section load in the same home load: the verdict is cached,
+        // so the dead host is not contacted again and no budget is paid
+        final sw = Stopwatch()..start();
+        final second = await lib.starredSongs();
+        sw.stop();
+
+        expect(second.items.map((s) => s.id), ["local:s1"]);
+        expect(second.failures.single.serverId, "srvDead");
+        expect(second.failures.single.error, isA<TimeoutException>());
+        expect(
+          sw.elapsed,
+          lessThan(const Duration(milliseconds: 100)),
+          reason: "the cached verdict skips the budget entirely",
+        );
+        verify(() => subsonic.getStarredSongs(serverId: "srvDead")).called(1);
+      },
+    );
+
+    test(
+      "an expired verdict is retried and a successful read clears it",
+      () async {
+        stubRegistry(
+          servers: [localServer, server("srvDead")],
+          authenticated: {"srvDead"},
+        );
+        stubStarred("local", [makeSong(id: "local:s1")]);
+        final never = Completer<Result<Iterable<Song>>>();
+        var alive = false;
+        when(() => subsonic.getStarredSongs(serverId: "srvDead")).thenAnswer((
+          _,
+        ) {
+          if (!alive) return never.future;
+          return Future.value(
+            Result.ok([makeSong(id: "srvDead:s9", title: "Back")]),
+          );
+        });
+
+        final lib = budgeted(
+          legBudget: const Duration(milliseconds: 200),
+          cooldown: const Duration(milliseconds: 100),
+        );
+
+        await lib.starredSongs(); // the verdict is set
+        await Future<void>.delayed(const Duration(milliseconds: 150)); // it expires
+        alive = true; // the server came back
+
+        final result = await lib.starredSongs();
+
+        expect(
+          result.items.map((s) => s.id),
+          containsAll(["local:s1", "srvDead:s9"]),
+        );
+        expect(result.failures, isEmpty);
+        verify(() => subsonic.getStarredSongs(serverId: "srvDead")).called(2);
+      },
+    );
+
+    test("clearUnreachableVerdicts forces an immediate retry", () async {
+      stubRegistry(
+        servers: [localServer, server("srvDead")],
+        authenticated: {"srvDead"},
+      );
+      stubStarred("local", [makeSong(id: "local:s1")]);
+      final never = Completer<Result<Iterable<Song>>>();
+      var alive = false;
+      // a manual counter: mocktail marks calls as verified, so two verifies
+      // on the same matcher would not see the cumulative count
+      var deadCalls = 0;
+      when(() => subsonic.getStarredSongs(serverId: "srvDead")).thenAnswer((
+        _,
+      ) {
+        deadCalls++;
+        if (!alive) return never.future;
+        return Future.value(
+          Result.ok([makeSong(id: "srvDead:s9", title: "Back")]),
+        );
+      });
+
+      final lib = budgeted(
+        legBudget: const Duration(milliseconds: 200),
+        cooldown: const Duration(seconds: 30), // would normally skip
+      );
+
+      await lib.starredSongs(); // the verdict is set, cooldown fresh
+      expect(deadCalls, 1);
+      alive = true;
+      final skipped = await lib.starredSongs();
+      expect(
+        skipped.failures,
+        hasLength(1),
+        reason: "within the cooldown the dead verdict is reported",
+      );
+      expect(
+        deadCalls,
+        1,
+        reason: "within the cooldown the dead host is not contacted again",
+      );
+
+      lib.clearUnreachableVerdicts(); // what refreshAll/onResumed do
+      final retried = await lib.starredSongs();
+      expect(
+        deadCalls,
+        2,
+        reason: "a cleared verdict forces an immediate retry",
+      );
+      expect(
+        retried.items.map((s) => s.id),
+        containsAll(["local:s1", "srvDead:s9"]),
+      );
+      expect(retried.failures, isEmpty);
     });
   });
 }

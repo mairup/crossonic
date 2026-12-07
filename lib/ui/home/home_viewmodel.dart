@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
@@ -23,6 +24,7 @@ import 'package:flutter/foundation.dart';
 class HomeViewModel extends ChangeNotifier {
   final HomeLayoutSettings _settings;
   final SubsonicRepository _subsonic;
+  final MultiSourceLibrary _multiSource;
   final SyncViewModel _sync;
   final LocalLibrarySource _library;
   final SongDownloader _downloader;
@@ -69,11 +71,13 @@ class HomeViewModel extends ChangeNotifier {
   HomeViewModel({
     required this._settings,
     required SubsonicRepository subsonicRepository,
+    required MultiSourceLibrary multiSourceLibrary,
     required MusicFoldersRepository musicFolders,
     required this._sync,
     required LocalLibrarySource localLibrary,
     required SongDownloader downloader,
   }) : _subsonic = subsonicRepository,
+       _multiSource = multiSourceLibrary,
        _library = localLibrary,
        _downloader = downloader {
     _refreshCoordinator = HomeRefreshCoordinator(
@@ -160,6 +164,9 @@ class HomeViewModel extends ChangeNotifier {
   /// A pull on the home page: refresh every source concurrently and complete
   /// only when all of them settled.
   Future<HomeRefreshReport> refreshAll() async {
+    // a gesture retries every source: drop the cached unreachable verdicts
+    // so a server that came back is read again instead of skipped
+    _multiSource.clearUnreachableVerdicts();
     final report = await _refreshCoordinator.run();
     _lastReport = report;
     return report;
@@ -178,6 +185,9 @@ class HomeViewModel extends ChangeNotifier {
   /// something in it changed since the last scan — and reload the home
   /// sections only when a source actually did work.
   Future<void> onResumed() async {
+    // resume retries every source too: clear the cached unreachable verdicts
+    // before the rescans and the section reloads kick off
+    _multiSource.clearUnreachableVerdicts();
     // kick the server rescans and the fingerprint-gated folder check off
     // concurrently: a resume must reach every source, not just the folder
     final servers = _subsonic.rescanServers();

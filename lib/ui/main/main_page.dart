@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
+import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -118,6 +119,7 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                 final viewModel = HomeViewModel(
                   settings: context.read<SettingsRepository>().homeLayout,
                   subsonicRepository: context.read(),
+                  multiSourceLibrary: context.read<MultiSourceLibrary>(),
                   musicFolders: context.read(),
                   sync: context.read<SyncViewModel>(),
                   localLibrary: context.read<LocalLibrarySource>(),
