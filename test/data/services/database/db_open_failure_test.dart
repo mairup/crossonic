@@ -86,7 +86,7 @@ void main() {
 
     test('a probe version mismatch classifies as migrationFailed with the found version', () {
       final failure = classifyDatabaseOpenFailure(
-        StateError('database is at schema version 13, expected 19'),
+        StateError('database is at schema version 13, expected 20'),
       );
       expect(failure.kind, DatabaseOpenFailureKind.migrationFailed);
       expect(failure.schemaVersionOnDisk, 13);
@@ -95,12 +95,12 @@ void main() {
     test('a wrapped DatabaseMigrationError classifies as migrationFailed', () {
       // The migration strategy (card t_1b9aa6c2) wraps every upgrade-chain
       // failure in DatabaseMigrationError, whose toString names the version
-      // range: 'Database migration 13→19 failed: <cause>'. The classifier
+      // range: 'Database migration 13→20 failed: <cause>'. The classifier
       // keys off the message so it also works when the web worker has
       // serialized the error down to a string.
       final failure = classifyDatabaseOpenFailure(
         StateError(
-          'Database migration 13→19 failed: Bad state: No element',
+          'Database migration 13→20 failed: Bad state: No element',
         ),
       );
       expect(failure.kind, DatabaseOpenFailureKind.migrationFailed);
@@ -113,8 +113,8 @@ void main() {
       // not a failed migration.
       final failure = classifyDatabaseOpenFailure(
         StateError(
-          'Database migration 99→19 failed: Bad state: runMigrationSteps '
-          'was asked to downgrade from versions 99 to 19.',
+          'Database migration 99→20 failed: Bad state: runMigrationSteps '
+          'was asked to downgrade from versions 99 to 20.',
         ),
       );
       expect(failure.kind, DatabaseOpenFailureKind.unknownSchema);

@@ -15,7 +15,7 @@ import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Card t_202b4b0d: the 13→19 upgrade has to be proven against a *real*
+// Card t_202b4b0d: the 13→20 upgrade has to be proven against a *real*
 // schema-13 database file — the version the stable (build-36-era) release
 // ships — not just against drift's in-memory schema snapshots. The fixture
 // (test/drift/db/fixtures/schema13_seed.sqlite, regenerable with
@@ -26,7 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 // These tests pin four things the parent card (t_1b9aa6c2) handed off:
 //  1. the fixture really is v13 state (no v14+ tables or views),
 //  2. the upgrade chain runs end to end on it and every seeded row survives,
-//     readable through the v19 typed API (which also proves the fixture's
+//     readable through the v20 typed API (which also proves the fixture's
 //     converter wire format — JSON artists/genres, Date strings — matches
 //     what production wrote),
 //  3. a future-version database fails typed and the open-path classifier
@@ -97,6 +97,12 @@ void main() {
       'local_songs',
       'song_links',
       'sync_album_covers',
+      'local_artist_aggregate',
+      'local_album_aggregate',
+      'local_genre_aggregate',
+      'home_snapshot',
+      'local_scan_state',
+      'local_scan_directory',
     ]) {
       expect(names, isNot(contains(table)), reason: '$table leaked into v13');
     }
@@ -107,7 +113,7 @@ void main() {
     await db.close();
   });
 
-  test('13→19 migrates the fixture end to end with every seeded row intact',
+  test('13→20 migrates the fixture end to end with every seeded row intact',
       () async {
     final file = await copyFixture('migration_13_fixture');
     final db = Database(NativeDatabase(file));
@@ -115,9 +121,9 @@ void main() {
     // The first query opens the database and runs the upgrade chain; a
     // throw here would fail the test (no uncaught exceptions).
     final version = await db.customSelect('PRAGMA user_version').get();
-    expect(version.first.data['user_version'], 19);
+    expect(version.first.data['user_version'], 20);
 
-    // --- seeded v13 rows survive, through the v19 typed API ---------------
+    // --- seeded v13 rows survive, through the v20 typed API --------------
     // Typed reads also prove the converter wire format: artists/genres are
     // stored as JSON (as the v13-era app wrote them) and parse back into
     // ArtistRef/List<String>; releaseDate parses through DateConverter.
@@ -165,7 +171,9 @@ void main() {
     );
 
     final keyValues = await db.select(db.keyValueTable).get();
-    expect(keyValues, hasLength(3));
+    // 3 seeded rows + the `local_index_generation` counter row the 19→20
+    // step seeds.
+    expect(keyValues, hasLength(4));
     expect(
       keyValues.firstWhere((k) => k.key == 'theme').value,
       'dark',
@@ -175,6 +183,10 @@ void main() {
           .firstWhere((k) => k.key == 'queue_manager.current_song')
           .value,
       'song-1',
+    );
+    expect(
+      keyValues.firstWhere((k) => k.key == 'local_index_generation').value,
+      '0',
     );
 
     final covers = await db.select(db.coverCacheTable).get();
@@ -217,6 +229,14 @@ void main() {
     expect(await db.select(db.songLinksTable).get(), isEmpty);
     expect(await db.select(db.syncAlbumCoversTable).get(), isEmpty);
     expect(await db.select(db.localSongsTable).get(), isEmpty);
+
+    // --- the v20 cached-read-layer tables exist and are empty -------------
+    expect(await db.select(db.localArtistAggregateTable).get(), isEmpty);
+    expect(await db.select(db.localAlbumAggregateTable).get(), isEmpty);
+    expect(await db.select(db.localGenreAggregateTable).get(), isEmpty);
+    expect(await db.select(db.homeSnapshotTable).get(), isEmpty);
+    expect(await db.select(db.localScanStateTable).get(), isEmpty);
+    expect(await db.select(db.localScanDirectoryTable).get(), isEmpty);
 
     // --- the views are live, not just present ------------------------------
     // Index one local track and check both aggregations see it. This also
@@ -275,7 +295,7 @@ void main() {
     expect(error, isA<DatabaseMigrationError>());
     final migrationError = error! as DatabaseMigrationError;
     expect(migrationError.fromVersion, 99);
-    expect(migrationError.toVersion, 19);
+    expect(migrationError.toVersion, 20);
     expect(migrationError.isDowngrade, isTrue);
     expect(migrationError.cause, isStateError);
     await db.close();
@@ -309,7 +329,7 @@ void main() {
       throwsA(
         isA<DatabaseMigrationError>()
             .having((e) => e.fromVersion, 'fromVersion', 13)
-            .having((e) => e.toVersion, 'toVersion', 19)
+            .having((e) => e.toVersion, 'toVersion', 20)
             .having((e) => e.isDowngrade, 'isDowngrade', isFalse)
             .having(
               (e) => e.cause,

@@ -18,7 +18,13 @@ import 'package:crossonic/data/services/database/tables/collection_download.dart
 import 'package:crossonic/data/services/database/tables/cover_cache.dart';
 import 'package:crossonic/data/services/database/tables/download_task.dart';
 import 'package:crossonic/data/services/database/tables/favorites_table.dart';
+import 'package:crossonic/data/services/database/tables/home_snapshot.dart';
 import 'package:crossonic/data/services/database/tables/key_value.dart';
+import 'package:crossonic/data/services/database/tables/local_album_aggregate.dart';
+import 'package:crossonic/data/services/database/tables/local_artist_aggregate.dart';
+import 'package:crossonic/data/services/database/tables/local_genre_aggregate.dart';
+import 'package:crossonic/data/services/database/tables/local_scan_directory.dart';
+import 'package:crossonic/data/services/database/tables/local_scan_state.dart';
 import 'package:crossonic/data/services/database/tables/local_songs.dart';
 import 'package:crossonic/data/services/database/tables/log_message.dart';
 import 'package:crossonic/data/services/database/tables/playlist.dart';
@@ -60,6 +66,12 @@ part 'database.g.dart';
     LocalSongsTable,
     SongLinksTable,
     SyncAlbumCoversTable,
+    LocalArtistAggregateTable,
+    LocalAlbumAggregateTable,
+    LocalGenreAggregateTable,
+    HomeSnapshotTable,
+    LocalScanStateTable,
+    LocalScanDirectoryTable,
   ],
   include: {'views.drift'},
 )
@@ -71,7 +83,7 @@ class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 19;
+  int get schemaVersion => 20;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -235,6 +247,43 @@ class Database extends _$Database {
                 // Folder art: one cover.jpg per managed album directory, with the
                 // ownership record that lets a rewrite tell app art from user art.
                 await m.createTable(schema.syncAlbumCovers);
+              },
+              from19To20: (m, schema) async {
+                // Cached read layer: everything the app currently recomputes on
+                // every read (artist/album/genre aggregates, home section
+                // snapshots, folder scan state) gets its storage here, in one
+                // migration, so the writer cards never bump the schema in
+                // parallel. Nothing reads or writes these tables yet.
+                await m.createTable(schema.localArtistAggregate);
+                await m.createIndex(schema.localArtistAggregateSort);
+                await m.createTable(schema.localAlbumAggregate);
+                await m.createIndex(schema.localAlbumAggregateRecent);
+                await m.createIndex(schema.localAlbumAggregateName);
+                await m.createIndex(schema.localAlbumAggregateArtist);
+                await m.createIndex(schema.localAlbumAggregateYear);
+                await m.createIndex(schema.localAlbumAggregatePlayCount);
+                await m.createTable(schema.localGenreAggregate);
+                await m.createTable(schema.homeSnapshot);
+                await m.createTable(schema.localScanState);
+                await m.createTable(schema.localScanDirectory);
+                // Monotonic local-index generation counter: the scanner bumps
+                // it on every scan that changed any row, and a home snapshot's
+                // source_signature reads it, so invalidation is one integer
+                // comparison. Seeded here so the row exists from the migration.
+                await customStatement(
+                  'INSERT OR IGNORE INTO key_value ("key", "value") '
+                  "VALUES ('local_index_generation', '0')",
+                );
+                // The local_albums/local_artists view SQL changed after the
+                // schema-19 snapshot was dumped (cover_id fallback + json_each
+                // artist expansion), so databases that migrated through 19
+                // still carry the old definitions while fresh installs get the
+                // new ones. Recreate both views so every path converges on the
+                // current definitions recorded in the schema-20 snapshot.
+                await customStatement('DROP VIEW IF EXISTS local_albums');
+                await customStatement('DROP VIEW IF EXISTS local_artists');
+                await m.createView(schema.localAlbums);
+                await m.createView(schema.localArtists);
               },
             ),
           ),
