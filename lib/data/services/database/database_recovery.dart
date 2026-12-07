@@ -151,6 +151,12 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
 
   final budget = Stopwatch()..start();
   Duration remaining() => overallTimeout - budget.elapsed;
+  // The smallest budget an attempt (or the quarantine/rebuild leg) is worth
+  // starting with. A window this short cannot even reach the probe, and
+  // starting one leaves the outcome to a timer tick: an attempt could be
+  // admitted with a fraction of a millisecond left, which makes the hard
+  // overall ceiling depend on scheduler jitter instead of the budget.
+  const minAttemptBudget = Duration(milliseconds: 25);
 
   Object? lastError;
   StackTrace? lastStackTrace;
@@ -158,7 +164,7 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
   var attemptsMade = 0;
 
   for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-    if (remaining() <= Duration.zero) break;
+    if (remaining() < minAttemptBudget) break;
     attemptsMade = attempt;
     Database? database;
     try {
@@ -212,7 +218,7 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
   // database aside and build a fresh one. The quarantine itself must not be
   // able to strand the startup.
   String? quarantineDetail;
-  if (remaining() > Duration.zero) {
+  if (remaining() >= minAttemptBudget) {
     try {
       quarantineDetail = await quarantine(
         Database.databaseName,
@@ -228,7 +234,7 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
     quarantineDetail = 'quarantine skipped: open budget exhausted';
   }
 
-  if (remaining() > Duration.zero) {
+  if (remaining() >= minAttemptBudget) {
     Database? fresh;
     try {
       fresh = createDatabase();
