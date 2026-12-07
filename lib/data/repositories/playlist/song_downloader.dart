@@ -396,39 +396,58 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   Future<void> init() async {
     if (kIsWeb) return;
     Log.debug("initializing song downloader...");
+    // A cold start on a phone spent the whole boot budget here, so each step
+    // reports its own cost: the next log names the one that is slow instead
+    // of leaving it to a 15 s timeout.
+    final sw = Stopwatch()..start();
+    void mark(String step) {
+      Log.debug("downloader init: $step ${sw.elapsedMilliseconds}ms");
+      sw.reset();
+    }
+
     _downloadFavorites =
         await _keyValue.loadBool(favoritesDownloadKey) ?? false;
     _syncQuality = syncQualityFromStored(
       await _keyValue.loadString(syncQualityKey),
     );
+    mark("key values");
     // the requests survive a restart, so they are loaded before _dir exists:
     // no sync pass can then run against an empty request set and take a
     // synced collection's files for files that left the library.
     loadSyncedCollections(await _db.managers.collectionDownloadTable.get());
+    mark("synced collections");
     await resolveSyncFolder();
+    mark("resolve sync folder");
 
     if (Platform.isAndroid) {
       // the plugin's own cache dir under the support directory is not part of
       // the library, and old builds left it behind
       final applicationSupport = await getApplicationSupportDirectory();
-      applicationSupport.list().forEach((file) {
-        if (path
-            .basename(file.path)
-            .startsWith("com.bbflight.background_downloader")) {
-          file.delete();
-        }
-      });
+      unawaited(
+        applicationSupport.list().forEach((file) {
+          if (path
+              .basename(file.path)
+              .startsWith("com.bbflight.background_downloader")) {
+            file.delete();
+          }
+        }),
+      );
+      mark("application support");
     }
 
     await FileDownloader().trackTasksInGroup(_taskGroup);
+    mark("track tasks");
     FileDownloader().registerCallbacks(
       group: _taskGroup,
       taskStatusCallback: _statusCallback,
     );
+    mark("register callbacks");
     // the folder may be one the user already kept other files in, so only a
     // file that belongs to the offline library counts as a downloaded song
     final library = await offlineSongIds();
+    mark("offline song ids (${library.length})");
     await reconcileSyncFolder(library);
+    mark("reconcile sync folder");
     for (final t
         in await _db.managers.downloadTask
             .filter(
@@ -451,6 +470,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         }
       }
     }
+    mark("task rows");
     notifyListeners();
   }
 
