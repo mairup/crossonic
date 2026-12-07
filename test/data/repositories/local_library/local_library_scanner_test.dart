@@ -62,6 +62,9 @@ class RecordingCoverStore implements LocalCoverStore {
   final Map<String, List<int>> covers = {};
 
   @override
+  Future<bool> hasReadyCover(String coverId) async => true;
+
+  @override
   Future<void> putCover(String coverId, List<int> bytes) async {
     order.add(coverId);
     covers[coverId] = List<int>.from(bytes);
@@ -71,6 +74,9 @@ class RecordingCoverStore implements LocalCoverStore {
 /// A [LocalCoverStore] whose every put fails, as a full or broken cover
 /// cache would.
 class FailingCoverStore implements LocalCoverStore {
+  @override
+  Future<bool> hasReadyCover(String coverId) async => true;
+
   @override
   Future<void> putCover(String coverId, List<int> bytes) async {
     throw const FileSystemException('cover store is unavailable');

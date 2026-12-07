@@ -294,6 +294,77 @@ class LocalLibraryScanner {
     }
   }
 
+  /// Re-reads the art behind [row] when its cached bytes are gone. A cover
+  /// row outlives its cache file (Android clears the cache directory on
+  /// storage pressure) and a local cover has no server to ask, so the only
+  /// recovery is the source itself: the art the row was originally given —
+  /// the album directory's folder image, or the track's embedded art — and
+  /// the other one only as a fallback. Returns the row update, or null when
+  /// no art can be recovered.
+  Future<
+    ({String uuid, bool hasCover, String? coverId, DateTime scannedAt})?
+  >
+  _repairLocalCover(
+    db.LocalSongsTableData row,
+    LocalTreeEntry entry,
+    DateTime now,
+  ) async {
+    final store = _coverStore;
+    if (store == null) return null;
+    if (await store.hasReadyCover(row.coverId ?? row.uuid)) return null;
+    final dir = p.posix.dirname(entry.relativePath);
+
+    Future<({String uuid, bool hasCover, String? coverId, DateTime scannedAt})?>
+    fromFolderArt() async {
+      final cover = await _folderCover(dir);
+      if (cover == null || !await _storeFolderCover(cover)) return null;
+      return (
+        uuid: row.uuid,
+        hasCover: true,
+        coverId: cover.coverId,
+        scannedAt: now,
+      );
+    }
+
+    Future<({String uuid, bool hasCover, String? coverId, DateTime scannedAt})?>
+    fromEmbeddedArt() async {
+      File? file;
+      try {
+        file = await _source.materialize(entry);
+        final tags = _tagReader.read(file);
+        final bytes = tags.cover;
+        if (bytes == null || bytes.isEmpty) return null;
+        await store.putCover(row.uuid, bytes);
+        return (
+          uuid: row.uuid,
+          hasCover: true,
+          coverId: row.uuid,
+          scannedAt: now,
+        );
+      } catch (e, st) {
+        Log.debug(
+          "local library scan: could not repair cover for ${entry.relativePath}",
+          e: e,
+          st: st,
+        );
+        return null;
+      } finally {
+        if (file != null && entry.isTemporary) {
+          try {
+            if (await file.exists()) await file.delete();
+          } catch (_) {}
+        }
+      }
+    }
+
+    // Folder art needs no tag read, so it goes first when the row was given
+    // the directory's art; an embedded-art row keeps its own bytes.
+    if (row.coverId == folderCoverIdFor(dir)) {
+      return await fromFolderArt() ?? await fromEmbeddedArt();
+    }
+    return await fromEmbeddedArt() ?? await fromFolderArt();
+  }
+
   Future<List<LocalTreeEntry>> _safeListFolderImages() async {
     try {
       return await _source.listFolderImages();
@@ -467,6 +538,20 @@ class LocalLibraryScanner {
                 ));
               }
             }
+          }
+        }
+        // A local cover whose cache file was evicted (the OS clears an app's
+        // cache directory; the rows survive) has no bytes any more, and a
+        // local cover has no server to re-fetch from — that album would show
+        // a placeholder forever. Re-extract it here, while the listing is
+        // already in hand; folder art first, embedded art only if needed.
+        if (existing.state == 'indexed' &&
+            existing.hasCover &&
+            _coverStore != null) {
+          final repaired = await _repairLocalCover(existing, entry, now);
+          if (repaired != null) {
+            pendingCoverUpdates.add(repaired);
+            coversExtracted++;
           }
         }
         skipped++;

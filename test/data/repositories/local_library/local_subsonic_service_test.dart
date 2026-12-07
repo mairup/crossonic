@@ -52,6 +52,9 @@ class RecordingCoverStore implements LocalCoverStore {
   final Map<String, List<int>> covers = {};
 
   @override
+  Future<bool> hasReadyCover(String coverId) async => true;
+
+  @override
   Future<void> putCover(String coverId, List<int> bytes) async {
     order.add(coverId);
     covers[coverId] = List<int>.from(bytes);

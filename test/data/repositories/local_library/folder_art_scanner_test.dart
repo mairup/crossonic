@@ -25,10 +25,19 @@ class RecordingCoverStore implements LocalCoverStore {
   final List<String> order = [];
   final Map<String, List<int>> covers = {};
 
+  /// Ids whose bytes are gone, as after the OS cleared the cache directory:
+  /// the row may still exist, but nothing can be read from it.
+  final Set<String> evicted = {};
+
+  @override
+  Future<bool> hasReadyCover(String coverId) async =>
+      !evicted.contains(coverId);
+
   @override
   Future<void> putCover(String coverId, List<int> bytes) async {
     order.add(coverId);
     covers[coverId] = List<int>.from(bytes);
+    evicted.remove(coverId);
   }
 }
 
@@ -248,6 +257,41 @@ void main() {
       final third = await rowFor(thirdPath);
       expect(third.coverId, folderCoverIdFor(firstAlbumDir));
     });
+
+    test(
+      're-extracts local art whose cached bytes were evicted',
+      () async {
+        final folderCover = pngOf(red: 170);
+        await writeCover(music, firstAlbumDir, 'cover.jpg', folderCover);
+
+        final store = RecordingCoverStore();
+        await scannerFor(store).scan();
+
+        final folderCoverId = folderCoverIdFor(firstAlbumDir);
+        final third = await rowFor(thirdPath);
+        expect(third.coverId, folderCoverId);
+        final opening = await rowFor(openingPath);
+        expect(opening.coverId, opening.uuid);
+
+        // the OS cleared the cache directory: the rows survive, the bytes do
+        // not, and a local cover has no server to re-fetch it from
+        store.evicted.add(folderCoverId);
+        store.evicted.add(opening.uuid);
+
+        await scannerFor(store).scan();
+
+        // folder art is re-read from the directory, embedded art from the file
+        expect(store.order.where((id) => id == folderCoverId), hasLength(2));
+        expect(store.order.where((id) => id == opening.uuid), hasLength(2));
+        expect(store.evicted, isEmpty);
+        expect(
+          store.covers[folderCoverId],
+          folderCover,
+          reason: 'the album art must come back byte for byte',
+        );
+      },
+    );
+
 
     test(
       'prefers cover.jpg over folder.png and folder.jpg over cover.png',
