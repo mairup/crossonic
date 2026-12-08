@@ -601,6 +601,20 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     return (rowMs - songMs).abs() <= 2000;
   }
 
+  /// Attaches the downloader plugin's task tracking once its handshake with
+  /// the native side completes. Bounded so a plugin that never answers leaves
+  /// a trace instead of a silent hang.
+  Future<void> _attachTaskTracking() async {
+    try {
+      await FileDownloader()
+          .trackTasksInGroup(_taskGroup)
+          .timeout(const Duration(seconds: 30));
+      Log.debug("downloader init: task tracking attached");
+    } catch (e) {
+      Log.debug("downloader init: task tracking not attached: $e");
+    }
+  }
+
   Future<void> init() async {
     if (kIsWeb) return;
     Log.debug("initializing song downloader...");
@@ -645,12 +659,16 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       mark("application support");
     }
 
-    await FileDownloader().trackTasksInGroup(_taskGroup);
-    mark("track tasks");
     FileDownloader().registerCallbacks(
       group: _taskGroup,
       taskStatusCallback: _statusCallback,
     );
+    // trackTasks awaits the plugin's `ready` handshake with the native side,
+    // which can outlive the boot budget on a cold start (it was the stage
+    // that never finished). Attach it in the background and never gate the
+    // stage on it; a task that completes while we wait is picked up when it
+    // answers, and the download rows below already come from our database.
+    unawaited(_attachTaskTracking());
     mark("register callbacks");
     // the folder may be one the user already kept other files in, so only a
     // file that belongs to the offline library counts as a downloaded song
