@@ -601,6 +601,51 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     return (rowMs - songMs).abs() <= 2000;
   }
 
+  /// Walks the sync folder and fills in the download status. Runs after the
+  /// boot stage so a large library cannot hold the startup screen; the status
+  /// it discovers is published through [notifyListeners].
+  Future<void> _reconcileInBackground() async {
+    final sw = Stopwatch()..start();
+    void mark(String step) {
+      Log.debug("downloader init (background): $step ${sw.elapsedMilliseconds}ms");
+      sw.reset();
+    }
+    try {
+      // the folder may be one the user already kept other files in, so only a
+      // file that belongs to the offline library counts as a downloaded song
+      final library = await offlineSongIds();
+      mark("offline song ids (${library.length})");
+      await reconcileSyncFolder(library);
+      mark("reconcile sync folder");
+      for (final t
+          in await _db.managers.downloadTask
+              .filter(
+                (f) =>
+                    f.group(_taskGroup) &
+                    f.type(DownloaderStorage.typeRecord) &
+                    f.status.isIn([
+                      TaskStatus.enqueued.name,
+                      TaskStatus.running.name,
+                      TaskStatus.paused.name,
+                    ]),
+              )
+              .get()) {
+        if (t.status == TaskStatus.running.name) {
+          _downloadStatus[t.taskId] = DownloadStatus.downloading;
+        } else {
+          _downloadStatus[t.taskId] = DownloadStatus.enqueued;
+          if (t.status == TaskStatus.paused.name) {
+            _paused.add(t.taskId);
+          }
+        }
+      }
+      mark("task rows");
+      notifyListeners();
+    } catch (e, st) {
+      Log.debug("downloader init (background) failed: $e", e: e, st: st);
+    }
+  }
+
   /// Attaches the downloader plugin's task tracking once its handshake with
   /// the native side completes. Bounded so a plugin that never answers leaves
   /// a trace instead of a silent hang.
@@ -670,36 +715,11 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     // answers, and the download rows below already come from our database.
     unawaited(_attachTaskTracking());
     mark("register callbacks");
-    // the folder may be one the user already kept other files in, so only a
-    // file that belongs to the offline library counts as a downloaded song
-    final library = await offlineSongIds();
-    mark("offline song ids (${library.length})");
-    await reconcileSyncFolder(library);
-    mark("reconcile sync folder");
-    for (final t
-        in await _db.managers.downloadTask
-            .filter(
-              (f) =>
-                  f.group(_taskGroup) &
-                  f.type(DownloaderStorage.typeRecord) &
-                  f.status.isIn([
-                    TaskStatus.enqueued.name,
-                    TaskStatus.running.name,
-                    TaskStatus.paused.name,
-                  ]),
-            )
-            .get()) {
-      if (t.status == TaskStatus.running.name) {
-        _downloadStatus[t.taskId] = DownloadStatus.downloading;
-      } else {
-        _downloadStatus[t.taskId] = DownloadStatus.enqueued;
-        if (t.status == TaskStatus.paused.name) {
-          _paused.add(t.taskId);
-        }
-      }
-    }
-    mark("task rows");
-    notifyListeners();
+    // The folder walk below is the expensive half and nothing on screen needs
+    // it before the app paints: the boot screen was held here while it ran.
+    // It continues behind the first frame and the download status it fills
+    // arrives through notifyListeners.
+    unawaited(_reconcileInBackground());
   }
 
   /// Resolves the folder the sync writes to: the stored setting when it is
