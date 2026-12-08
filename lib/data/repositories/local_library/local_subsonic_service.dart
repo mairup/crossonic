@@ -386,10 +386,6 @@ class LocalSubsonicService extends SubsonicService {
         );
   }
 
-  Future<List<LocalSongsTableData>> _indexedRows() => (database.select(
-    database.localSongsTable,
-  )..where((t) => t.state.equals("indexed"))).get();
-
   Future<LocalSongsTableData?> _row(String rawId) async {
     final uuid = scopeRawId(rawId);
     return (database.select(database.localSongsTable)
@@ -809,7 +805,16 @@ class LocalSubsonicService extends SubsonicService {
     if (minBpm != null || maxBpm != null) {
       return Result.ok(SongsModel(song: const []));
     }
-    final rows = await _indexedRows();
+    await _ensureAggregates();
+    // Paging clamps mirror the old `_page`: a negative size is an empty page,
+    // a negative offset starts at the first row.
+    final rawCount = count ?? 10;
+    final rawOffset = offset ?? 0;
+    final pageSize = rawCount < 0 ? 0 : rawCount;
+    final pageOffset = rawOffset < 0 ? 0 : rawOffset;
+    if (pageSize == 0) {
+      return Result.ok(SongsModel(song: const []));
+    }
     final starredSongs = await _favoritesOfType("song");
     final genreSet = genres.map(normalize).toSet();
     final artistIdSet = artistIds.map(scopeRawId).toSet();
@@ -817,83 +822,209 @@ class LocalSubsonicService extends SubsonicService {
     final query = search?.trim().toLowerCase();
     final seedValue = seed ?? "crossonic";
 
-    final filtered = rows.where((row) {
-      if (query != null && query.isNotEmpty) {
-        final haystack = [
-          row.title,
-          row.artist,
-          row.album,
-        ].whereType<String>().map((value) => value.toLowerCase());
-        if (!haystack.any((value) => value.contains(query))) return false;
-      }
-      if (starred && !starredSongs.containsKey(row.uuid)) return false;
-      if (fromYear != null && (row.year == null || row.year! < fromYear)) {
-        return false;
-      }
-      if (toYear != null && (row.year == null || row.year! > toYear)) {
-        return false;
-      }
-      if (genreSet.isNotEmpty) {
-        final genre = row.genre;
-        if (genre == null || !genreSet.contains(normalize(genre))) {
-          return false;
-        }
-      }
-      if (artistIdSet.isNotEmpty) {
-        final names = {if (row.artist != null) row.artist!, ...row.artists};
-        final matches = names.any(
-          (name) => artistIdSet.contains(localArtistId(name)),
-        );
-        if (!matches) return false;
-      }
-      if (albumIdSet.isNotEmpty) {
-        final albumId = _albumIdOf(row);
-        if (albumId == null || !albumIdSet.contains(albumId)) return false;
-      }
-      return true;
-    }).toList();
+    // Every filter folds into one parameterised WHERE over the index, so a
+    // call reads its page's rows — never the whole table. The id-shaped
+    // filters (artistIds, albumIds) and the genre filter resolve through the
+    // rollups first: their keys are Dart-side hashes / Unicode-aware
+    // normalisations no SQL expression reproduces — the same resolution
+    // getSongsByGenre and the byGenre album sort use.
+    final songsTable = database.localSongsTable;
+    final where = <String>["state = ?"];
+    final variables = <Variable>[Variable.withString("indexed")];
 
-    int compare(LocalSongsTableData a, LocalSongsTableData b) {
-      switch (orderBy) {
-        case SongsSortMode.release:
-          final aYear = a.year != null && a.year! > 0 ? a.year : null;
-          final bYear = b.year != null && b.year! > 0 ? b.year : null;
-          return _compareNullable(aYear, bYear, desc: orderDesc);
-        case SongsSortMode.added:
-          final result = a.scannedAt.compareTo(b.scannedAt);
-          return orderDesc ? -result : result;
-        case SongsSortMode.starred:
-          return _compareNullable(
-            starredSongs[a.uuid],
-            starredSongs[b.uuid],
-            desc: orderDesc,
-          );
-        case SongsSortMode.random:
-          final aKey = _seededKey(seedValue, a.uuid);
-          final bKey = _seededKey(seedValue, b.uuid);
-          final result = aKey.compareTo(bKey);
-          return orderDesc ? -result : result;
-        case SongsSortMode.title:
-        case SongsSortMode.lastPlayed:
-        case SongsSortMode.playCount:
-        case SongsSortMode.bpm:
-        case null:
-          final result = _compareNames(a.title ?? "", b.title ?? "");
-          return orderDesc ? -result : result;
-      }
+    // search: the old code lowercased title/artist/album (without trimming)
+    // and tested `contains(query)`; instr(lower(col), ?) > 0 is the same
+    // substring test, and a NULL column matches nothing, as before.
+    if (query != null && query.isNotEmpty) {
+      where.add(
+        "(instr(lower(title), ?) > 0 OR instr(lower(artist), ?) > 0"
+        " OR instr(lower(album), ?) > 0)",
+      );
+      variables.addAll([
+        Variable.withString(query),
+        Variable.withString(query),
+        Variable.withString(query),
+      ]);
     }
 
-    filtered.sort((a, b) {
-      final result = compare(a, b);
-      if (result != 0) return result;
-      return a.uuid.compareTo(b.uuid);
-    });
-    final songs = _children(filtered, starredSongs: starredSongs);
+    // starred: the favorites rows the old map keyed on — `local:` + uuid,
+    // type song — as an EXISTS, so pending/failed rows still drop out.
+    if (starred) {
+      where.add(
+        "EXISTS(SELECT 1 FROM favorites fv"
+        " WHERE fv.type = 'song' AND fv.id = 'local:' || local_songs.uuid)",
+      );
+    }
 
-    return Result.ok(
-      SongsModel(song: _page(songs, count ?? 10, offset ?? 0).toList()),
+    if (fromYear != null) {
+      where.add("year >= ?");
+      variables.add(Variable.withInt(fromYear));
+    }
+    if (toYear != null) {
+      where.add("year <= ?");
+      variables.add(Variable.withInt(toYear));
+    }
+
+    if (genreSet.isNotEmpty) {
+      // Resolve the query genres to the exact genre values they match
+      // (trim/case-insensitive, Unicode-aware) through the small genre
+      // rollup, then match them with a parameterised IN.
+      final genreRows = await database.select(
+        database.localGenreAggregateTable,
+      ).get();
+      final matches = genreRows
+          .map((row) => row.genre)
+          .where((value) => genreSet.contains(normalize(value)))
+          .toSet();
+      if (matches.isEmpty) {
+        return Result.ok(SongsModel(song: const []));
+      }
+      where.add("genre IN (${_sqlPlaceholders(matches.length)})");
+      variables.addAll(matches.map(Variable.withString));
+    }
+
+    if (artistIdSet.isNotEmpty) {
+      // The requested ids are hashes of normalised names; the artist rollup
+      // maps them back to display names. The old filter matched the `artist`
+      // column and the credited `artists` list — never the album artist — by
+      // hashing every name; the same set, matched on the normalised name.
+      final artistRows = await (database.select(
+        database.localArtistAggregateTable,
+      )..where((t) => t.artistId.isIn(artistIdSet.toList()))).get();
+      if (artistRows.isEmpty) {
+        return Result.ok(SongsModel(song: const []));
+      }
+      final names = artistRows.map((row) => row.name).toList();
+      // Both sides go through lower(trim(?)): the rollup name is raw, the
+      // column is normalised in SQL — the same shape getAppearsOn uses.
+      final placeholders = List.filled(names.length, "lower(trim(?))").join(", ");
+      where.add(
+        "(lower(trim(artist)) IN ($placeholders)"
+        " OR EXISTS(SELECT 1 FROM json_each(artists) je"
+        " WHERE lower(trim(je.value)) IN ($placeholders)))",
+      );
+      variables.addAll(names.map(Variable.withString));
+      variables.addAll(names.map(Variable.withString));
+    }
+
+    if (albumIdSet.isNotEmpty) {
+      // Album ids hash the normalised (album, album-artist) pair; the album
+      // rollup maps them back to the pair. Rows match on the same pair the
+      // old `_albumIdOf` keyed on — album non-null, the effective album
+      // artist `COALESCE(album_artist, artist, '')`.
+      final albumRows = await (database.select(
+        database.localAlbumAggregateTable,
+      )..where((t) => t.albumId.isIn(albumIdSet.toList()))).get();
+      if (albumRows.isEmpty) {
+        return Result.ok(SongsModel(song: const []));
+      }
+      final pairs = <String>[];
+      for (final row in albumRows) {
+        pairs.add(
+          "(album IS NOT NULL AND lower(trim(album)) = lower(trim(?))"
+          " AND lower(trim(COALESCE(album_artist, artist, ''))) = lower(trim(?)))",
+        );
+        variables
+          ..add(Variable.withString(row.name))
+          ..add(Variable.withString(row.albumArtistName));
+      }
+      where.add("(${pairs.join(" OR ")})");
+    }
+
+    final whereSql = where.join(" AND ");
+
+    // The seeded random draw hashes the caller seed into the order, which no
+    // index can serve: read the matching ids, draw the page in Dart — the
+    // same deterministic draw as before — and fetch just that page's rows,
+    // the shape getRandomSongs already uses.
+    if (orderBy == SongsSortMode.random) {
+      final idRows = await database
+          .customSelect(
+            "SELECT uuid FROM local_songs WHERE $whereSql",
+            variables: variables,
+            readsFrom: {songsTable},
+          )
+          .get();
+      final uuids = idRows.map((row) => row.read<String>("uuid")).toList();
+      uuids.sort((a, b) {
+        final result = _seededKey(seedValue, a).compareTo(
+          _seededKey(seedValue, b),
+        );
+        if (result != 0) return orderDesc ? -result : result;
+        return a.compareTo(b);
+      });
+      final paged = _page(uuids, rawCount, rawOffset);
+      if (paged.isEmpty) {
+        return Result.ok(SongsModel(song: const []));
+      }
+      final songs = _children(
+        await _rowsForUuids(paged),
+        starredSongs: starredSongs,
+      );
+      return Result.ok(SongsModel(song: songs));
+    }
+
+    // Every other sort is one ORDER BY + LIMIT/OFFSET query returning just
+    // the page's ids, then the page's rows. The ORDER BY clauses reproduce
+    // the old Dart comparators exactly, tie-breaks included: `uuid`
+    // ascending is the old final tie-break, and the release/starred sorts
+    // keep their null keys last in both directions.
+    final needsStarredJoin = orderBy == SongsSortMode.starred;
+    final from = needsStarredJoin
+        ? "FROM local_songs LEFT JOIN favorites sf"
+            " ON sf.type = 'song' AND sf.id = 'local:' || local_songs.uuid"
+        : "FROM local_songs";
+    final direction = orderDesc ? "DESC" : "ASC";
+    final orderBySql = switch (orderBy) {
+      SongsSortMode.release =>
+        "ORDER BY CASE WHEN year > 0 THEN 0 ELSE 1 END,"
+            " CASE WHEN year > 0 THEN year END $direction,"
+            " uuid",
+      SongsSortMode.added => "ORDER BY scanned_at $direction, uuid",
+      SongsSortMode.starred =>
+        "ORDER BY sf.starred IS NULL, sf.starred $direction, uuid",
+      _ =>
+        "ORDER BY lower(COALESCE(title, '')) $direction,"
+            " COALESCE(title, '') $direction, uuid",
+    };
+    final idRows = await database
+        .customSelect(
+          "SELECT uuid $from WHERE $whereSql"
+          " $orderBySql LIMIT ? OFFSET ?",
+          variables: [
+            ...variables,
+            Variable.withInt(pageSize),
+            Variable.withInt(pageOffset),
+          ],
+          readsFrom: needsStarredJoin
+              ? {songsTable, database.favoritesTable}
+              : {songsTable},
+        )
+        .get();
+    final uuids = idRows.map((row) => row.read<String>("uuid")).toList();
+    if (uuids.isEmpty) {
+      return Result.ok(SongsModel(song: const []));
+    }
+    final songs = _children(
+      await _rowsForUuids(uuids),
+      starredSongs: starredSongs,
     );
+    return Result.ok(SongsModel(song: songs));
   }
+
+  /// The indexed rows for [uuids], in that order — a page's rows after an
+  /// id-level query, never a full-table load.
+  Future<List<LocalSongsTableData>> _rowsForUuids(List<String> uuids) async {
+    if (uuids.isEmpty) return const [];
+    final rows = await (database.select(
+      database.localSongsTable,
+    )..where((t) => t.state.equals("indexed") & t.uuid.isIn(uuids))).get();
+    final byUuid = {for (final row in rows) row.uuid: row};
+    return [for (final uuid in uuids) byUuid[uuid]!];
+  }
+
+  /// `?` placeholders for an IN list of [count] values.
+  String _sqlPlaceholders(int count) => List.filled(count, "?").join(", ");
 
   @override
   Future<Result<SongsModel>> getSongsByGenre(

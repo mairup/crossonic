@@ -317,6 +317,247 @@ void main() {
 
     await instrumented.close();
   });
+
+  // -- getSongs (card t_55de49ed) -------------------------------------------
+  //
+  // The old getSongs full-loaded every indexed row (`_indexedRows`) and
+  // filtered, sorted and paged in Dart. The rewrite pushes the filters and
+  // every SQL-servable sort into one parameterised query; the seeded random
+  // draw stays Dart-side by nature (its order is a hash of the caller seed),
+  // but even that reads only the matching ids, never the rows. Each case
+  // below measures one call against the 5,000-row fixture and compares the
+  // model with the plain (uninstrumented) database's.
+
+  test('getSongs seeded random draws in Dart over ids and matches the plain model',
+      () async {
+    final instrumented = await buildBoundedFixture(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    final instrumentedService = serviceFor(instrumented);
+    // Warm-up: the aggregate bootstrap (and its rebuild writes) happens here.
+    await instrumentedService.getSongs(
+      con,
+      orderBy: SongsSortMode.random,
+      seed: 'bounded-seed',
+      count: 10,
+    );
+    counter.reset();
+
+    final measured = await instrumentedService.getSongs(
+      con,
+      orderBy: SongsSortMode.random,
+      seed: 'bounded-seed',
+      count: 10,
+    );
+    final instrumentedJson = canonicalOf(measured);
+
+    final plain = await buildBoundedFixture(null);
+    final plainJson = canonicalOf(
+      await serviceFor(plain)
+          .getSongs(con, orderBy: SongsSortMode.random, seed: 'bounded-seed', count: 10),
+    );
+    await plain.close();
+
+    final fullRow = counter.fullRowLocalSongsSelects;
+    // ignore: avoid_print
+    print(
+      'BOUNDED getSongs_random: selects=${counter.selects.length} '
+      'rows=${counter.totalRows} localSongsSelects=${counter.localSongsSelects.length} '
+      'fullRowLocalSongsSelects=${fullRow.length} '
+      'fullRowRows=${fullRow.fold<int>(0, (sum, entry) => sum + entry.rows)} '
+      'writes=${counter.writes.length} batches=${counter.batches} '
+      'sha256=${sha256Of(instrumentedJson)}',
+    );
+
+    expect(instrumentedJson, plainJson,
+        reason:
+            'the instrumented getSongs random model must equal the plain one');
+    expect(counter.writes, isEmpty, reason: 'a read path must not write');
+    if (expectBounded) {
+      // favorites + the id-level draw query + the page's rows: three selects.
+      expect(counter.selects.length, lessThanOrEqualTo(4),
+          reason: 'getSongs random must issue a bounded number of queries');
+      // The draw reads ids only; the rows it serves are the page — never the
+      // full index's rows.
+      expect(fullRow.length, lessThanOrEqualTo(1),
+          reason: 'getSongs random must read full rows for the page only');
+      expect(
+        fullRow.fold<int>(0, (sum, entry) => sum + entry.rows),
+        lessThanOrEqualTo(10),
+        reason: 'getSongs random must serve at most one page of rows',
+      );
+    }
+
+    await instrumented.close();
+  });
+
+  test('getSongs starred sort pages in SQL and matches the plain model',
+      () async {
+    final instrumented = await buildBoundedFixture(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    final instrumentedService = serviceFor(instrumented);
+    await instrumentedService.getSongs(
+      con,
+      orderBy: SongsSortMode.starred,
+      count: 10,
+    );
+    counter.reset();
+
+    final measured = await instrumentedService.getSongs(
+      con,
+      orderBy: SongsSortMode.starred,
+      count: 10,
+      offset: 5,
+    );
+    final instrumentedJson = canonicalOf(measured);
+
+    final plain = await buildBoundedFixture(null);
+    final plainJson = canonicalOf(
+      await serviceFor(plain)
+          .getSongs(con, orderBy: SongsSortMode.starred, count: 10, offset: 5),
+    );
+    await plain.close();
+
+    final fullRow = counter.fullRowLocalSongsSelects;
+    // ignore: avoid_print
+    print(
+      'BOUNDED getSongs_starred: selects=${counter.selects.length} '
+      'rows=${counter.totalRows} localSongsSelects=${counter.localSongsSelects.length} '
+      'fullRowLocalSongsSelects=${fullRow.length} '
+      'fullRowRows=${fullRow.fold<int>(0, (sum, entry) => sum + entry.rows)} '
+      'writes=${counter.writes.length} batches=${counter.batches} '
+      'sha256=${sha256Of(instrumentedJson)}',
+    );
+
+    expect(instrumentedJson, plainJson,
+        reason:
+            'the instrumented getSongs starred model must equal the plain one');
+    expect(counter.writes, isEmpty, reason: 'a read path must not write');
+    if (expectBounded) {
+      // favorites + the joined, ordered, paged id query + the page's rows.
+      expect(counter.selects.length, lessThanOrEqualTo(4),
+          reason: 'getSongs starred must issue a bounded number of queries');
+      expect(fullRow.length, lessThanOrEqualTo(1),
+          reason: 'getSongs starred must read full rows for the page only');
+      expect(counter.totalRows, lessThanOrEqualTo(30),
+          reason: 'a size-10 page must not read more than a page of rows '
+              '(plus the favorites lookup)');
+    }
+
+    await instrumented.close();
+  });
+
+  test('getSongs album filter resolves through the rollup and pages in SQL',
+      () async {
+    final instrumented = await buildBoundedFixture(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    final instrumentedService = serviceFor(instrumented);
+    final albumId = localAlbumId(
+      albumName(42),
+      artistName(42 % artistCount),
+    );
+    await instrumentedService.getSongs(con, albumIds: [albumId], count: 10);
+    counter.reset();
+
+    final measured = await instrumentedService.getSongs(
+      con,
+      albumIds: [albumId],
+      count: 10,
+    );
+    final instrumentedJson = canonicalOf(measured);
+
+    final plain = await buildBoundedFixture(null);
+    final plainJson = canonicalOf(
+      await serviceFor(plain).getSongs(con, albumIds: [albumId], count: 10),
+    );
+    await plain.close();
+
+    final fullRow = counter.fullRowLocalSongsSelects;
+    // ignore: avoid_print
+    print(
+      'BOUNDED getSongs_album: selects=${counter.selects.length} '
+      'rows=${counter.totalRows} localSongsSelects=${counter.localSongsSelects.length} '
+      'fullRowLocalSongsSelects=${fullRow.length} '
+      'fullRowRows=${fullRow.fold<int>(0, (sum, entry) => sum + entry.rows)} '
+      'writes=${counter.writes.length} batches=${counter.batches} '
+      'sha256=${sha256Of(instrumentedJson)}',
+    );
+
+    expect(instrumentedJson, plainJson,
+        reason:
+            'the instrumented getSongs album model must equal the plain one');
+    expect(counter.writes, isEmpty, reason: 'a read path must not write');
+    if (expectBounded) {
+      // favorites + the album rollup lookup + the paged id query + the rows.
+      expect(counter.selects.length, lessThanOrEqualTo(5),
+          reason: 'getSongs album must issue a bounded number of queries');
+      expect(fullRow.length, lessThanOrEqualTo(1),
+          reason: 'getSongs album must read full rows for the page only');
+      // One album of the fixture carries tracksPerAlbum (10) songs.
+      expect(
+        fullRow.fold<int>(0, (sum, entry) => sum + entry.rows),
+        lessThanOrEqualTo(tracksPerAlbum),
+        reason: 'the album filter must serve only that album\'s songs',
+      );
+    }
+
+    await instrumented.close();
+  });
+
+  test('getSongs genre filter and paging stay bounded and match the plain model',
+      () async {
+    final instrumented = await buildBoundedFixture(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    final instrumentedService = serviceFor(instrumented);
+    await instrumentedService.getSongs(con, genres: ['Rock'], count: 5);
+    counter.reset();
+
+    final measured = await instrumentedService.getSongs(
+      con,
+      genres: const ['Rock'],
+      count: 5,
+      offset: 5,
+    );
+    final instrumentedJson = canonicalOf(measured);
+
+    final plain = await buildBoundedFixture(null);
+    final plainJson = canonicalOf(
+      await serviceFor(plain)
+          .getSongs(con, genres: const ['Rock'], count: 5, offset: 5),
+    );
+    await plain.close();
+
+    final fullRow = counter.fullRowLocalSongsSelects;
+    // ignore: avoid_print
+    print(
+      'BOUNDED getSongs_genre: selects=${counter.selects.length} '
+      'rows=${counter.totalRows} localSongsSelects=${counter.localSongsSelects.length} '
+      'fullRowLocalSongsSelects=${fullRow.length} '
+      'fullRowRows=${fullRow.fold<int>(0, (sum, entry) => sum + entry.rows)} '
+      'writes=${counter.writes.length} batches=${counter.batches} '
+      'sha256=${sha256Of(instrumentedJson)}',
+    );
+
+    expect(instrumentedJson, plainJson,
+        reason:
+            'the instrumented getSongs genre model must equal the plain one');
+    expect(counter.writes, isEmpty, reason: 'a read path must not write');
+    if (expectBounded) {
+      // favorites + the genre rollup + the paged id query + the page's rows.
+      expect(counter.selects.length, lessThanOrEqualTo(5),
+          reason: 'getSongs genre must issue a bounded number of queries');
+      expect(fullRow.length, lessThanOrEqualTo(1),
+          reason: 'getSongs genre must read full rows for the page only');
+      expect(counter.totalRows, lessThanOrEqualTo(30),
+          reason: 'a size-5 page must not read more than a page of rows '
+              '(plus the rollup lookups)');
+    }
+
+    await instrumented.close();
+  });
 }
 
 /// A drift [QueryInterceptor] that records every statement the executor runs.
@@ -336,6 +577,18 @@ class _CountingInterceptor extends QueryInterceptor {
   List<String> get localSongsSelects => selects
       .where((entry) => entry.sql.contains('local_songs'))
       .map((entry) => entry.sql)
+      .toList();
+
+  /// Full-row reads of `local_songs` — the full-table-load signal. A select
+  /// whose projection is only the `uuid` column (the id-level draw queries
+  /// getSongs and getRandomSongs use) is not a full-row read and is excluded.
+  List<({String sql, int rows})> get fullRowLocalSongsSelects => selects
+      .where(
+        (entry) =>
+            entry.sql.contains('local_songs') &&
+            !RegExp(r'^SELECT\s+"?uuid"?\s+FROM', caseSensitive: false)
+                .hasMatch(entry.sql.trim()),
+      )
       .toList();
 
   void reset() {
