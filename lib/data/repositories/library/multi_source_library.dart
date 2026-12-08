@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/linking/match_key.dart';
+import 'package:crossonic/data/repositories/linking/song_authority.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
@@ -50,6 +51,13 @@ class MultiSourceLibrary {
   final AuthRepository _auth;
   final SubsonicRepository _subsonic;
 
+  /// The metadata authority for merged song lists: a synced (linked) local
+  /// row yields to the server row that owns it, so the star state, playlist
+  /// slots and server metadata of a cached song render from the server view.
+  /// Null keeps the plain local-wins merge (tests, and the pre-authority
+  /// behaviour).
+  final SongAuthority? _authority;
+
   /// The per-leg budget for merged reads: the connect+response time one
   /// source is allowed before the read gives up on it and merges everything
   /// else. Independent of the general HTTP client timeout, so one dead
@@ -70,10 +78,12 @@ class MultiSourceLibrary {
   MultiSourceLibrary({
     required AuthRepository authRepository,
     required SubsonicRepository subsonicRepository,
+    SongAuthority? songAuthority,
     this.legBudget = SubsonicRepository.serverLegBudget,
     this.unreachableCooldown = const Duration(seconds: 45),
   }) : _auth = authRepository,
-       _subsonic = subsonicRepository;
+       _subsonic = subsonicRepository,
+       _authority = songAuthority;
 
   /// Clears every cached unreachable verdict: the next read retries the
   /// source instead of skipping it. The pull-to-refresh gesture and the
@@ -109,6 +119,7 @@ class MultiSourceLibrary {
       };
     });
     var items = _mergeSongs(legs);
+    items = await _resolveAuthority(items);
     if (limit != null && items.length > limit) {
       items = items.sublist(0, limit);
     }
@@ -157,7 +168,7 @@ class MultiSourceLibrary {
         Ok(:final value) => _Items(value.toList()),
       };
     });
-    final merged = _mergeSongs(legs);
+    final merged = await _resolveAuthority(_mergeSongs(legs));
     final page = merged.skip(offset).take(count).toList();
     return (items: page, failures: _failuresOf(legs));
   }
@@ -284,6 +295,15 @@ class MultiSourceLibrary {
     for (final leg in legs)
       if (leg.error != null) (serverId: leg.server.id, error: leg.error!),
   ];
+
+  /// The metadata-authority pass over a merged song list: a synced (linked)
+  /// local row yields to the server row that owns it. Without an authority
+  /// (tests) the plain local-wins merge stands.
+  Future<List<Song>> _resolveAuthority(List<Song> items) async {
+    final authority = _authority;
+    if (authority == null || items.isEmpty) return items;
+    return authority.resolve(items);
+  }
 
   /// Merges per-source song legs: dedupe by match key, local copy wins, then
   /// registry order; round-robin interleave keeps every source's own order.

@@ -154,6 +154,34 @@ class SyncViewModel extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// The server the sync folder caches, or null when none was picked yet.
+  String? get syncServerConfigId => _downloader.syncServerConfigId;
+
+  /// The servers the user can pick as the sync server, in registry order.
+  List<({String id, String label})> get syncServerOptions =>
+      _downloader.syncServerOptions();
+
+  /// Whether the cache holds files of [serverId], so changing the sync server
+  /// needs the user's decision for them: keep as custom files, or clear and
+  /// re-sync.
+  Future<bool> syncServerCacheConflict(String serverId) =>
+      _downloader.syncServerCacheConflict(serverId);
+
+  /// Applies the sync-server change with the user's decision for the existing
+  /// cache. The downloader notifies, which refreshes the page; the explicit
+  /// notify covers a change that kept everything as it was.
+  Future<Result<void>> setSyncServer(
+    String? serverId, {
+    bool keepCacheAsCustom = true,
+  }) async {
+    final result = await _downloader.setSyncServer(
+      serverId,
+      keepCacheAsCustom: keepCacheAsCustom,
+    );
+    if (!_disposed) notifyListeners();
+    return result;
+  }
+
   /// Resets all local synchronization settings to their defaults.
   Future<Result<void>> resetDefaults() async {
     if (_busy) return const Result.ok(null);

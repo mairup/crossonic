@@ -96,6 +96,9 @@ void main() {
         supportsPost: false,
       ),
     );
+    // the sync server picker reads the registry; these tests do not exercise
+    // it, so an empty one keeps the dropdown on "None — files stay custom"
+    when(() => auth.servers).thenReturn([]);
     when(
       () => subsonic.generateQuery(
         any(),

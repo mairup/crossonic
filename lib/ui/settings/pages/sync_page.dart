@@ -105,6 +105,43 @@ class _SyncPageState extends State<SyncPage> {
     await _viewModel.forgetFolderLink();
   }
 
+  /// Applies the sync-server picker. The offline library is a cache of ONE
+  /// server, so changing it while the cache holds the previous server's files
+  /// asks once what happens to them: keep as custom songs, or delete and
+  /// re-sync. Cancelling leaves the picker on the previous server.
+  Future<void> _changeSyncServer(BuildContext context, String? serverId) async {
+    final previous = _viewModel.syncServerConfigId;
+    if (previous == serverId) return;
+    var keepAsCustom = true;
+    if (previous != null &&
+        await _viewModel.syncServerCacheConflict(previous)) {
+      if (!context.mounted) return;
+      final decision = await ConfirmationDialog.showYesNoCancel(
+        context,
+        title: "What happens to the synced files?",
+        message:
+            "The offline library holds songs synced from the previous server. "
+            "Keep them as custom songs, or delete them and re-sync from the "
+            "new server?",
+        yesBtnTitle: "Keep as custom",
+        noBtnTitle: "Delete and re-sync",
+      );
+      if (decision == null) {
+        // cancelled: snap the picker back to the server it is still on
+        if (mounted) setState(() {});
+        return;
+      }
+      keepAsCustom = decision;
+    }
+    if (!context.mounted) return;
+    final result = await _viewModel.setSyncServer(
+      serverId,
+      keepCacheAsCustom: keepAsCustom,
+    );
+    if (!context.mounted) return;
+    toastResult(context, result, successMsg: "Sync server updated");
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -244,6 +281,52 @@ class _SyncPageState extends State<SyncPage> {
                         ),
                         if (_viewModel.movingFolder)
                           const LinearProgressIndicator(),
+                        // the server this folder caches: the offline library
+                        // is a cache of ONE server, and its synced files carry
+                        // that server's stars and playlists
+                        const SectionHeader(text: "Sync server"),
+                        Text(
+                          "The offline library caches one server. Files synced from it carry that server's stars and playlists; files from no server stay custom.",
+                          style: helpStyle,
+                        ),
+                        Builder(
+                          builder: (context) {
+                            final options = _viewModel.syncServerOptions;
+                            final current = _viewModel.syncServerConfigId;
+                            // a picked server that left the registry (logged
+                            // out or removed) still shows, by its raw id
+                            final stranded =
+                                current != null &&
+                                !options.any((s) => s.id == current);
+                            return DropdownButton<String>(
+                              value: current ?? "",
+                              isExpanded: true,
+                              isDense: true,
+                              onChanged: _viewModel.busy
+                                  ? null
+                                  : (value) => _changeSyncServer(
+                                        context,
+                                        value == "" ? null : value,
+                                      ),
+                              items: [
+                                const DropdownMenuItem<String>(
+                                  value: "",
+                                  child: Text("None — files stay custom"),
+                                ),
+                                if (stranded)
+                                  DropdownMenuItem<String>(
+                                    value: current,
+                                    child: Text(current),
+                                  ),
+                                for (final server in options)
+                                  DropdownMenuItem<String>(
+                                    value: server.id,
+                                    child: Text(server.label),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
                         // the server this folder was synced from: the binding
                         // the sync matches cached files against
                         if (_viewModel.linkedServerName != null)

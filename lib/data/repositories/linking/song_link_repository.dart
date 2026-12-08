@@ -13,6 +13,10 @@ import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/models/child_model.dart';
 import 'package:drift/drift.dart';
 
+/// A link record: which server a cached file belongs to, and the raw song id
+/// the server knows it by.
+typedef SongLinkRecord = ({String serverConfigId, String serverSongId});
+
 /// Reads and writes the rows of `song_links`, the only table that answers
 /// "is this server song already in the local folder?".
 class SongLinkRepository {
@@ -223,6 +227,35 @@ class SongLinkRepository {
       for (final row in rows)
         (serverConfigId: row.serverConfigId, serverSongId: row.serverSongId),
     ];
+  }
+
+  /// The links of every local uuid in [localUuids], batched in chunked
+  /// `IN` queries: the merged display path resolves authority for whole
+  /// pages of songs at once and must not pay one query per song.
+  Future<Map<String, List<SongLinkRecord>>> linksForLocals(
+    Iterable<String> localUuids,
+  ) async {
+    final ids = localUuids.toSet();
+    if (ids.isEmpty) return const {};
+    final result = <String, List<SongLinkRecord>>{};
+    final idList = ids.toList();
+    for (var i = 0; i < idList.length; i += _queryChunkSize) {
+      final end = i + _queryChunkSize > idList.length
+          ? idList.length
+          : i + _queryChunkSize;
+      final chunk = idList.sublist(i, end);
+      final rows = await (_database.select(
+        _database.songLinksTable,
+      )..where((t) => t.localUuid.isIn(chunk))).get();
+      for (final row in rows) {
+        final links = result.putIfAbsent(row.localUuid, () => <SongLinkRecord>[]);
+        links.add((
+          serverConfigId: row.serverConfigId,
+          serverSongId: row.serverSongId,
+        ));
+      }
+    }
+    return result;
   }
 
   /// The local uuid of the server song, or null when it is not in the folder.

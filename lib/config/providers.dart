@@ -26,6 +26,8 @@ import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/library/multi_source_library.dart';
+import 'package:crossonic/data/repositories/linking/song_authority.dart';
+import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_fallback.dart';
@@ -173,10 +175,19 @@ Future<List<SingleChildWidget>> createProviders({
   );
 
   // the merged multi-source reads: the home sections (and later the list
-  // pages) read the local library and every authenticated server as ONE view
+  // pages) read the local library and every authenticated server as ONE view.
+  // The song authority resolves which side owns a merged song's metadata: a
+  // synced (linked) local file renders as the server's item, so its star
+  // state and playlist slots come from the server view.
+  final songAuthority = SongAuthority(
+    database: database,
+    links: SongLinkRepository(database: database),
+    songs: songRepository,
+  );
   final multiSourceLibrary = MultiSourceLibrary(
     authRepository: authRepository,
     subsonicRepository: subsonicRepository,
+    songAuthority: songAuthority,
   );
 
   // the home snapshot cache: the persisted render payload of every home

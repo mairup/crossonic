@@ -33,6 +33,7 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
+import 'package:crossonic/data/services/opensubsonic/exceptions.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/download_cancellation.dart';
 import 'package:crossonic/utils/exceptions.dart';
@@ -114,6 +115,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// [setSyncFolder] writes it, because a direct write skips the move of the
   /// files already synced.
   static const syncFolderKey = "sync.download.dir";
+
+  /// Key the server config id the sync folder caches is stored under. The
+  /// synced library is a cache of ONE server: every synced file is that
+  /// server's item made local. An absent key means no server was picked yet;
+  /// [init] reads it back and infers it from the folder's provenance binding
+  /// when absent, and only [setSyncServer] writes it, because the change
+  /// carries the keep-as-custom / clear-and-re-sync decision for the existing
+  /// cache.
+  static const syncServerKey = "sync.serverId";
 
   /// The default quality: the format the sync flow has always stored, so
   /// existing clients and their downloaded files keep behaving the same.
@@ -616,6 +626,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     mark("synced collections");
     await resolveSyncFolder();
     mark("resolve sync folder");
+    await loadSyncServer();
+    mark("sync server");
 
     if (Platform.isAndroid) {
       // the plugin's own cache dir under the support directory is not part of
@@ -1219,6 +1231,158 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     final dir = _dir;
     if (kIsWeb || dir == null) return;
     await FolderProvenanceRepository(database: _db).forget(dir);
+    notifyListeners();
+  }
+
+  String? _syncServerConfigId;
+
+  /// The servers the sync folder can cache from: every authenticated
+  /// non-local server in registry order, as (id, label) pairs for the picker.
+  List<({String id, String label})> syncServerOptions() => [
+    for (final server in _auth.servers)
+      if (!server.isLocal &&
+          server.id != AuthRepository.localServerId &&
+          _auth.isServerAuthenticated(server.id))
+        (id: server.id, label: server.label),
+  ];
+
+  /// The server config id the sync folder caches, or null when no server was
+  /// picked yet. The synced library is a cache of ONE server: every synced
+  /// file is that server's item made local, and its star state, playlist
+  /// slots and relations come from that server's view.
+  String? get syncServerConfigId => _syncServerConfigId;
+
+  /// Reads the sync-server choice back. An absent key is inferred from the
+  /// folder's provenance binding — the downloader's own record of where the
+  /// folder was synced from — so an existing folder keeps its server on the
+  /// first launch after the picker existed. Without a binding the folder
+  /// stays unscoped: its files are custom until a server is picked or a sync
+  /// records one.
+  @visibleForTesting
+  Future<void> loadSyncServer() async {
+    if (kIsWeb) return;
+    _syncServerConfigId = await _keyValue.loadString(syncServerKey);
+    if (_syncServerConfigId != null || _dir == null) return;
+    final provenance = await FolderProvenanceRepository(
+      database: _db,
+    ).serverForFolder(_dir!);
+    if (provenance == null) return;
+    _syncServerConfigId = provenance;
+    await _keyValue.store(syncServerKey, provenance);
+  }
+
+  /// Whether the cache holds files belonging to [serverId] — mapping rows
+  /// scoped to it or `song_links` rows of it — so changing the sync server
+  /// needs the user's decision for them: keep as custom files, or clear and
+  /// re-sync. The UI surfaces the decision once; nothing here guesses.
+  Future<bool> syncServerCacheConflict(String serverId) async {
+    final rows = await (_db.select(
+      _db.localSongsTable,
+    )..where((t) => t.serverSongId.isNotNull())).get();
+    if (rows.any((r) => scopeServerId(r.serverSongId!) == serverId)) {
+      return true;
+    }
+    final links = await (_db.select(
+      _db.songLinksTable,
+    )
+          ..where((t) => t.serverConfigId.equals(serverId))
+          ..limit(1))
+        .get();
+    return links.isNotEmpty;
+  }
+
+  /// Stores [serverId] as the server the sync folder caches. When the
+  /// previous server's cache exists, [keepCacheAsCustom] decides what
+  /// happens to it: true demotes those files to custom user songs (they
+  /// stay and keep playing), false deletes the files the sync wrote for them
+  /// so the next pass re-syncs from the new server. Files the app did not
+  /// write are never touched by either branch.
+  Future<Result<void>> setSyncServer(
+    String? serverId, {
+    bool keepCacheAsCustom = true,
+  }) async {
+    if (kIsWeb) return const Result.ok(null);
+    final previous = _syncServerConfigId;
+    if (previous == serverId) return const Result.ok(null);
+    try {
+      if (serverId == null) {
+        await _keyValue.remove(syncServerKey);
+      } else {
+        await _keyValue.store(syncServerKey, serverId);
+      }
+      if (previous != null) {
+        if (keepCacheAsCustom) {
+          await _db.demoteServerCache(previous);
+        } else {
+          await clearServerCacheFiles(previous);
+        }
+      }
+    } on Exception catch (e) {
+      return Result.error(e);
+    }
+    _syncServerConfigId = serverId;
+    notifyListeners();
+    update(true);
+    return const Result.ok(null);
+  }
+
+  /// Deletes everything the sync wrote for [serverId]: the layout files and
+  /// mapping rows of its songs, their legacy flat transfer files and task
+  /// records — then demotes the server attribution (links, provenance, any
+  /// row left behind). Only rows with a `serverSongId` scoped to [serverId]
+  /// are the sync's to delete; a file the user put in the folder has no such
+  /// row and is never touched.
+  Future<void> clearServerCacheFiles(String serverId) async {
+    final rows = await _syncRows();
+    final owned = rows.entries
+        .where((e) => scopeServerId(e.key) == serverId)
+        .toList();
+    if (owned.isEmpty) {
+      await _db.demoteServerCache(serverId);
+      return;
+    }
+    await _cancelGroup();
+    final Map<String, String> safUris = {};
+    if (_isSafFolder && _dir != null) {
+      try {
+        final children = await _saf.listChildren(_dir!);
+        for (final entry in children.entries) {
+          safUris[songIdFromFlatFilename(entry.key)] = entry.value;
+        }
+      } on Exception catch (e) {
+        Log.debug("failed to list the SAF folder for the cache clear: $e");
+      }
+    }
+    for (final entry in owned) {
+      final id = entry.key;
+      final row = entry.value;
+      try {
+        await _deleteLayoutFile(id, row);
+        await (_db.delete(
+          _db.localSongsTable,
+        )..where((t) => t.uuid.equals(row.uuid))).go();
+      } on Exception catch (e) {
+        Log.debug("failed to delete the layout file of $id: $e");
+      }
+      try {
+        if (_isSafFolder) {
+          final uri = safUris[id];
+          if (uri != null) await _saf.deleteDocument(uri);
+        } else if (_dir != null) {
+          final file = File(path.join(_dir!, _flatName(id)));
+          if (file.existsSync()) await file.delete();
+        }
+      } on Exception catch (e) {
+        Log.debug("failed to delete the flat transfer file of $id: $e");
+      }
+      _downloadStatus.remove(id);
+      _layoutPaths.remove(id);
+      try {
+        await FileDownloader().database.deleteRecordWithId(id);
+      } on Exception catch (_) {}
+    }
+    await _db.demoteServerCache(serverId);
+    await _refreshLayout();
     notifyListeners();
   }
 
@@ -2255,8 +2419,14 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     }
     final result = await _subsonicRepo.getSong(id);
     switch (result) {
-      case Err():
+      case Err(:final error):
         Log.debug("can't resolve metadata for song $id");
+        // the server says the song is gone: the cached file stops being a
+        // server item and is demoted to a custom user file
+        if (error is SubsonicException &&
+            error.code == SubsonicErrorCode.notFound) {
+          await demoteGoneSong(id);
+        }
         return null;
       case Ok():
     }
@@ -2267,6 +2437,34 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       suffix: song.suffix,
     );
     return _downloadUri(id, fmt.mode, fmt.params);
+  }
+
+  /// Demotes the cached song [id] to a custom user file: deletes the
+  /// `song_links` rows of the song and nulls `local_songs.serverSongId`, so
+  /// the file renders and plays as its own song instead of a ghost server
+  /// item. The file itself is never touched. Used when the server reports the
+  /// song as gone (notFound), and by the sync-server change when the user
+  /// chose to keep the existing cache.
+  @visibleForTesting
+  Future<void> demoteGoneSong(String id) async {
+    final serverId = scopeServerId(id);
+    if (serverId == null || serverId == AuthRepository.localServerId) return;
+    final rawId = scopeRawId(id);
+    await _db.transaction(() async {
+      await (
+        _db.delete(_db.songLinksTable)
+          ..where(
+            (t) =>
+                t.serverConfigId.equals(serverId) &
+                t.serverSongId.equals(rawId),
+          )
+      ).go();
+      await (
+        _db.update(_db.localSongsTable)
+          ..where((t) => t.serverSongId.equals(id))
+      ).write(const db.LocalSongsTableCompanion(serverSongId: Value(null)));
+    });
+    Log.debug("demoted song $id to a custom file: the server no longer has it");
   }
 
   /// Whether the bytes a stored task produced match the format the current

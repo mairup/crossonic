@@ -109,8 +109,11 @@ class Database extends _$Database {
   }
 
   /// Deletes cached rows scoped to [serverId] (`<serverId>:...`) without
-  /// touching local library tables (`local_songs`, `song_links`,
-  /// `sync_album_covers`), other servers' data, or key-value state.
+  /// touching other servers' data or key-value state. Local library tables
+  /// keep their rows and files, but the server facet of the cache is dropped
+  /// with it: `song_links` rows of [serverId] are deleted and the
+  /// `local_songs.serverSongId` of its songs is nulled, so every file the
+  /// server owned becomes a custom user file instead of a ghost server item.
   Future<void> clearServerData(String serverId) async {
     final prefix = "$serverId:";
     final upper = "$serverId;";
@@ -132,6 +135,38 @@ class Database extends _$Database {
       await (delete(collectionDownloadTable)..where((t) => scoped(t.id))).go();
       await (delete(coverCacheTable)..where((t) => scoped(t.coverId))).go();
       await (delete(songTable)..where((t) => scoped(t.id))).go();
+      // demote the cache: the files stay, the server attribution goes
+      await (delete(
+        songLinksTable,
+      )..where((t) => t.serverConfigId.equals(serverId))).go();
+      await (update(localSongsTable)..where((t) => scoped(t.serverSongId)))
+          .write(const LocalSongsTableCompanion(serverSongId: Value(null)));
+      await (delete(
+        folderProvenanceTable,
+      )..where((t) => t.serverConfigId.equals(serverId))).go();
+    });
+  }
+
+  /// Demotes every cached file of [serverId] to a custom user file: deletes
+  /// the server's `song_links` rows, nulls `local_songs.serverSongId` of its
+  /// songs and drops the folder provenance binding. The files themselves are
+  /// never touched — they stay playable as custom songs. Used when the sync
+  /// server changes and the user chose to keep the existing cache.
+  Future<void> demoteServerCache(String serverId) async {
+    final prefix = "$serverId:";
+    final upper = "$serverId;";
+    Expression<bool> scoped(Column<String> col) =>
+        col.isBiggerOrEqualValue(prefix) & col.isSmallerThanValue(upper);
+
+    await transaction(() async {
+      await (delete(
+        songLinksTable,
+      )..where((t) => t.serverConfigId.equals(serverId))).go();
+      await (update(localSongsTable)..where((t) => scoped(t.serverSongId)))
+          .write(const LocalSongsTableCompanion(serverSongId: Value(null)));
+      await (delete(
+        folderProvenanceTable,
+      )..where((t) => t.serverConfigId.equals(serverId))).go();
     });
   }
 
