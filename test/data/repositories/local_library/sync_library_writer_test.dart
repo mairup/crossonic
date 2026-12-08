@@ -8,6 +8,7 @@
 
 import 'dart:io';
 
+import 'package:crossonic/data/repositories/linking/folder_provenance_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
 import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
@@ -268,6 +269,59 @@ void main() {
         expect(
           await database.select(database.localSongsTable).get(),
           hasLength(5),
+        );
+      },
+    );
+
+    test(
+      'records the folder provenance when a server song lands in the folder',
+      () async {
+        final writer = SyncLibraryWriter(
+          database: database,
+          folder: folder,
+          folderRoot: root.path,
+        );
+        await writer.writeSong(
+          songFor(1, id: 'srvA:raw1'),
+          copiedFixture(1),
+          extension: '.mp3',
+        );
+
+        final repo = FolderProvenanceRepository(database: database);
+        expect(await repo.serverForFolder(root.path), 'srvA');
+      },
+    );
+
+    test(
+      'records no provenance without a folder root or for an unscoped song',
+      () async {
+        final plain = SyncLibraryWriter(database: database, folder: folder);
+        await plain.writeSong(
+          songFor(1, id: 'srvA:raw1'),
+          copiedFixture(1),
+          extension: '.mp3',
+        );
+        expect(
+          await database.select(database.folderProvenanceTable).get(),
+          isEmpty,
+          reason: 'no folder root: the binding has nothing to point at',
+        );
+
+        final rooted = SyncLibraryWriter(
+          database: database,
+          folder: folder,
+          folderRoot: root.path,
+        );
+        // 'server-song-1' has no server scope: it is not a server download
+        await rooted.writeSong(
+          songFor(1),
+          copiedFixture(1, directory: Directory(p.join(root.path, 'b'))),
+          extension: '.mp3',
+        );
+        expect(
+          await database.select(database.folderProvenanceTable).get(),
+          isEmpty,
+          reason: 'an unscoped song id binds no server',
         );
       },
     );

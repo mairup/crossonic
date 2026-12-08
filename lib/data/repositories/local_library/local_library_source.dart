@@ -286,6 +286,7 @@ class LocalLibrarySource implements LocalSongSource {
             source: source,
             coverStore: coverStore,
             worker: worker,
+            folderKey: _folderKey,
           ).scan(
             entries: entries,
             folderImages: folderImages,

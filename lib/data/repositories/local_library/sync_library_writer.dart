@@ -19,6 +19,7 @@ import 'package:crossonic/data/repositories/local_library/sync_folder_target.dar
 import 'package:crossonic/data/repositories/local_library/tag_reader.dart';
 import 'package:crossonic/data/repositories/local_library/tag_writer.dart';
 import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
+import 'package:crossonic/data/repositories/linking/folder_provenance_repository.dart';
 import 'package:crossonic/data/repositories/linking/match_key.dart';
 import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
@@ -85,6 +86,7 @@ class SyncLibraryWriter {
     this._coverBytes,
     this._tagReader = const AudioMetadataTagReader(),
     String Function()? newUuid,
+    this._folderRoot,
   }) : _newUuid = newUuid ?? uuidV4;
 
   final db.Database _database;
@@ -93,6 +95,11 @@ class SyncLibraryWriter {
   final CoverBytesLoader? _coverBytes;
   final TagReader _tagReader;
   final String Function() _newUuid;
+
+  /// The sync folder setting this writer writes into (a plain path or an SAF
+  /// tree URI), used to record the folder's server provenance next to the
+  /// download mapping. Null in tests and for writers with no folder to name.
+  final String? _folderRoot;
 
   /// Embeds [song]'s tags into [source] and writes it to the layout path.
   ///
@@ -406,6 +413,15 @@ class SyncLibraryWriter {
           serverConfigId: serverConfigId,
           serverSongId: scopeRawId(song.id),
         );
+        // the folder this write landed in belongs to this server: record the
+        // binding so a later sync matches the files instead of re-downloading
+        final folderRoot = _folderRoot;
+        if (folderRoot != null && folderRoot.isNotEmpty) {
+          await FolderProvenanceRepository(database: _database).record(
+            folderRoot,
+            serverConfigId,
+          );
+        }
       }
     });
     // the synced row is indexed metadata, so the album / artist / genre
@@ -569,6 +585,7 @@ class SyncLibraryMigrator {
     this._tagWriter = const EmbeddingMetadataWriter(),
     this.coverBytes,
     required this.resolveSong,
+    this._folderRoot,
   });
 
   final db.Database _database;
@@ -576,6 +593,10 @@ class SyncLibraryMigrator {
   final MetadataWriter _tagWriter;
   final CoverBytesLoader? coverBytes;
   final Future<Song?> Function(String songId) resolveSong;
+
+  /// The sync folder setting the migrated files live in, recorded as the
+  /// folder's server provenance by the writer each migrated song goes through.
+  final String? _folderRoot;
 
   /// Migrates the legacy files of [songIds].
   ///
@@ -608,6 +629,7 @@ class SyncLibraryMigrator {
       folder: _folder,
       tagWriter: _tagWriter,
       coverBytes: coverBytes,
+      folderRoot: _folderRoot,
     );
 
     var migrated = 0;

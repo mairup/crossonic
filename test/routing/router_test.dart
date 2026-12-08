@@ -217,6 +217,8 @@ List<SingleChildWidget> _appProviders(
   // harness has to answer the settings reads it does
   when(() => downloader.syncProgress())
       .thenAnswer((_) async => const SyncProgress());
+  // the view model refreshes the folder's server binding with the progress
+  when(() => downloader.linkedServerName()).thenAnswer((_) async => null);
   when(() => downloader.syncFolderIsDefault).thenReturn(true);
   // the album and artist page headers read the collection request, so the
   // harness has to answer it as the other mocks do

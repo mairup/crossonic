@@ -12,6 +12,7 @@ import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/linking/folder_provenance_repository.dart';
 import 'package:crossonic/data/repositories/linking/match_key.dart';
 import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
@@ -94,7 +95,17 @@ class LocalLibraryScanner {
     this._coverStore,
     this._tagReader = const AudioMetadataTagReader(),
     this.worker,
+    this.folderKey,
   });
+
+  /// The library folder's key (path or SAF grant URI), recorded as this
+  /// folder's server provenance when a scan backfills a row the sync
+  /// downloaded. Null in tests and while no folder is set.
+  final String? folderKey;
+
+  /// Whether this scan already recorded the folder's provenance: one upsert
+  /// per scan, not one per backfilled row.
+  bool _provenanceRecorded = false;
 
   /// A cheap fingerprint of a listing (audio files and standalone folder cover
   /// images). A resume must tell "same files" from "something changed" without
@@ -190,6 +201,17 @@ class LocalLibraryScanner {
       return;
     }
     final rawSongId = scopeRawId(serverSongId);
+    // A row the sync downloaded names the server this folder belongs to:
+    // record the binding once per scan so a re-sync matches the files that
+    // are already here instead of downloading them again.
+    final key = folderKey;
+    if (!_provenanceRecorded && key != null && key.isNotEmpty) {
+      _provenanceRecorded = true;
+      await FolderProvenanceRepository(database: _database).record(
+        key,
+        serverConfigId,
+      );
+    }
     if (await links.localUuidForServerSong(serverConfigId, rawSongId) ==
         row.uuid) {
       return;

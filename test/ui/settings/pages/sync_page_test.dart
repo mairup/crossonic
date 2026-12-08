@@ -390,6 +390,7 @@ void main() {
     when(
       () => browser.syncProgress(),
     ).thenAnswer((_) async => const SyncProgress());
+    when(() => browser.linkedServerName()).thenAnswer((_) async => null);
 
     await pumpPage(tester, browser);
 

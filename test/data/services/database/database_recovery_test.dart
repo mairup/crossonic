@@ -337,8 +337,8 @@ void main() {
       final rows = await result.database
           .customSelect('PRAGMA user_version')
           .get();
-      // 21 = the app's current schemaVersion
-      expect(rows.first.data['user_version'], 21);
+      // 22 = the app's current schemaVersion
+      expect(rows.first.data['user_version'], 22);
       await result.database.close();
     });
 
@@ -381,7 +381,7 @@ void main() {
       final rows = await result.database
           .customSelect('PRAGMA user_version')
           .get();
-      expect(rows.first.data['user_version'], 21);
+      expect(rows.first.data['user_version'], 22);
       await result.database.close();
     });
   });

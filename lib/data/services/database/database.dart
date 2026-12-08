@@ -18,6 +18,7 @@ import 'package:crossonic/data/services/database/tables/collection_download.dart
 import 'package:crossonic/data/services/database/tables/cover_cache.dart';
 import 'package:crossonic/data/services/database/tables/download_task.dart';
 import 'package:crossonic/data/services/database/tables/favorites_table.dart';
+import 'package:crossonic/data/services/database/tables/folder_provenance.dart';
 import 'package:crossonic/data/services/database/tables/home_snapshot.dart';
 import 'package:crossonic/data/services/database/tables/key_value.dart';
 import 'package:crossonic/data/services/database/tables/local_album_aggregate.dart';
@@ -72,6 +73,7 @@ part 'database.g.dart';
     HomeSnapshotTable,
     LocalScanStateTable,
     LocalScanDirectoryTable,
+    FolderProvenanceTable,
   ],
   include: {'views.drift'},
 )
@@ -83,7 +85,7 @@ class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 22;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -326,6 +328,13 @@ class Database extends _$Database {
                 // that reached v20 never picked the index up. The v21 snapshot
                 // carries it, so create it here for everything upgrading.
                 await m.createIndex(schema.localSongsGenre);
+              },
+              from21To22: (m, schema) async {
+                // Import provenance: which server a sync folder belongs to, so
+                // a re-sync matches the files already in the folder instead of
+                // downloading everything from scratch.
+                await m.createTable(schema.folderProvenance);
+                await m.createIndex(schema.folderProvenanceServer);
               },
             ),
           ),

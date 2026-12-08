@@ -12,6 +12,9 @@ import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/linking/folder_provenance_repository.dart';
+import 'package:crossonic/data/repositories/linking/match_key.dart';
+import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/local_library/folder_source_platform.dart';
 import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
 import 'package:crossonic/data/repositories/local_library/sync_library_writer.dart';
@@ -23,6 +26,7 @@ import 'package:crossonic/data/repositories/playlist/download_format.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
+import 'package:crossonic/data/repositories/playlist/sync_layout.dart';
 import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
@@ -393,6 +397,200 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     return songFromDbRow(row);
   }
 
+  /// Matches songs that are already cached in the sync folder against the
+  /// offline library, so a re-sync of a folder imported from a server does
+  /// not download everything from scratch.
+  ///
+  /// Three signals, in order of strength: an existing `song_links` row for
+  /// the server song (the sync mapping, or a fuzzy match-key link made when
+  /// the song was cached), the match key computed from the metadata the sync
+  /// cached — the same computation the writer keys its rows with — against
+  /// the indexed `local_songs.matchKey`, and the folder's server provenance:
+  /// when the folder is bound to this server, the layout path the sync would
+  /// write is checked directly. A match requires the file to exist in the
+  /// folder at the mapped size, and a stored transfer format the current
+  /// [syncQuality] no longer asks for is never skipped (the format gate runs
+  /// first, the same rule [reconcileLayout] applies).
+  ///
+  /// Matched ids are removed from [songIds] and marked downloaded. Their
+  /// mapping row is stamped with the server song id and given the exact
+  /// link, so startup reconciliation and playback treat them like freshly
+  /// downloaded files. Returns how many songs were matched.
+  @visibleForTesting
+  Future<int> matchCachedSongs(
+    Set<String> songIds,
+    Map<String, String> formatById,
+  ) async {
+    final dir = _dir;
+    if (kIsWeb || dir == null || songIds.isEmpty) return 0;
+    final target = _folderTarget(dir);
+    if (target == null) return 0;
+    final links = SongLinkRepository(database: _db);
+    final provenance = FolderProvenanceRepository(database: _db);
+    final boundServer = await provenance.serverForFolder(dir);
+    var matched = 0;
+    var stamped = 0;
+    for (final id in songIds.toList()) {
+      final serverConfigId = scopeServerId(id);
+      if (serverConfigId == null ||
+          serverConfigId == AuthRepository.localServerId) {
+        continue;
+      }
+      // a stored format the current quality no longer asks for is re-fetched;
+      // the matcher never skips on a guess
+      final storedFormat = formatById[id];
+      if (storedFormat != null && !await _formatMatches(storedFormat, id)) {
+        continue;
+      }
+      final match = await _matchCachedSong(
+        id: id,
+        serverConfigId: serverConfigId,
+        rawId: scopeRawId(id),
+        target: target,
+        links: links,
+        viaProvenance: boundServer == serverConfigId,
+      );
+      if (match == null) continue;
+      songIds.remove(id);
+      _layoutPaths[id] = match.path;
+      if (_isSafFolder) {
+        final file = await target.fileAt(match.path);
+        if (file != null) _safFileUris[id] = file.location;
+      }
+      _downloadStatus[id] = DownloadStatus.downloaded;
+      final uuid = match.uuid;
+      if (uuid != null) {
+        // converge the row to the state a fresh download would have left it
+        // in: the sync owns the file, the link table stays the linking
+        // surface, and startup reconciliation marks the song downloaded
+        await (_db.update(
+          _db.localSongsTable,
+        )..where((t) => t.uuid.equals(uuid))).write(
+          db.LocalSongsTableCompanion(serverSongId: Value(id)),
+        );
+        await links.linkExact(
+          localUuid: uuid,
+          serverConfigId: serverConfigId,
+          serverSongId: scopeRawId(id),
+        );
+        stamped++;
+      }
+      matched++;
+      Log.trace(
+        "matched song $id from the sync folder cache at '${match.path}'",
+      );
+    }
+    if (stamped > 0) await provenance.bumpMatched(dir, stamped);
+    return matched;
+  }
+
+  /// One song's tiers of [matchCachedSongs]: the existing link, then the
+  /// cached metadata's match key, then the folder's provenance layout path.
+  /// Returns the matched file's path and its mapping row — the row null when
+  /// the file sits at the provenance path but the scanner has not indexed it
+  /// yet — or null when nothing matched.
+  Future<({String path, String? uuid})?> _matchCachedSong({
+    required String id,
+    required String serverConfigId,
+    required String rawId,
+    required SyncFolderTarget target,
+    required SongLinkRepository links,
+    required bool viaProvenance,
+  }) async {
+    // tier 1: the link table already answers "is this server song in the
+    // folder?", exact or fuzzy
+    final linkedUuid = await links.localUuidForServerSong(
+      serverConfigId,
+      rawId,
+    );
+    if (linkedUuid != null) {
+      final row = await _localRowByUuid(linkedUuid);
+      if (row != null && row.state == 'indexed') {
+        final file = await target.fileAt(row.path);
+        if (file != null && _sizeMatchesRow(row, file)) {
+          return (path: row.path, uuid: row.uuid);
+        }
+      }
+    }
+    // the key and provenance tiers need the cached metadata; a song the sync
+    // never cached is not matched without a server request, and a pass makes
+    // none for a song it might skip
+    final song = await _cachedSong(id);
+    if (song == null) return null;
+    // tier 2: the match key, computed exactly like the writer's row key
+    final matchKey = computeMatchKey(
+      artist: song.displayArtist,
+      album: song.album?.name,
+      title: song.title,
+      durationMs: song.duration?.inMilliseconds,
+    );
+    final keyRows =
+        await (_db.select(
+              _db.localSongsTable,
+            )..where(
+              (t) => t.matchKey.equals(matchKey) & t.state.equals('indexed'),
+            ))
+            .get();
+    for (final row in keyRows) {
+      // a row the sync already owns is reconcileLayout's, not the matcher's
+      if (row.serverSongId != null) continue;
+      final file = await target.fileAt(row.path);
+      if (file != null && _sizeMatchesRow(row, file)) {
+        return (path: row.path, uuid: row.uuid);
+      }
+    }
+    // tier 3: the folder is bound to this server, so the layout path the
+    // sync would write is checked directly
+    if (!viaProvenance) return null;
+    final candidates = <String>{
+      syncRelativePath(song),
+      // a compressed sync always stores mp3, whatever the server reported
+      syncRelativePath(song, extension: '.mp3'),
+    };
+    for (final relativePath in candidates) {
+      final file = await target.fileAt(relativePath);
+      if (file == null) continue;
+      final row = await _localRowByPath(relativePath);
+      if (row == null) {
+        // the file is where the sync would put it but the scanner has not
+        // indexed it yet: skip the download, let the next scan create the row
+        return (path: relativePath, uuid: null);
+      }
+      if (row.state != 'indexed' || row.serverSongId != null) continue;
+      if (!_durationMatchesRow(row, song)) continue;
+      if (!_sizeMatchesRow(row, file)) continue;
+      return (path: relativePath, uuid: row.uuid);
+    }
+    return null;
+  }
+
+  Future<db.LocalSongsTableData?> _localRowByUuid(String uuid) =>
+      (_db.select(
+        _db.localSongsTable,
+      )..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
+
+  Future<db.LocalSongsTableData?> _localRowByPath(String relativePath) =>
+      (_db.select(
+        _db.localSongsTable,
+      )..where((t) => t.path.equals(relativePath))).getSingleOrNull();
+
+  /// The row's indexed size equals the file's: the row describes the file
+  /// that is on disk. A null indexed size (never measured) does not refuse.
+  bool _sizeMatchesRow(db.LocalSongsTableData row, SyncFolderFile file) {
+    final size = row.fileSize;
+    return size == null || size == file.size;
+  }
+
+  /// The row's duration is the song's within two seconds, the guard against
+  /// matching a different recording of the same title. A null on either side
+  /// does not refuse.
+  bool _durationMatchesRow(db.LocalSongsTableData row, Song song) {
+    final rowMs = row.durationMs;
+    final songMs = song.duration?.inMilliseconds;
+    if (rowMs == null || songMs == null) return true;
+    return (rowMs - songMs).abs() <= 2000;
+  }
+
   Future<void> init() async {
     if (kIsWeb) return;
     Log.debug("initializing song downloader...");
@@ -555,6 +753,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         database: _db,
         folder: target,
         resolveSong: _cachedSong,
+        folderRoot: dir,
       ).migrate(ids);
     }
     await _refreshLayout(library: ids);
@@ -859,6 +1058,18 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         }
       }
 
+      // songs the folder already holds — imported from this server, or
+      // matched by link, match key or provenance — are marked downloaded
+      // here, so a re-sync does not download them from scratch again
+      final matched = await matchCachedSongs(songIds, formatById);
+      if (matched > 0) {
+        changed = true;
+        Log.debug(
+          "matched $matched songs from the sync folder cache, "
+          "${songIds.length} still need to be downloaded",
+        );
+      }
+
       if (songIds.isNotEmpty) {
         Log.debug(
           "found ${songIds.length} songs that still need to be downloaded, enqueuing...",
@@ -979,6 +1190,37 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// Human-readable label for the current sync folder.
   String get syncFolderDisplay =>
       formatSyncFolderDisplay(_dir, isDefault: syncFolderIsDefault);
+
+  /// The server the sync folder is bound to in `folder_provenance`, or null
+  /// when the folder was never synced from or to a server (or the binding was
+  /// forgotten). The binding is what lets a later sync match the files the
+  /// folder already holds instead of downloading them again.
+  Future<String?> linkedServerConfigId() async {
+    final dir = _dir;
+    if (kIsWeb || dir == null) return null;
+    return FolderProvenanceRepository(database: _db).serverForFolder(dir);
+  }
+
+  /// The display label of the server the folder is bound to, or null without
+  /// a binding. A bound server that left the registry falls back to its raw
+  /// id: the binding still means something even when the name is gone.
+  Future<String?> linkedServerName() async {
+    final serverId = await linkedServerConfigId();
+    if (serverId == null) return null;
+    for (final server in _auth.servers) {
+      if (server.id == serverId) return server.label;
+    }
+    return serverId;
+  }
+
+  /// Drops the folder's server binding. The files stay; the next sync simply
+  /// downloads what it cannot match again.
+  Future<void> forgetFolderLink() async {
+    final dir = _dir;
+    if (kIsWeb || dir == null) return;
+    await FolderProvenanceRepository(database: _db).forget(dir);
+    notifyListeners();
+  }
 
   /// Whether any local synchronization setting differs from its default.
   bool get hasCustomSettings =>
@@ -1776,6 +2018,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
             database: _db,
             folder: target,
             coverBytes: coverBytes,
+            folderRoot: dir,
           ).writeSong(
             song,
             materialized.file,

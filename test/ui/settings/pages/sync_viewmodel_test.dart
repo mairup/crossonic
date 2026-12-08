@@ -51,6 +51,8 @@ void main() {
     when(
       () => downloader.syncProgress(),
     ).thenAnswer((_) async => const SyncProgress());
+    // every refresh also reads the folder's server binding
+    when(() => downloader.linkedServerName()).thenAnswer((_) async => null);
   });
 
   SyncViewModel buildViewModel() => SyncViewModel(downloader: downloader);
@@ -318,6 +320,30 @@ void main() {
       expect(vm.progress.total, 5);
       expect(vm.progress.downloaded, 2);
       expect(notified, isTrue);
+      vm.dispose();
+    });
+  });
+
+  group('linked server', () {
+    test('exposes the server the sync folder is bound to', () async {
+      when(
+        () => downloader.linkedServerName(),
+      ).thenAnswer((_) async => 'Home NAS');
+
+      final vm = buildViewModel();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(vm.linkedServerName, 'Home NAS');
+      vm.dispose();
+    });
+
+    test('forgetFolderLink writes through to the downloader', () async {
+      when(() => downloader.forgetFolderLink()).thenAnswer((_) async {});
+
+      final vm = buildViewModel();
+      await vm.forgetFolderLink();
+
+      verify(() => downloader.forgetFolderLink()).called(1);
       vm.dispose();
     });
   });

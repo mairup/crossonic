@@ -92,7 +92,9 @@ void main() {
     // The first query opens the database and runs the upgrade chain; a throw
     // here would fail the test (no uncaught exceptions).
     final version = await db.customSelect('PRAGMA user_version').get();
-    expect(version.first.data['user_version'], 21);
+    // the chain runs on to the current schema (22); the 19→20 artifacts below
+    // are what this step owns
+    expect(version.first.data['user_version'], 22);
 
     // --- seeded v19 rows survive ------------------------------------------
     final keyValues = await db.select(db.keyValueTable).get();

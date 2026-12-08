@@ -213,6 +213,8 @@ void main() {
     // the background sync display: nothing queued
     when(() => downloader.syncProgress())
         .thenAnswer((_) async => const SyncProgress());
+    // the sync view model reads the folder's server binding on every refresh
+    when(() => downloader.linkedServerName()).thenAnswer((_) async => null);
     when(() => downloader.addListener(any())).thenReturn(null);
     when(() => downloader.removeListener(any())).thenReturn(null);
     when(() => downloader.localSyncSupported).thenReturn(true);

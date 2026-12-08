@@ -92,6 +92,19 @@ class _SyncPageState extends State<SyncPage> {
     toastResult(context, result, successMsg: "Sync settings reset");
   }
 
+  /// Forgetting the link drops only the folder's server binding: the files
+  /// stay, and the next sync downloads what it cannot match again.
+  Future<void> _forgetFolderLink(BuildContext context) async {
+    final confirmed = await ConfirmationDialog.showYesNo(
+      context,
+      title: "Forget server link?",
+      message:
+          "The sync folder keeps its files, but the next sync will download songs again instead of matching them.",
+    );
+    if (!(confirmed ?? false) || !context.mounted) return;
+    await _viewModel.forgetFolderLink();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -231,6 +244,29 @@ class _SyncPageState extends State<SyncPage> {
                         ),
                         if (_viewModel.movingFolder)
                           const LinearProgressIndicator(),
+                        // the server this folder was synced from: the binding
+                        // the sync matches cached files against
+                        if (_viewModel.linkedServerName != null)
+                          Row(
+                            spacing: 12,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  "Linked to ${_viewModel.linkedServerName}",
+                                  style: helpStyle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              Button(
+                                outlined: true,
+                                enabled: !_viewModel.busy,
+                                onPressed: () => _forgetFolderLink(context),
+                                child: const Text("Forget link"),
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                   ),

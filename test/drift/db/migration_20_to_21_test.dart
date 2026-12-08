@@ -130,9 +130,11 @@ void main() {
     final db = Database(NativeDatabase(File(path)));
 
     // The first query opens the database and runs the upgrade chain; a throw
-    // here would fail the test (no uncaught exceptions).
+    // here would fail the test (no uncaught exceptions). The chain runs on
+    // past 21 to the current schema (22, folder provenance — card t_fbb4dc79);
+    // the 20→21 artifacts below are what this step owns.
     final version = await db.customSelect('PRAGMA user_version').get();
-    expect(version.first.data['user_version'], 21);
+    expect(version.first.data['user_version'], 22);
 
     // --- seeded v20 rows survive ------------------------------------------
     final keyValues = await db.select(db.keyValueTable).get();

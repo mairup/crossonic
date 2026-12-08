@@ -69,6 +69,11 @@ class SyncViewModel extends ChangeNotifier {
   /// The background sync snapshot the display renders.
   SyncProgress get progress => _progress;
 
+  /// The server the sync folder is bound to, by display label, or null when
+  /// the folder was never synced from a server or the link was forgotten.
+  String? _linkedServerName;
+  String? get linkedServerName => _linkedServerName;
+
   /// The state the display shows for that snapshot.
   SyncStatus get status {
     if (_progress.total == 0) return SyncStatus.hidden;
@@ -99,10 +104,12 @@ class SyncViewModel extends ChangeNotifier {
 
   Future<void> _refreshProgress() async {
     final progress = await _downloader.syncProgress();
+    final linkedServerName = await _downloader.linkedServerName();
     // the settings page is a pushed route, so a background sync can outlive it:
     // a snapshot that lands after dispose must not notify a disposed model
     if (_disposed) return;
     _progress = progress;
+    _linkedServerName = linkedServerName;
     notifyListeners();
   }
 
@@ -136,6 +143,15 @@ class SyncViewModel extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  /// Drops the folder's server binding: the files stay, and the next sync
+  /// downloads what it cannot match again. The downloader notifies, which
+  /// refreshes the page; the explicit notify covers a binding that was
+  /// already null.
+  Future<void> forgetFolderLink() async {
+    await _downloader.forgetFolderLink();
+    if (!_disposed) notifyListeners();
   }
 
   /// Resets all local synchronization settings to their defaults.

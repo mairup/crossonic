@@ -15,7 +15,7 @@ import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Card t_202b4b0d: the 13→20 upgrade has to be proven against a *real*
+// Card t_202b4b0d: the 13→22 upgrade has to be proven against a *real*
 // schema-13 database file — the version the stable (build-36-era) release
 // ships — not just against drift's in-memory schema snapshots. The fixture
 // (test/drift/db/fixtures/schema13_seed.sqlite, regenerable with
@@ -113,7 +113,7 @@ void main() {
     await db.close();
   });
 
-  test('13→20 migrates the fixture end to end with every seeded row intact',
+  test('13→22 migrates the fixture end to end with every seeded row intact',
       () async {
     final file = await copyFixture('migration_13_fixture');
     final db = Database(NativeDatabase(file));
@@ -121,7 +121,7 @@ void main() {
     // The first query opens the database and runs the upgrade chain; a
     // throw here would fail the test (no uncaught exceptions).
     final version = await db.customSelect('PRAGMA user_version').get();
-    expect(version.first.data['user_version'], 21);
+    expect(version.first.data['user_version'], 22);
 
     // --- seeded v13 rows survive, through the v20 typed API --------------
     // Typed reads also prove the converter wire format: artists/genres are
@@ -295,7 +295,7 @@ void main() {
     expect(error, isA<DatabaseMigrationError>());
     final migrationError = error! as DatabaseMigrationError;
     expect(migrationError.fromVersion, 99);
-    expect(migrationError.toVersion, 21);
+    expect(migrationError.toVersion, 22);
     expect(migrationError.isDowngrade, isTrue);
     expect(migrationError.cause, isStateError);
     await db.close();
@@ -329,7 +329,7 @@ void main() {
       throwsA(
         isA<DatabaseMigrationError>()
             .having((e) => e.fromVersion, 'fromVersion', 13)
-            .having((e) => e.toVersion, 'toVersion', 21)
+            .having((e) => e.toVersion, 'toVersion', 22)
             .having((e) => e.isDowngrade, 'isDowngrade', isFalse)
             .having(
               (e) => e.cause,
