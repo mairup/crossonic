@@ -774,7 +774,7 @@ void main() {
     );
 
     final downloader = makeDownloader(defaultDir: () async => temp.path);
-    await downloader.resolveSyncFolder();
+    await downloader.reconcileSyncFolder(const []);
     await downloader.updateNow();
 
     expect(enqueuedTaskIds, ['srvOk:s2']);

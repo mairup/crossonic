@@ -14,11 +14,8 @@ import 'package:crossonic/data/repositories/local_library/local_cover_store.dart
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
 import 'package:crossonic/data/repositories/local_library/scan_worker.dart';
-import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
-import 'package:crossonic/utils/exceptions.dart';
-import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
@@ -26,6 +23,8 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:path/path.dart' as p;
+
+import '../playlist/fake_sync_folder_saf.dart';
 
 class MockAuthRepository extends Mock implements AuthRepository {}
 
@@ -62,9 +61,6 @@ class RecordingCoverStore implements LocalCoverStore {
   final Map<String, List<int>> covers = {};
 
   @override
-  Future<bool> hasReadyCover(String coverId) async => true;
-
-  @override
   Future<void> putCover(String coverId, List<int> bytes) async {
     order.add(coverId);
     covers[coverId] = List<int>.from(bytes);
@@ -75,91 +71,9 @@ class RecordingCoverStore implements LocalCoverStore {
 /// cache would.
 class FailingCoverStore implements LocalCoverStore {
   @override
-  Future<bool> hasReadyCover(String coverId) async => true;
-
-  @override
   Future<void> putCover(String coverId, List<int> bytes) async {
     throw const FileSystemException('cover store is unavailable');
   }
-}
-
-/// An in-memory [SyncFolderSafClient] serving the fixture tree with
-/// `content://` document URIs and a fixed modification time.
-class FakeSyncFolderSafClient implements SyncFolderSafClient {
-  static final fixedMtime = DateTime.utc(2024, 1, 1, 12);
-
-  FakeSyncFolderSafClient(this.bytesByPath);
-
-  final Map<String, List<int>> bytesByPath;
-  final Map<String, String> docUriByPath = {};
-
-  String _docUri(String path) =>
-      'content://mock/document/${Uri.encodeComponent(path)}';
-
-  @override
-  Future<String?> pickDirectory({String? initialUri}) async => null;
-
-  @override
-  Future<Result<void>> validateTreeUri(String treeUri) async {
-    return const Result.ok(null);
-  }
-
-  @override
-  Future<Map<String, String>> listChildren(String treeUri) async => {};
-
-  @override
-  Future<List<SafTreeEntry>> listTree(String treeUri) async {
-    return bytesByPath.entries.map((entry) {
-      final uri = docUriByPath.putIfAbsent(entry.key, () => _docUri(entry.key));
-      return SafTreeEntry(
-        relativePath: entry.key,
-        documentUri: uri,
-        lastModified: fixedMtime,
-        size: entry.value.length,
-      );
-    }).toList();
-  }
-
-  @override
-  Future<bool> deleteDocument(String documentUri) async => true;
-
-  @override
-  Future<String> copyFileToTree({
-    required String sourcePath,
-    required String treeUri,
-    required String displayName,
-    String? existingDocUri,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<void> copyDocumentToFile({
-    required String sourceDocUri,
-    required String destPath,
-  }) async {
-    final match = docUriByPath.entries
-        .where((e) => e.value == sourceDocUri)
-        .firstOrNull;
-    if (match == null) {
-      throw const AppException('Source SAF document missing');
-    }
-    final file = File(destPath);
-    await file.parent.create(recursive: true);
-    await file.writeAsBytes(bytesByPath[match.key]!);
-  }
-
-  @override
-  Future<String> copyDocumentToTree({
-    required String sourceDocUri,
-    required String destTreeUri,
-    required String displayName,
-    String? existingDocUri,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<String> ensureDirectory({
-    required String treeUri,
-    required String relativePath,
-  }) async => throw UnimplementedError();
 }
 
 const coverFixturePath = 'test/fixtures/local_library';

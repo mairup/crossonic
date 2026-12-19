@@ -11,33 +11,22 @@ import 'package:crossonic/data/repositories/logger/log.dart';
 
 /// What one refresh gesture refreshed, for the page's log line and the tests:
 /// the number of home sections whose reload was awaited, the local library
-/// scan (null when no folder is configured), the number of registered servers
-/// a rescan was started on, and the number of failed downloads whose cooldown
-/// the gesture cleared.
-typedef HomeRefreshReport = ({
-  int sections,
-  ScanReport? local,
-  int retried,
-  int servers,
-});
+/// scan (null when no folder is configured), and the number of failed
+/// downloads whose cooldown the gesture cleared.
+typedef HomeRefreshReport = ({int sections, ScanReport? local, int retried});
 
 /// Runs one refresh gesture over every source of the home page.
 ///
-/// The work legs (local library scan, server rescans, download retry) run
-/// concurrently with each other; the sections leg starts only once every
-/// work leg has settled, because it reads the library the scans commit to —
-/// run concurrently with them it would show the previous library and the new
-/// content would appear one gesture late (BUG B, lag-one-gesture). A second
-/// gesture while one is running joins it instead of starting the work twice,
-/// and the future completes only when every leg has settled, so a refresh
-/// indicator can stay up for exactly as long as the work takes. A leg that
-/// fails is logged and reported as its empty value: one unreachable source
-/// must not abort the others, and a reload that already ran is not undone by
-/// the failure.
+/// The legs (server home sections, local library scan, download retry) run
+/// concurrently. A second gesture while one is running joins it instead of
+/// starting the work twice, and the future completes only when every leg has
+/// settled, so a refresh indicator can stay up for exactly as long as the
+/// work takes. A leg that fails is logged and reported as its empty value: one
+/// unreachable source must not abort the others, and a reload that already
+/// ran is not undone by the failure.
 class HomeRefreshCoordinator {
   final Future<int> Function() _sections;
   final Future<ScanReport?> Function() _local;
-  final Future<int> Function() _servers;
   final Future<int> Function() _retry;
 
   Future<HomeRefreshReport>? _running;
@@ -45,7 +34,6 @@ class HomeRefreshCoordinator {
   HomeRefreshCoordinator({
     required Future<int> Function() sections,
     required Future<ScanReport?> Function() local,
-    required this._servers,
     required Future<int> Function() retry,
   }) : _sections = sections,
        _local = local,
@@ -69,22 +57,16 @@ class HomeRefreshCoordinator {
   }
 
   Future<HomeRefreshReport> _refresh() async {
-    // the work legs commit to the library: the local scan writes its rows,
-    // the server rescans start the server-side indexing, the retry fetches
-    // pending downloads. They run concurrently with each other — all three
-    // start below, in this order, before any awaits — and the sections leg
-    // only starts once every one of them settled: it reads the library, so
-    // starting it concurrently would read the pre-scan state and the new
-    // content would appear one gesture late (BUG B, lag-one-gesture).
+    final sections = _guard("server home sections", _sections, 0);
     final local = _guard("local library", _local, null);
-    final servers = _guard("server rescans", _servers, 0);
     final retried = _guard("download retry", _retry, 0);
-    final (scan, serversStarted, retriedCount) = await (
+    // record wait: all three start above, in this order, before any awaits, so
+    // the legs really run concurrently
+    final (sectionCount, scan, retriedCount) = await (
+      sections,
       local,
-      servers,
       retried,
     ).wait;
-    final sectionCount = await _guard("server home sections", _sections, 0);
     final localReport = scan == null
         ? "none"
         : "indexed=${scan.indexed} updated=${scan.updated} "
@@ -92,15 +74,9 @@ class HomeRefreshCoordinator {
     Log.debug(
       "home refresh: sections=$sectionCount "
       "local=$localReport "
-      "servers-rescanned=$serversStarted "
       "downloads-retried=$retriedCount",
     );
-    return (
-      sections: sectionCount,
-      local: scan,
-      retried: retriedCount,
-      servers: serversStarted,
-    );
+    return (sections: sectionCount, local: scan, retried: retriedCount);
   }
 
   Future<T> _guard<T>(String name, Future<T> Function() leg, T fallback) async {

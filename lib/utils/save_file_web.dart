@@ -24,7 +24,7 @@ import 'package:crossonic/utils/result.dart';
 /// file: navigating to the URL would open the track in the browser's player
 /// instead of saving it. A cross-origin [url] keeps the server's own
 /// Content-Disposition name, so the name is a suggestion, not a guarantee.
-bool saveFile(String url, String filename) {
+void _saveFile(String url, String filename) {
   final anchor = web.document.createElement('a') as web.HTMLAnchorElement
     ..href = url
     ..download = filename
@@ -35,7 +35,6 @@ bool saveFile(String url, String filename) {
   } finally {
     anchor.remove();
   }
-  return true;
 }
 
 /// Streams the bytes behind [url] with `fetch`, reports [onProgress] per
@@ -53,6 +52,7 @@ Future<Result<void>> saveUrlToDisk({
   required String mimeType,
   DownloadProgress? onProgress,
   DownloadCancellation? cancellation,
+  Uint8List Function(Uint8List bytes)? transformBytes,
 }) async {
   final controller = web.AbortController();
   cancellation?.bind(() => controller.abort());
@@ -85,14 +85,18 @@ Future<Result<void>> saveUrlToDisk({
         onProgress?.call(received, length);
       }
     }
+    final rawBytes = builder.takeBytes();
+    final outputBytes = transformBytes != null
+        ? transformBytes(rawBytes)
+        : rawBytes;
     // a same-origin blob URL is the only way to give the file the name we want
     final blob = web.Blob(
-      [builder.takeBytes().toJS].toJS,
+      [outputBytes.toJS].toJS,
       web.BlobPropertyBag(type: mimeType),
     );
     final objectUrl = web.URL.createObjectURL(blob);
     try {
-      saveFile(objectUrl, filename);
+      _saveFile(objectUrl, filename);
     } finally {
       web.URL.revokeObjectURL(objectUrl);
     }

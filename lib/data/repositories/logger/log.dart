@@ -11,7 +11,6 @@ import 'dart:io';
 import 'package:crossonic/data/repositories/logger/log_message.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
-import 'package:crossonic/utils/global_errors.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart'
     show systemIntegrationLoggerName;
@@ -61,12 +60,6 @@ class Log {
         st: details.stack,
         tag: "FlutterError.onError",
       );
-      // collected for the global error surface: the error text stays
-      // visible (scrollable, selectable) in release too, not just logged
-      GlobalErrors.instance.record(
-        details.exception,
-        details.stack ?? StackTrace.current,
-      );
     };
 
     PlatformDispatcher.instance.onError = (err, stack) {
@@ -76,7 +69,6 @@ class Log {
         st: stack,
         tag: "PlatformDispatcher.onError",
       );
-      GlobalErrors.instance.record(err, stack);
       return true;
     };
 

@@ -110,12 +110,6 @@ class _BootstrapperState extends State<Bootstrapper> {
         logRepository: widget.logRepository,
         bootReport: _boot,
       );
-      // One line that makes a field startup report readable: every stage
-      // with its final state and duration, so "which stage was slow or
-      // missing" no longer needs a debug build to answer (the +53 phone
-      // report could see the migration start and the timeouts, but not
-      // what completed).
-      Log.info("startup complete: ${_boot.describeOneLine()}");
       if (!mounted) return;
       setState(() => _providers = providers);
     } catch (e, st) {
@@ -164,47 +158,60 @@ class _BootstrapperState extends State<Bootstrapper> {
         child: appBuilder(context, providers),
       );
     }
-    // The real tree reads its repositories from the context (AuthRepository,
-    // ThemeManager, ...): the factory's provider list must be installed above
-    // it, exactly like the pre-bootstrapper main.dart wrapped this subtree.
-    // Dropping the list here cost the beta+47 proof a "Provider<AuthRepository>
-    // not found" error screen on every launch.
     return MultiProvider(
       providers: providers,
       child: AppShortcuts(
-        child: Builder(
-          builder: (context) {
-            final router = AppRouter(
-              authRepository: context.read(),
-              browserLocation: widget.browserLocation,
-            );
-            final routerConfig = router.config(
-              reevaluateListenable: context.read<AuthRepository>(),
-              deepLinkBuilder: router.deepLink,
-            );
-            registerShareLinkListener(router);
-            return MainApp(routerConfig: routerConfig);
-          },
-        ),
+        child: _RouterAppShell(browserLocation: widget.browserLocation),
       ),
     );
   }
 }
 
-StreamSubscription<Uri>? _shareLinkSubscription;
+class _RouterAppShell extends StatefulWidget {
+  final Uri? Function()? browserLocation;
 
-/// Share links on Android arrive as intents; app_links exposes them as a
-/// stream. Flutter reports '/' as the initial route on Android, so the
-/// launch link never reaches the router: app_links emits it when the
-/// stream is subscribed, which makes this the only consumer of a
-/// cold-start link.
-void registerShareLinkListener(AppRouter router) {
-  if (kIsWeb || !Platform.isAndroid) return;
-  if (_shareLinkSubscription != null) return;
-  _shareLinkSubscription = listenShareLinks(
-    AppLinks().uriLinkStream,
-    router.shareLinkDeepLink,
-  );
+  const _RouterAppShell({this.browserLocation});
+
+  @override
+  State<_RouterAppShell> createState() => _RouterAppShellState();
+}
+
+class _RouterAppShellState extends State<_RouterAppShell> {
+  late final AppRouter _router;
+  late final RouterConfig<Object> _routerConfig;
+  StreamSubscription<Uri>? _shareSub;
+
+  @override
+  void initState() {
+    super.initState();
+    final auth = context.read<AuthRepository>();
+    _router = AppRouter(
+      authRepository: auth,
+      browserLocation: widget.browserLocation,
+    );
+    _routerConfig = _router.config(
+      reevaluateListenable: auth,
+      deepLinkBuilder: _router.deepLink,
+    );
+    if (!kIsWeb && Platform.isAndroid) {
+      _shareSub = listenShareLinks(
+        AppLinks().uriLinkStream,
+        _router.shareLinkDeepLink,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _shareSub?.cancel();
+    _router.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MainApp(routerConfig: _routerConfig);
+  }
 }
 
 /// Subscribes to share links and passes every link to [onLink], including

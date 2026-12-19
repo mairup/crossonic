@@ -12,13 +12,11 @@ import 'package:material_ui/material_ui.dart';
 class ConfirmationDialog extends StatelessWidget {
   final String title;
   final String? message;
-  final String yesBtnTitle;
   final String noBtnTitle;
   final String? cancelBtnTitle;
   const ConfirmationDialog._({
     required this.title,
     required this.message,
-    required this.yesBtnTitle,
     required this.noBtnTitle,
     this.cancelBtnTitle,
   });
@@ -35,7 +33,6 @@ class ConfirmationDialog extends StatelessWidget {
         return ConfirmationDialog._(
           title: title,
           message: message,
-          yesBtnTitle: "Yes",
           noBtnTitle: "Cancel",
         );
       },
@@ -47,8 +44,6 @@ class ConfirmationDialog extends StatelessWidget {
     BuildContext context, {
     String title = "Are you sure?",
     String? message,
-    String yesBtnTitle = "Yes",
-    String noBtnTitle = "No",
   }) async {
     final result = await showAdaptiveDialog<bool>(
       context: context,
@@ -57,8 +52,7 @@ class ConfirmationDialog extends StatelessWidget {
         return ConfirmationDialog._(
           title: title,
           message: message,
-          yesBtnTitle: yesBtnTitle,
-          noBtnTitle: noBtnTitle,
+          noBtnTitle: "No",
         );
       },
     );
@@ -70,8 +64,6 @@ class ConfirmationDialog extends StatelessWidget {
     String title = "Are you sure?",
     String? message,
     String? cancelBtn,
-    String yesBtnTitle = "Yes",
-    String noBtnTitle = "No",
   }) async {
     final result = await showAdaptiveDialog<bool?>(
       context: context,
@@ -80,8 +72,7 @@ class ConfirmationDialog extends StatelessWidget {
         return ConfirmationDialog._(
           title: title,
           message: message,
-          yesBtnTitle: yesBtnTitle,
-          noBtnTitle: noBtnTitle,
+          noBtnTitle: "No",
           cancelBtnTitle: cancelBtn ?? "Cancel",
         );
       },
@@ -106,7 +97,7 @@ class ConfirmationDialog extends StatelessWidget {
         ),
         AdaptiveDialogAction(
           onPressed: () => Navigator.pop(context, true),
-          child: Text(yesBtnTitle),
+          child: const Text("Yes"),
         ),
       ],
     );

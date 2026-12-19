@@ -24,14 +24,8 @@ import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
-import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
-import 'package:crossonic/data/repositories/linking/song_authority.dart';
-import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
-import 'package:crossonic/data/repositories/local_library/local_cover_fallback.dart';
-import 'package:crossonic/data/repositories/local_library/local_library_folder_wiring.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_subsonic_service.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
@@ -55,7 +49,6 @@ import 'package:crossonic/data/services/opensubsonic/composite_subsonic_service.
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/data/services/upnp/upnp_service.dart';
 import 'package:crossonic/system_integration.dart';
-import 'package:crossonic/ui/main/main_page.dart';
 import 'package:crossonic/utils/exit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart';
@@ -68,10 +61,6 @@ Future<List<SingleChildWidget>> createProviders({
   required LogRepository logRepository,
   BootReport? bootReport,
 }) async {
-  // Every startup step runs through the boot report: a failure or a
-  // timeout degrades that feature with a log entry, it never prevents
-  // the first frame (the beta+46 black screen came from an unguarded
-  // step that threw or hung before runApp).
   final boot = bootReport ?? BootReport.instance;
 
   final webServerConfig = await boot.run(
@@ -84,16 +73,10 @@ Future<List<SingleChildWidget>> createProviders({
     () => openDatabaseWithRecovery(createDatabase: Database.new),
     timeout: BootReport.databaseTimeout,
   );
-  // The recovery wrapper is internally bounded and never throws; if the
-  // stage backstop still fired, wire the lazy instance anyway — every
-  // database-backed stage below degrades on its own instead of hanging
-  // startup (the beta+46 failure mode). Record a failed recovery report so
-  // the user still sees the recovery banner instead of a silently broken
-  // database.
   if (databaseResult == null) {
     DatabaseRecovery.instance.recordStageBackstopFailure();
   }
-  final database = databaseResult?.database ?? Database();
+  final database = databaseResult?.database ?? failFastDatabase();
 
   await boot.run(
     "log persistence",
@@ -116,14 +99,14 @@ Future<List<SingleChildWidget>> createProviders({
 
   final keyValueRepository = KeyValueRepository(database: database);
 
-  final localLibrary = LocalLibrarySource(database: database);
+  final localLibrary = LocalLibrarySource(
+    database: database,
+    keyValue: keyValueRepository,
+  );
   final localSubsonic = LocalSubsonicService(
     database: database,
     library: localLibrary,
-    keyValue: keyValueRepository,
   );
-  // Typed as the base class so Provider.value registers Provider<SubsonicService>,
-  // which is what every reader (Scrobbler, repositories) asks provider lookups for.
   final SubsonicService subsonicService = CompositeSubsonicService(
     localServerId: AuthRepository.localServerId,
     local: localSubsonic,
@@ -134,9 +117,6 @@ Future<List<SingleChildWidget>> createProviders({
     keyValueRepository: keyValueRepository,
     database: database,
   );
-  // A failed or timed-out auth load degrades to the sign-in screen; it
-  // must not kill the process. The old code called exit(1) here, which
-  // on Android left the splash screen and then a black screen forever.
   await boot.run(
     "auth",
     () => authRepository.loadState(),
@@ -174,31 +154,6 @@ Future<List<SingleChildWidget>> createProviders({
     musicFoldersRepository: musicFoldersRepo,
   );
 
-  // the merged multi-source reads: the home sections (and later the list
-  // pages) read the local library and every authenticated server as ONE view.
-  // The song authority resolves which side owns a merged song's metadata: a
-  // synced (linked) local file renders as the server's item, so its star
-  // state and playlist slots come from the server view.
-  final songAuthority = SongAuthority(
-    database: database,
-    links: SongLinkRepository(database: database),
-    songs: songRepository,
-  );
-  final multiSourceLibrary = MultiSourceLibrary(
-    authRepository: authRepository,
-    subsonicRepository: subsonicRepository,
-    songAuthority: songAuthority,
-  );
-
-  // the home snapshot cache: the persisted render payload of every home
-  // section, so a cold start paints the home from the database instead of
-  // waiting for a fan-out over every source
-  final homeSnapshotStore = HomeSnapshotStore(
-    database: database,
-    keyValue: keyValueRepository,
-    auth: authRepository,
-  );
-
   final settings = SettingsRepository(
     authRepository: authRepository,
     keyValueRepository: keyValueRepository,
@@ -220,22 +175,14 @@ Future<List<SingleChildWidget>> createProviders({
       () => songDownloader.init(),
       timeout: BootReport.downloaderTimeout,
     );
-    localLibrary.folder = songDownloader.syncFolder;
-    if (localLibrary.folder != null) {
-      // the scan of a large folder can outlive the timeout; it keeps
-      // running in the background, startup does not wait for it
-      await boot.run("local library refresh", () => localLibrary.refresh());
-    }
-    wireLocalLibraryToSyncFolder(
-      downloader: songDownloader,
-      library: localLibrary,
-      onScan: () => MainPage.homeViewModel?.refresh(false),
-    );
+    await boot.run("local library init", () => localLibrary.init());
     Log.debug("resuming download tasks from background");
-    await boot.run(
-      "downloader resume",
-      () => bd.FileDownloader().resumeFromBackground(),
-      timeout: BootReport.downloaderTimeout,
+    unawaited(
+      boot.run(
+        "downloader resume",
+        () => bd.FileDownloader().resumeFromBackground(),
+        timeout: BootReport.downloaderTimeout,
+      ),
     );
     Timer(const Duration(seconds: 5), () {
       Log.debug("rescheduling killed download tasks");
@@ -273,28 +220,20 @@ Future<List<SingleChildWidget>> createProviders({
   ]);
 
   late final CoverRepository coverRepository;
-  late final LocalCoverFallback localCoverFallback;
   coverRepository = CoverRepository(
     authRepository: authRepository,
     subsonicRepository: subsonicRepository,
     database: database,
     // covers of local songs come from the library's own cover store, the same
-    // one the scanner writes into; a miss re-derives the art from the music
-    // files (embedded art first, the album's cover.jpg as the last resort)
+    // one the scanner writes into
     localProvider: (coverId, size) =>
-        localCoverFallback.readCoverBytes(coverId, size),
+        coverRepository.readCoverBytes(coverId, size),
   );
-  localCoverFallback = LocalCoverFallback(
-    cache: coverRepository,
-    database: database,
-    library: localLibrary,
-  );
-  localSubsonic.covers = localCoverFallback;
+  localSubsonic.covers = coverRepository;
   // the library scan writes the art it finds (embedded, or an album's
   // cover.jpg) into the same cover store the UI reads
   localLibrary.coverStore = coverRepository;
-  // folder art: the sync layout writer writes the album's server cover into
-  // the album directory as cover.jpg, so the art lives with the music
+  // Cover loader for embedding artwork into synced and exported audio files.
   songDownloader.coverBytes = (coverId) =>
       coverRepository.loadCoverBytes(coverId, 1024);
 
@@ -316,9 +255,6 @@ Future<List<SingleChildWidget>> createProviders({
     if (!kIsWeb &&
         Platform.isAndroid &&
         !(const bool.fromEnvironment("PLAYSTORE", defaultValue: false))) {
-      // the battery-optimization prompt is a convenience, not a startup
-      // dependency: a failure or a hang here must not keep the app from
-      // rendering
       await boot.run("battery optimization", () async {
         if (!await OptimizeBattery.isIgnoringBatteryOptimizations()) {
           Log.info("battery optimization is not disabled, asking user...");
@@ -350,8 +286,6 @@ Future<List<SingleChildWidget>> createProviders({
         ),
       );
       if (audioService == null) {
-        // no integration means no playback provider: the bootstrapper
-        // shows the error text instead of a black screen
         throw StateError(
           "audio service failed to initialize (see the startup report)",
         );
@@ -373,7 +307,6 @@ Future<List<SingleChildWidget>> createProviders({
       downloader: compositeLocalSource,
       integration: mediaIntegration,
     );
-    // a failed init degrades playback, it does not block the first frame
     await boot.run("player init", () => player.init());
     localPlayer = player;
   }
@@ -427,7 +360,7 @@ Future<List<SingleChildWidget>> createProviders({
       ),
     ),
     Provider.value(value: subsonicService),
-    Provider.value(value: localLibrary),
+    ChangeNotifierProvider.value(value: localLibrary),
     ChangeNotifierProvider.value(value: authRepository),
     ChangeNotifierProvider.value(value: musicFoldersRepo),
     ChangeNotifierProvider.value(value: favoritesRepository),
@@ -435,8 +368,6 @@ Future<List<SingleChildWidget>> createProviders({
     ChangeNotifierProvider.value(value: queuePrefetcher),
     Provider.value(value: compositeLocalSource),
     Provider.value(value: subsonicRepository),
-    Provider.value(value: multiSourceLibrary),
-    Provider.value(value: homeSnapshotStore),
     Provider.value(value: songRepository),
     Provider.value(value: settings),
     Provider.value(value: coverRepository),

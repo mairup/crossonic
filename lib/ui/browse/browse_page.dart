@@ -7,6 +7,9 @@
  */
 
 import 'package:auto_route/auto_route.dart';
+import 'package:crossonic/data/repositories/subsonic/models/album.dart';
+import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
+import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/browse/browse_grid_button.dart';
 import 'package:crossonic/ui/browse/browse_viewmodel.dart';
@@ -35,6 +38,8 @@ class _BrowsePageState extends State<BrowsePage> {
     _viewModel = BrowseViewModel(
       subsonicRepository: context.read(),
       musicFolders: context.read(),
+      authRepository: context.read(),
+      localLibrary: context.read(),
     );
   }
 
@@ -114,68 +119,135 @@ class _BrowsePageState extends State<BrowsePage> {
                             ),
                         ],
                       ),
-                    ),
-                  if (_viewModel.searchMode &&
-                      _viewModel.searchStatus == FetchStatus.failure)
-                    const SliverPadding(
-                      padding: EdgeInsets.only(top: 12),
-                      sliver: SliverToBoxAdapter(
-                        child: Center(child: Icon(Icons.wifi_off)),
-                      ),
-                    ),
-                  if (_viewModel.searchMode &&
-                      _viewModel.searchStatus == FetchStatus.loading)
-                    const SliverPadding(
-                      padding: EdgeInsets.only(top: 12),
-                      sliver: SliverToBoxAdapter(
-                        child: Center(
-                          child: CircularProgressIndicator.adaptive(),
-                        ),
-                      ),
-                    ),
-                  if (_viewModel.searchMode &&
-                      _viewModel.searchStatus == FetchStatus.success &&
-                      _viewModel.artists.isEmpty &&
-                      _viewModel.albums.isEmpty &&
-                      _viewModel.songs.isEmpty)
-                    const SliverPadding(
-                      padding: EdgeInsets.only(top: 12),
-                      sliver: SliverToBoxAdapter(
-                        child: Center(child: Text("No results")),
-                      ),
-                    ),
-                  if (_viewModel.searchMode && _viewModel.artists.isNotEmpty)
-                    const SliverToBoxAdapter(
-                      child: BrowseSearchResultSeparator(
-                        title: "Artists",
-                        icon: Icons.person,
-                      ),
-                    ),
-                  if (_viewModel.searchMode && _viewModel.artists.isNotEmpty)
-                    ArtistListSliver(artists: _viewModel.artists),
-                  if (_viewModel.searchMode && _viewModel.albums.isNotEmpty)
-                    const SliverToBoxAdapter(
-                      child: BrowseSearchResultSeparator(
-                        title: "Releases",
-                        icon: Icons.album,
-                      ),
-                    ),
-                  if (_viewModel.searchMode && _viewModel.albums.isNotEmpty)
-                    AlbumListSliver(albums: _viewModel.albums),
-                  if (_viewModel.searchMode && _viewModel.songs.isNotEmpty)
-                    const SliverToBoxAdapter(
-                      child: BrowseSearchResultSeparator(
-                        title: "Songs",
-                        icon: Icons.music_note,
-                      ),
-                    ),
-                  if (_viewModel.searchMode && _viewModel.songs.isNotEmpty)
-                    SongListSliver(songs: _viewModel.songs),
+                    )
+                  else ..._searchSlivers(),
                 ],
               );
             },
           );
         },
+      ),
+    );
+  }
+
+  List<Widget> _searchSlivers() {
+    if (_viewModel.searchStatus == FetchStatus.failure) {
+      return const [
+        SliverPadding(
+          padding: EdgeInsets.only(top: 12),
+          sliver: SliverToBoxAdapter(
+            child: Center(child: Icon(Icons.wifi_off)),
+          ),
+        ),
+      ];
+    }
+    if (_viewModel.searchStatus == FetchStatus.loading) {
+      return const [
+        SliverPadding(
+          padding: EdgeInsets.only(top: 12),
+          sliver: SliverToBoxAdapter(
+            child: Center(child: CircularProgressIndicator.adaptive()),
+          ),
+        ),
+      ];
+    }
+    if (_viewModel.searchStatus == FetchStatus.success &&
+        !_viewModel.hasAnyResults) {
+      return const [
+        SliverPadding(
+          padding: EdgeInsets.only(top: 12),
+          sliver: SliverToBoxAdapter(child: Center(child: Text("No results"))),
+        ),
+      ];
+    }
+    return [
+      if (_viewModel.hasServerResults && _viewModel.hasLocalResults)
+        const SliverToBoxAdapter(
+          child: BrowseSearchSourceHeader(
+            label: "Server",
+            icon: Icons.dns_outlined,
+          ),
+        ),
+      ..._searchGroupSlivers(
+        artists: _viewModel.artists,
+        albums: _viewModel.albums,
+        songs: _viewModel.songs,
+      ),
+      if (_viewModel.hasLocalResults) ...[
+        const SliverToBoxAdapter(
+          child: BrowseSearchSourceHeader(
+            label: "Local",
+            icon: Icons.folder_outlined,
+          ),
+        ),
+        ..._searchGroupSlivers(
+          artists: _viewModel.localArtists,
+          albums: _viewModel.localAlbums,
+          songs: _viewModel.localSongs,
+        ),
+      ],
+    ];
+  }
+
+  static List<Widget> _searchGroupSlivers({
+    required List<Artist> artists,
+    required List<Album> albums,
+    required List<Song> songs,
+  }) => [
+    if (artists.isNotEmpty) ...[
+      const SliverToBoxAdapter(
+        child: BrowseSearchResultSeparator(
+          title: "Artists",
+          icon: Icons.person,
+        ),
+      ),
+      ArtistListSliver(artists: artists),
+    ],
+    if (albums.isNotEmpty) ...[
+      const SliverToBoxAdapter(
+        child: BrowseSearchResultSeparator(
+          title: "Releases",
+          icon: Icons.album,
+        ),
+      ),
+      AlbumListSliver(albums: albums),
+    ],
+    if (songs.isNotEmpty) ...[
+      const SliverToBoxAdapter(
+        child: BrowseSearchResultSeparator(
+          title: "Songs",
+          icon: Icons.music_note,
+        ),
+      ),
+      SongListSliver(songs: songs),
+    ],
+  ];
+}
+
+class BrowseSearchSourceHeader extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  const BrowseSearchSourceHeader({
+    super.key,
+    required this.label,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
+      child: Row(
+        spacing: 6,
+        children: [
+          Icon(icon, size: 15, color: color),
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(color: color),
+          ),
+        ],
       ),
     );
   }

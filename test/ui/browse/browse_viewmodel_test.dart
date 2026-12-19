@@ -1,12 +1,22 @@
+/*
+ * Copyright 2024-2026 Julian Hofmann (+ Crossonic contributors).
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
 import 'dart:async';
 
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
-import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/browse/browse_viewmodel.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/fetch_status.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,233 +27,141 @@ class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 class MockMusicFoldersRepository extends Mock
     implements MusicFoldersRepository {}
 
-class MockServerSupport extends Mock implements ServerSupport {}
+class MockAuthRepository extends Mock implements AuthRepository {}
 
-Song makeSong(String id) => Song(
-      id: id,
-      coverId: 'cover-$id',
-      title: 'Song $id',
-      displayArtist: 'Artist',
-      artists: const [],
-      album: null,
-      genres: const [],
-      duration: null,
-      bpm: null,
-      trackNr: null,
-      discNr: null,
-      trackGain: null,
-      albumGain: null,
-      fallbackGain: null,
-      originalDate: null,
-      releaseDate: null,
-      contentType: null,
-      sampleRate: null,
-      bitDepth: null,
-      bitRate: null,
-    );
+class MockLocalLibrarySource extends Mock implements LocalLibrarySource {}
 
-Album makeAlbum(String id) => Album(
-      id: id,
-      name: 'Album $id',
-      coverId: 'cover-$id',
-      songs: null,
-      songCount: 0,
-      displayArtist: 'Artist',
-      artists: const [],
-      discTitles: const {},
-      releaseType: ReleaseType.album,
-      releaseDate: null,
-      originalDate: null,
-      version: null,
-      musicBrainzId: null,
-    );
-
-Artist makeArtist(String id) => Artist(
-      id: id,
-      name: 'Artist $id',
-      coverId: 'cover-$id',
-      albums: null,
-      albumCount: null,
-      genres: const [],
-    );
-
-SearchResult makeSearchResult({
-  List<Song>? songs,
-  List<Album>? albums,
-  List<Artist>? artists,
-}) => (
-      songs: songs ?? [],
-      albums: albums ?? [],
-      artists: artists ?? [],
-    );
+Song _song(String id, String title) => Song(
+  id: id,
+  coverId: id,
+  title: title,
+  displayArtist: 'Artist',
+  artists: const [],
+  album: null,
+  genres: const [],
+  duration: const Duration(seconds: 120),
+  bpm: null,
+  trackNr: 1,
+  discNr: 1,
+  trackGain: null,
+  albumGain: null,
+  fallbackGain: null,
+  originalDate: null,
+  releaseDate: null,
+  contentType: 'audio/mpeg',
+  sampleRate: null,
+  bitDepth: null,
+  bitRate: null,
+  suffix: 'mp3',
+);
 
 void main() {
   late MockSubsonicRepository subsonic;
   late MockMusicFoldersRepository musicFolders;
-  late MockServerSupport supports;
-  late StreamController<void> debounced;
+  late MockAuthRepository auth;
+  late MockLocalLibrarySource localLibrary;
+  late StreamController<Set<int>> folderStream;
 
   setUp(() {
     subsonic = MockSubsonicRepository();
     musicFolders = MockMusicFoldersRepository();
-    supports = MockServerSupport();
-    debounced = StreamController<void>.broadcast();
+    auth = MockAuthRepository();
+    localLibrary = MockLocalLibrarySource();
+    folderStream = StreamController<Set<int>>.broadcast();
 
-    when(() => musicFolders.debounced).thenAnswer((_) => debounced.stream);
-    when(() => subsonic.supports).thenReturn(supports);
+    when(() => musicFolders.debounced).thenAnswer((_) => folderStream.stream);
+    when(() => auth.activeServerId).thenReturn('srv1');
+    when(() => localLibrary.hasFolder).thenReturn(true);
   });
 
   tearDown(() async {
-    await debounced.close();
+    await folderStream.close();
   });
 
-  BrowseViewModel buildViewModel() => BrowseViewModel(
-        subsonicRepository: subsonic,
-        musicFolders: musicFolders,
-      );
+  test('searches server and local concurrently and keeps both grouped', () async {
+    when(
+      () => subsonic.search(
+        'alpha',
+        artistCount: 3,
+        albumCount: 5,
+        songCount: 15,
+      ),
+    ).thenAnswer(
+      (_) async => Result.ok((
+        songs: [_song('srv1:s1', 'Alpha Server')],
+        albums: const <Album>[],
+        artists: const <Artist>[],
+      )),
+    );
+    when(
+      () => subsonic.search(
+        'alpha',
+        artistCount: 3,
+        albumCount: 5,
+        songCount: 15,
+        serverId: AuthRepository.localServerId,
+      ),
+    ).thenAnswer(
+      (_) async => Result.ok((
+        songs: [_song('local:u1', 'Alpha Local')],
+        albums: const <Album>[],
+        artists: const <Artist>[],
+      )),
+    );
 
-  group('updateSearchText', () {
-    test('empty string clears results, sets searchMode=false, status initial',
-        () async {
-      final vm = buildViewModel();
-      var notified = false;
-      vm.addListener(() => notified = true);
+    final vm = BrowseViewModel(
+      subsonicRepository: subsonic,
+      musicFolders: musicFolders,
+      authRepository: auth,
+      localLibrary: localLibrary,
+    );
+    await vm.updateSearchText('alpha');
 
-      await vm.updateSearchText('');
-
-      expect(vm.searchMode, isFalse);
-      expect(vm.searchStatus, FetchStatus.initial);
-      expect(vm.songs, isEmpty);
-      expect(vm.albums, isEmpty);
-      expect(vm.artists, isEmpty);
-      expect(notified, isTrue);
-    });
-
-    test('clearing after a populated search resets results and mode',
-        () async {
-      when(() => subsonic.search(
-            any(),
-            artistCount: any(named: 'artistCount'),
-            albumCount: any(named: 'albumCount'),
-            songCount: any(named: 'songCount'),
-          )).thenAnswer((_) async => Result.ok(makeSearchResult(
-            songs: [makeSong('s0')],
-            albums: [makeAlbum('a0')],
-            artists: [makeArtist('ar0')],
-          )));
-
-      final vm = buildViewModel();
-      await vm.updateSearchText('hello');
-      expect(vm.songs, isNotEmpty);
-      expect(vm.searchMode, isTrue);
-
-      await vm.updateSearchText('');
-
-      expect(vm.searchMode, isFalse);
-      expect(vm.searchStatus, FetchStatus.initial);
-      expect(vm.songs, isEmpty);
-      expect(vm.albums, isEmpty);
-      expect(vm.artists, isEmpty);
-    });
-
-    test('non-empty search notifies loading then success with results',
-        () async {
-      final songs = List.generate(15, (i) => makeSong('s$i'));
-      final albums = List.generate(5, (i) => makeAlbum('a$i'));
-      final artists = List.generate(3, (i) => makeArtist('ar$i'));
-
-      when(() => subsonic.search(
-            any(),
-            artistCount: any(named: 'artistCount'),
-            albumCount: any(named: 'albumCount'),
-            songCount: any(named: 'songCount'),
-          )).thenAnswer((_) async => Result.ok(makeSearchResult(
-            songs: songs,
-            albums: albums,
-            artists: artists,
-          )));
-
-      final vm = buildViewModel();
-      final statuses = <FetchStatus>[];
-      vm.addListener(() => statuses.add(vm.searchStatus));
-
-      await vm.updateSearchText('hello');
-
-      expect(statuses, contains(FetchStatus.loading));
-      expect(statuses.last, FetchStatus.success);
-      expect(vm.searchMode, isTrue);
-      expect(vm.songs, hasLength(15));
-      expect(vm.albums, hasLength(5));
-      expect(vm.artists, hasLength(3));
-    });
-
-    test('failure -> status failure, notified', () async {
-      when(() => subsonic.search(
-            any(),
-            artistCount: any(named: 'artistCount'),
-            albumCount: any(named: 'albumCount'),
-            songCount: any(named: 'songCount'),
-          )).thenAnswer((_) async => Result.error(Exception('search failed')));
-
-      final vm = buildViewModel();
-      var notified = false;
-      vm.addListener(() => notified = true);
-
-      await vm.updateSearchText('broken');
-
-      expect(vm.searchStatus, FetchStatus.failure);
-      expect(notified, isTrue);
-    });
-
-    test('calls search with songCount:15, albumCount:5, artistCount:3',
-        () async {
-      when(() => subsonic.search(
-            any(),
-            artistCount: any(named: 'artistCount'),
-            albumCount: any(named: 'albumCount'),
-            songCount: any(named: 'songCount'),
-          )).thenAnswer((_) async => Result.ok(makeSearchResult()));
-
-      final vm = buildViewModel();
-      await vm.updateSearchText('query');
-
-      verify(() => subsonic.search(
-            'query',
-            artistCount: 3,
-            albumCount: 5,
-            songCount: 15,
-          )).called(1);
-    });
+    expect(vm.searchStatus, FetchStatus.success);
+    expect(vm.hasServerResults, isTrue);
+    expect(vm.hasLocalResults, isTrue);
+    expect(vm.songs.map((s) => s.title), ['Alpha Server']);
+    expect(vm.localSongs.map((s) => s.title), ['Alpha Local']);
+    vm.dispose();
   });
 
-  test('music folder debounced event re-runs last search text', () async {
-    when(() => subsonic.search(
-          any(),
-          artistCount: any(named: 'artistCount'),
-          albumCount: any(named: 'albumCount'),
-          songCount: any(named: 'songCount'),
-        )).thenAnswer((_) async => Result.ok(makeSearchResult()));
+  test('still shows local results when server search fails', () async {
+    when(
+      () => subsonic.search(
+        'alpha',
+        artistCount: 3,
+        albumCount: 5,
+        songCount: 15,
+      ),
+    ).thenAnswer((_) async => Result.error(ConnectionException()));
+    when(
+      () => subsonic.search(
+        'alpha',
+        artistCount: 3,
+        albumCount: 5,
+        songCount: 15,
+        serverId: AuthRepository.localServerId,
+      ),
+    ).thenAnswer(
+      (_) async => Result.ok((
+        songs: [_song('local:u1', 'Alpha Local')],
+        albums: const <Album>[],
+        artists: const <Artist>[],
+      )),
+    );
 
-    final vm = buildViewModel();
-    await vm.updateSearchText('foo');
+    final vm = BrowseViewModel(
+      subsonicRepository: subsonic,
+      musicFolders: musicFolders,
+      authRepository: auth,
+      localLibrary: localLibrary,
+    );
+    await vm.updateSearchText('alpha');
 
-    debounced.add(null);
-    await Future.delayed(Duration.zero);
-
-    verify(() => subsonic.search(
-          'foo',
-          artistCount: any(named: 'artistCount'),
-          albumCount: any(named: 'albumCount'),
-          songCount: any(named: 'songCount'),
-        )).called(2);
-  });
-
-  test('supportBPM returns supports.getSongs', () {
-    when(() => supports.getSongs).thenReturn(true);
-    final vm = buildViewModel();
-    expect(vm.supportBPM, isTrue);
-
-    when(() => supports.getSongs).thenReturn(false);
-    expect(vm.supportBPM, isFalse);
+    expect(vm.searchStatus, FetchStatus.success);
+    expect(vm.hasServerResults, isFalse);
+    expect(vm.hasLocalResults, isTrue);
+    expect(vm.localSongs.map((s) => s.title), ['Alpha Local']);
+    vm.dispose();
   });
 }

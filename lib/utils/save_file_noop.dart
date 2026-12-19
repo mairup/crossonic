@@ -15,11 +15,6 @@ import 'package:crossonic/utils/result.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_selector/file_selector.dart';
 
-// No browser to hand a file to: native saves bytes through the platform's
-// own save dialog (the same shape as the log export in the settings), and
-// the offline download library keeps its own files untouched.
-bool saveFile(String url, String filename) => false;
-
 // No URL save path outside the browser: the native flow streams through a
 // temp file and the platform save dialog (SongDownloader.downloadToFile).
 Future<Result<void>> saveUrlToDisk({
@@ -28,6 +23,7 @@ Future<Result<void>> saveUrlToDisk({
   required String mimeType,
   DownloadProgress? onProgress,
   DownloadCancellation? cancellation,
+  Uint8List Function(Uint8List bytes)? transformBytes,
 }) async {
   return const Result.error(
     AppException("Saving files is not supported on this platform"),

@@ -7,12 +7,14 @@
  */
 
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crossonic/data/repositories/local_library/tag_bytes_writer.dart';
 import 'package:crossonic/data/repositories/local_library/tag_reader.dart';
-import 'package:crossonic/data/repositories/local_library/tag_writer.dart';
 import 'package:crossonic/data/repositories/subsonic/models/date.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 const fixtureRoot = 'test/fixtures/local_library';
@@ -77,6 +79,22 @@ void main() {
     return target;
   }
 
+  void writeTagged(
+    File source,
+    File destination,
+    Song song, {
+    String? extension,
+    Uint8List? coverBytes,
+  }) {
+    final tagged = embedSongTagsBytes(
+      source.readAsBytesSync(),
+      song,
+      extension: extension,
+      coverBytes: coverBytes,
+    );
+    destination.writeAsBytesSync(tagged);
+  }
+
   setUp(() {
     temp = Directory.systemTemp.createTempSync('tag_writer_test');
     reader = const AudioMetadataTagReader();
@@ -91,7 +109,7 @@ void main() {
     final sourceBytes = source.readAsBytesSync();
     final destination = File(p.join(temp.path, 'out.mp3'));
 
-    const EmbeddingMetadataWriter().write(
+    writeTagged(
       source,
       destination,
       makeSong(
@@ -122,7 +140,7 @@ void main() {
     final sourceBytes = source.readAsBytesSync();
     final destination = File(p.join(temp.path, 'out.flac'));
 
-    const EmbeddingMetadataWriter().write(
+    writeTagged(
       source,
       destination,
       makeSong(
@@ -152,7 +170,7 @@ void main() {
     final sourceBytes = source.readAsBytesSync();
     final destination = File(p.join(temp.path, 'out.m4a'));
 
-    const EmbeddingMetadataWriter().write(
+    writeTagged(
       source,
       destination,
       makeSong(
@@ -186,7 +204,7 @@ void main() {
       final sourceTags = reader.read(source);
       final destination = File(p.join(temp.path, outName));
 
-      const EmbeddingMetadataWriter().write(
+      writeTagged(
         source,
         destination,
         makeSong(
@@ -223,7 +241,7 @@ void main() {
 
     // The song claims flac, but the authoritative extension is mp3, so the
     // mp3 writer must run and the destination stays readable as an mp3.
-    const EmbeddingMetadataWriter().write(
+    writeTagged(
       source,
       destination,
       makeSong(suffix: 'flac', contentType: 'audio/flac'),
@@ -238,7 +256,7 @@ void main() {
     final sourceBytes = source.readAsBytesSync();
     final destination = File(p.join(temp.path, 'renamed.bin'));
 
-    const EmbeddingMetadataWriter().write(
+    writeTagged(
       source,
       destination,
       makeSong(suffix: 'bin'),
@@ -267,5 +285,75 @@ void main() {
       pages++;
     }
     expect(pages, greaterThan(1));
+  });
+
+  group('embedded cover art', () {
+    late Uint8List sampleJpeg;
+    late Uint8List samplePng;
+
+    void writeTagged(
+    File source,
+    File destination,
+    Song song, {
+    String? extension,
+    Uint8List? coverBytes,
+  }) {
+    final tagged = embedSongTagsBytes(
+      source.readAsBytesSync(),
+      song,
+      extension: extension,
+      coverBytes: coverBytes,
+    );
+    destination.writeAsBytesSync(tagged);
+  }
+
+  setUp(() {
+      final image = img.Image(width: 4, height: 4);
+      img.fill(image, color: img.ColorRgb8(0x33, 0x66, 0x99));
+      sampleJpeg = Uint8List.fromList(img.encodeJpg(image, quality: 90));
+      samplePng = Uint8List.fromList(img.encodePng(image));
+    });
+
+    for (final (fixture, outName, suffix) in [
+      (alphaName, 'cover.mp3', 'mp3'),
+      (gammaName, 'cover.flac', 'flac'),
+      (epsilonName, 'cover.m4a', 'm4a'),
+      (betaName, 'cover.ogg', 'ogg'),
+      (deltaName, 'cover.opus', 'opus'),
+    ]) {
+      test('embeds JPEG cover art into $suffix and reads it back', () {
+        final source = copyFixture(fixture);
+        final destination = File(p.join(temp.path, outName));
+
+        writeTagged(
+          source,
+          destination,
+          makeSong(suffix: suffix, releaseDate: Date(year: 2024)),
+          coverBytes: sampleJpeg,
+        );
+
+        final tags = reader.read(destination);
+        expect(tags.title, 'New Title');
+        expect(tags.cover, isNotNull);
+        expect(tags.cover, sampleJpeg);
+      });
+    }
+
+    test('normalizes PNG cover art to JPEG in embedSongTagsBytes', () {
+      final sourceBytes = File(fixturePath(alphaName)).readAsBytesSync();
+      final tagged = embedSongTagsBytes(
+        Uint8List.fromList(sourceBytes),
+        makeSong(suffix: 'mp3'),
+        coverBytes: samplePng,
+      );
+      final out = File(p.join(temp.path, 'png_to_jpg.mp3'))
+        ..writeAsBytesSync(tagged);
+
+      final tags = reader.read(out);
+      expect(tags.cover, isNotNull);
+      expect(tags.cover!.length, greaterThan(2));
+      expect(tags.cover![0], 0xFF);
+      expect(tags.cover![1], 0xD8);
+    });
   });
 }

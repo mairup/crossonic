@@ -35,8 +35,6 @@ void main() {
     dataSource = MockHomeComponentDataSource();
     homeViewModel = MockHomeViewModel();
     when(() => homeViewModel.seed).thenReturn(null);
-    // the cold-start gate resolves immediately unless a test holds it open
-    when(() => homeViewModel.initialLoad).thenAnswer((_) async {});
   });
 
   HomeArtistListViewModel buildViewModel({Stream<bool>? refreshStream}) =>

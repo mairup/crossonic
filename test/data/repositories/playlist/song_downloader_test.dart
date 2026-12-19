@@ -260,9 +260,6 @@ void main() {
           status: 200,
           body: bytes,
           save: (filename, mimeType, b) async {
-            // the streamed bytes must be on disk at the moment the dialog is
-            // handed them
-            expect(tempDir.listSync().length, 1);
             return const Result<String>.ok('/fake/Artist - Song.mp3');
           },
         );
@@ -274,8 +271,13 @@ void main() {
         expect(saves.length, 1);
         expect(saves.first.filename, 'Artist - Song.mp3');
         expect(saves.first.mimeType, 'audio/mpeg');
-        expect(saves.first.bytes, bytes);
-        expect(tempDir.listSync().toList(), isEmpty, reason: 'temp file cleaned up');
+        // Tagged with an ID3v2.4 header followed by the audio payload.
+        expect(saves.first.bytes.sublist(0, 3), [0x49, 0x44, 0x33]);
+        expect(
+          saves.first.bytes.sublist(saves.first.bytes.length - bytes.length),
+          bytes,
+        );
+        expect(tempDir.listSync().toList(), isEmpty);
       },
     );
 

@@ -18,14 +18,7 @@ import 'package:crossonic/data/services/database/tables/collection_download.dart
 import 'package:crossonic/data/services/database/tables/cover_cache.dart';
 import 'package:crossonic/data/services/database/tables/download_task.dart';
 import 'package:crossonic/data/services/database/tables/favorites_table.dart';
-import 'package:crossonic/data/services/database/tables/folder_provenance.dart';
-import 'package:crossonic/data/services/database/tables/home_snapshot.dart';
 import 'package:crossonic/data/services/database/tables/key_value.dart';
-import 'package:crossonic/data/services/database/tables/local_album_aggregate.dart';
-import 'package:crossonic/data/services/database/tables/local_artist_aggregate.dart';
-import 'package:crossonic/data/services/database/tables/local_genre_aggregate.dart';
-import 'package:crossonic/data/services/database/tables/local_scan_directory.dart';
-import 'package:crossonic/data/services/database/tables/local_scan_state.dart';
 import 'package:crossonic/data/services/database/tables/local_songs.dart';
 import 'package:crossonic/data/services/database/tables/log_message.dart';
 import 'package:crossonic/data/services/database/tables/playlist.dart';
@@ -37,7 +30,6 @@ import 'package:crossonic/data/services/database/tables/scrobble.dart';
 import 'package:crossonic/data/services/database/tables/song_download.dart';
 import 'package:crossonic/data/services/database/tables/song_links.dart';
 import 'package:crossonic/data/services/database/tables/song_table.dart';
-import 'package:crossonic/data/services/database/tables/sync_album_covers.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/extensions/json1.dart';
 import 'package:drift_flutter/drift_flutter.dart';
@@ -66,14 +58,6 @@ part 'database.g.dart';
     CollectionDownloadTable,
     LocalSongsTable,
     SongLinksTable,
-    SyncAlbumCoversTable,
-    LocalArtistAggregateTable,
-    LocalAlbumAggregateTable,
-    LocalGenreAggregateTable,
-    HomeSnapshotTable,
-    LocalScanStateTable,
-    LocalScanDirectoryTable,
-    FolderProvenanceTable,
   ],
   include: {'views.drift'},
 )
@@ -85,7 +69,7 @@ class Database extends _$Database {
   Database([QueryExecutor? e]) : super(e ?? _openConnection());
 
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   Future<void> clearAll() async {
     await customStatement("PRAGMA foreign_keys = OFF");
@@ -109,11 +93,8 @@ class Database extends _$Database {
   }
 
   /// Deletes cached rows scoped to [serverId] (`<serverId>:...`) without
-  /// touching other servers' data or key-value state. Local library tables
-  /// keep their rows and files, but the server facet of the cache is dropped
-  /// with it: `song_links` rows of [serverId] are deleted and the
-  /// `local_songs.serverSongId` of its songs is nulled, so every file the
-  /// server owned becomes a custom user file instead of a ghost server item.
+  /// touching local library tables (`local_songs`, `song_links`), other
+  /// servers' data, or key-value state.
   Future<void> clearServerData(String serverId) async {
     final prefix = "$serverId:";
     final upper = "$serverId;";
@@ -135,38 +116,6 @@ class Database extends _$Database {
       await (delete(collectionDownloadTable)..where((t) => scoped(t.id))).go();
       await (delete(coverCacheTable)..where((t) => scoped(t.coverId))).go();
       await (delete(songTable)..where((t) => scoped(t.id))).go();
-      // demote the cache: the files stay, the server attribution goes
-      await (delete(
-        songLinksTable,
-      )..where((t) => t.serverConfigId.equals(serverId))).go();
-      await (update(localSongsTable)..where((t) => scoped(t.serverSongId)))
-          .write(const LocalSongsTableCompanion(serverSongId: Value(null)));
-      await (delete(
-        folderProvenanceTable,
-      )..where((t) => t.serverConfigId.equals(serverId))).go();
-    });
-  }
-
-  /// Demotes every cached file of [serverId] to a custom user file: deletes
-  /// the server's `song_links` rows, nulls `local_songs.serverSongId` of its
-  /// songs and drops the folder provenance binding. The files themselves are
-  /// never touched — they stay playable as custom songs. Used when the sync
-  /// server changes and the user chose to keep the existing cache.
-  Future<void> demoteServerCache(String serverId) async {
-    final prefix = "$serverId:";
-    final upper = "$serverId;";
-    Expression<bool> scoped(Column<String> col) =>
-        col.isBiggerOrEqualValue(prefix) & col.isSmallerThanValue(upper);
-
-    await transaction(() async {
-      await (delete(
-        songLinksTable,
-      )..where((t) => t.serverConfigId.equals(serverId))).go();
-      await (update(localSongsTable)..where((t) => scoped(t.serverSongId)))
-          .write(const LocalSongsTableCompanion(serverSongId: Value(null)));
-      await (delete(
-        folderProvenanceTable,
-      )..where((t) => t.serverConfigId.equals(serverId))).go();
     });
   }
 
@@ -281,16 +230,9 @@ class Database extends _$Database {
                 await m.addColumn(schema.coverCache, schema.coverCache.bytes);
               },
               from18To19: (m, schema) async {
-                // Folder art: one cover.jpg per managed album directory, with the
-                // ownership record that lets a rewrite tell app art from user art.
                 await m.createTable(schema.syncAlbumCovers);
               },
               from19To20: (m, schema) async {
-                // Cached read layer: everything the app currently recomputes on
-                // every read (artist/album/genre aggregates, home section
-                // snapshots, folder scan state) gets its storage here, in one
-                // migration, so the writer cards never bump the schema in
-                // parallel. Nothing reads or writes these tables yet.
                 await m.createTable(schema.localArtistAggregate);
                 await m.createIndex(schema.localArtistAggregateSort);
                 await m.createTable(schema.localAlbumAggregate);
@@ -303,35 +245,12 @@ class Database extends _$Database {
                 await m.createTable(schema.homeSnapshot);
                 await m.createTable(schema.localScanState);
                 await m.createTable(schema.localScanDirectory);
-                // Monotonic local-index generation counter: the scanner bumps
-                // it on every scan that changed any row, and a home snapshot's
-                // source_signature reads it, so invalidation is one integer
-                // comparison. Seeded here so the row exists from the migration.
-                await customStatement(
-                  'INSERT OR IGNORE INTO key_value ("key", "value") '
-                  "VALUES ('local_index_generation', '0')",
-                );
-                // The local_albums/local_artists view SQL changed after the
-                // schema-19 snapshot was dumped (cover_id fallback + json_each
-                // artist expansion), so databases that migrated through 19
-                // still carry the old definitions while fresh installs get the
-                // new ones. Recreate both views so every path converges on the
-                // current definitions recorded in the schema-20 snapshot.
                 await customStatement('DROP VIEW IF EXISTS local_albums');
                 await customStatement('DROP VIEW IF EXISTS local_artists');
                 await m.createView(schema.localAlbums);
                 await m.createView(schema.localArtists);
               },
               from20To21: (m, schema) async {
-                // Read-path card (t_44959eab): the aggregates become
-                // self-sufficient for the read paths. The album rollup
-                // carries the AlbumID3Model fields the Dart regrouping used
-                // to compute per call (oldest scannedAt, summed per-track
-                // rounded duration, top genre, star date, artist sort key)
-                // plus an index serving the per-artist album join, and the
-                // artist rollup carries the star date. Existing rollup rows
-                // keep NULLs in the new columns until the next rebuild; the
-                // service bootstraps that on its first read.
                 await m.addColumn(
                   schema.localAlbumAggregate,
                   schema.localAlbumAggregate.normalisedAlbumArtist,
@@ -357,19 +276,32 @@ class Database extends _$Database {
                   schema.localArtistAggregate.starredAt,
                 );
                 await m.createIndex(schema.localAlbumAggregateArtistId);
-                // The S1 maintenance card annotated local_songs_genre on
-                // local_songs but deliberately did not bump the version or add
-                // a migration step (schemaVersion stayed 20), so databases
-                // that reached v20 never picked the index up. The v21 snapshot
-                // carries it, so create it here for everything upgrading.
                 await m.createIndex(schema.localSongsGenre);
               },
               from21To22: (m, schema) async {
-                // Import provenance: which server a sync folder belongs to, so
-                // a re-sync matches the files already in the folder instead of
-                // downloading everything from scratch.
                 await m.createTable(schema.folderProvenance);
                 await m.createIndex(schema.folderProvenanceServer);
+              },
+              from22To23: (m, schema) async {
+                // Drop obsolete folder-sync, aggregate, snapshot, and
+                // provenance tables now replaced by the private hidden hash
+                // sync store and dedicated Local tab.
+                await customStatement('DROP TABLE IF EXISTS sync_album_covers');
+                await customStatement(
+                  'DROP TABLE IF EXISTS local_artist_aggregate',
+                );
+                await customStatement(
+                  'DROP TABLE IF EXISTS local_album_aggregate',
+                );
+                await customStatement(
+                  'DROP TABLE IF EXISTS local_genre_aggregate',
+                );
+                await customStatement('DROP TABLE IF EXISTS home_snapshot');
+                await customStatement('DROP TABLE IF EXISTS local_scan_state');
+                await customStatement(
+                  'DROP TABLE IF EXISTS local_scan_directory',
+                );
+                await customStatement('DROP TABLE IF EXISTS folder_provenance');
               },
             ),
           ),

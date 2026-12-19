@@ -54,7 +54,6 @@ void main() {
   late MockPlaybackManager playback;
   late MockPlayerManager player;
   late MockQueueManager queue;
-  late MockSongDownloader downloader;
   late BehaviorSubject<Song?> current;
   late BehaviorSubject<PlaybackStatus> status;
 
@@ -63,9 +62,6 @@ void main() {
     playback = MockPlaybackManager();
     player = MockPlayerManager();
     queue = MockQueueManager();
-    downloader = MockSongDownloader();
-    when(() => downloader.localSyncSupported).thenReturn(true);
-    when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
     current = BehaviorSubject<Song?>.seeded(null);
     status = BehaviorSubject<PlaybackStatus>.seeded(PlaybackStatus.stopped);
 
@@ -330,68 +326,6 @@ void main() {
       status = DownloadStatus.none;
       fire();
       expect(vm.consumeDownloadFailure(), isTrue);
-    });
-  });
-
-  group('sync members', () {
-    SongListItemViewModel buildWithDownloader({Song? song}) =>
-        SongListItemViewModel(
-          favoritesRepository: favorites,
-          playbackManager: playback,
-          song: song ?? makeSong('a'),
-          downloader: downloader,
-        );
-
-    test('syncSupported mirrors the downloader platform gate', () {
-      when(() => downloader.localSyncSupported).thenReturn(false);
-      final vm = buildWithDownloader();
-
-      expect(vm.syncSupported, isFalse);
-      vm.dispose();
-    });
-
-    test("synced follows the song's file status", () {
-      when(() => downloader.getStatus('a'))
-          .thenReturn(DownloadStatus.downloaded);
-      final vm = buildWithDownloader();
-
-      expect(vm.synced, isTrue);
-      vm.dispose();
-    });
-
-    test('a status change reaching the downloader notifies the row', () {
-      final vm = buildWithDownloader();
-      expect(vm.synced, isFalse);
-
-      var notified = false;
-      vm.addListener(() => notified = true);
-
-      // the downloader reports the file landed: same listener the downloader
-      // calls on every status change
-      when(() => downloader.getStatus('a'))
-          .thenReturn(DownloadStatus.downloaded);
-      final listener = verify(
-        () => downloader.addListener(captureAny()),
-      ).captured.single as void Function();
-      listener();
-
-      expect(notified, isTrue);
-      expect(vm.synced, isTrue);
-      vm.dispose();
-    });
-
-    test('an unchanged status does not notify again', () {
-      final vm = buildWithDownloader();
-      var notified = 0;
-      vm.addListener(() => notified++);
-      final listener = verify(
-        () => downloader.addListener(captureAny()),
-      ).captured.single as void Function();
-
-      listener();
-
-      expect(notified, 0);
-      vm.dispose();
     });
   });
 

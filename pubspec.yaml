@@ -1,7 +1,7 @@
 name: crossonic
 description: "An OpenSubsonic compatible music player with its own server for additional features."
 publish_to: "none"
-version: 0.5.3+61
+version: 0.5.3+62
 environment:
   sdk: ^3.14.0
 
@@ -144,32 +144,6 @@ flutter:
     - assets/icon/desktop/crossonic-512.png
     - assets/fonts/Roboto_LICENSE.txt
     - assets/licenses/
-    # The 20-file fixture library is shipped as assets so the Android
-    # integration test can materialise it on the device after reinstall.
-    # A directory asset entry only packs its top-level files, so every
-    # fixture file is listed explicitly.
-    - test/fixtures/local_library/Other Artist/Solo EP (2022)/01 - Solo.lrc
-    - test/fixtures/local_library/Other Artist/Solo EP (2022)/01 - Solo.mp3
-    - test/fixtures/local_library/Other Artist/Solo EP (2022)/02 - Live.m4a
-    - test/fixtures/local_library/Other Artist/Solo EP (2022)/03 - Studio.opus
-    - test/fixtures/local_library/Other Artist/Solo EP (2022)/04 - Broken.flac
-    - test/fixtures/local_library/Other Artist/Solo EP (2022)/05 - Encore.m4a
-    - test/fixtures/local_library/Other Artist/Solo EP (2022)/06 - Acoustic.ogg
-    - test/fixtures/local_library/Other Artist/Split Album (2020)/01 - One.flac
-    - test/fixtures/local_library/Other Artist/Split Album (2020)/02 - Two.ogg
-    - test/fixtures/local_library/Other Artist/Split Album (2020)/03 - Three.ogg
-    - test/fixtures/local_library/Other Artist/Split Album (2020)/04 - Four.opus
-    - test/fixtures/local_library/Test Artist/First Album (2019)/01 - Opening Track.mp3
-    - test/fixtures/local_library/Test Artist/First Album (2019)/02 - Third Track.ogg
-    - test/fixtures/local_library/Test Artist/First Album (2019)/03 - Fourth Track.flac
-    - test/fixtures/local_library/Test Artist/First Album (2019)/04 - Bonus Disc Track.mp3
-    - test/fixtures/local_library/Test Artist/First Album (2019)/05 - Corrupt.mp3
-    - test/fixtures/local_library/Test Artist/Second Album (2021)/01 - Alpha.lrc
-    - test/fixtures/local_library/Test Artist/Second Album (2021)/01 - Alpha.mp3
-    - test/fixtures/local_library/Test Artist/Second Album (2021)/02 - Beta.ogg
-    - test/fixtures/local_library/Test Artist/Second Album (2021)/03 - Gamma.flac
-    - test/fixtures/local_library/Test Artist/Second Album (2021)/04 - Delta.opus
-    - test/fixtures/local_library/Test Artist/Second Album (2021)/05 - Epsilon.m4a
   fonts:
     - family: Roboto
       fonts:

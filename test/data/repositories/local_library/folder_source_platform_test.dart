@@ -8,7 +8,6 @@
 
 import 'package:crossonic/data/repositories/local_library/folder_source_platform.dart';
 import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
-import 'package:crossonic/utils/result.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -25,47 +24,13 @@ class RecordingSafClient implements SyncFolderSafClient {
   }
 
   @override
-  Future<Result<void>> validateTreeUri(String treeUri) async =>
-      throw UnimplementedError();
-
-  @override
-  Future<Map<String, String>> listChildren(String treeUri) async =>
-      throw UnimplementedError();
-
-  @override
   Future<List<SafTreeEntry>> listTree(String treeUri) async =>
       throw UnimplementedError();
-
-  @override
-  Future<bool> deleteDocument(String documentUri) async =>
-      throw UnimplementedError();
-
-  @override
-  Future<String> copyFileToTree({
-    required String sourcePath,
-    required String treeUri,
-    required String displayName,
-    String? existingDocUri,
-  }) async => throw UnimplementedError();
 
   @override
   Future<void> copyDocumentToFile({
     required String sourceDocUri,
     required String destPath,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<String> copyDocumentToTree({
-    required String sourceDocUri,
-    required String destTreeUri,
-    required String displayName,
-    String? existingDocUri,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<String> ensureDirectory({
-    required String treeUri,
-    required String relativePath,
   }) async => throw UnimplementedError();
 }
 

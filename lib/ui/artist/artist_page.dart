@@ -11,6 +11,7 @@ import 'dart:math';
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/date.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/artist/artist_viewmodel.dart';
 import 'package:crossonic/ui/common/album_grid_cell.dart';
@@ -150,7 +151,7 @@ class _ArtistPageState extends State<ArtistPage> {
                     toastResult(context, result);
                   },
                 ),
-                if (_viewModel.syncSupported)
+                if (_viewModel.syncSupported && !isLocalLibraryId(artist.id))
                   syncMenuOption(
                     context,
                     synced: _viewModel.synced,
@@ -168,11 +169,12 @@ class _ArtistPageState extends State<ArtistPage> {
                     );
                   },
                 ),
-                ContextMenuOption(
-                  title: "Share",
-                  icon: Icons.share,
-                  onSelected: () => shareItem(context, artistShareLink(artist.id)),
-                ),
+                if (!isLocalLibraryId(artist.id))
+                  ContextMenuOption(
+                    title: "Share",
+                    icon: Icons.share,
+                    onSelected: () => shareItem(context, artistShareLink(artist.id)),
+                  ),
                 ContextMenuOption(
                   title: "Info",
                   icon: Icons.info_outline,

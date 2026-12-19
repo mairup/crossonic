@@ -17,7 +17,6 @@ import 'package:crossonic/data/repositories/logger/log_repository.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
 import 'package:crossonic/ui/common/boot_screens.dart';
 import 'package:crossonic/utils/exit.dart';
-import 'package:crossonic/utils/global_errors.dart';
 import 'package:crossonic/utils/pointer_position.dart';
 import 'package:crossonic/utils/web_url_strategy.dart';
 import 'package:crossonic/window_listener.dart';
@@ -34,26 +33,11 @@ import 'package:window_manager/window_manager.dart';
 // and tests keep importing it from main.
 export 'package:crossonic/config/bootstrapper.dart' show listenShareLinks;
 
-final defaultLightColorScheme = ColorScheme.fromSeed(
-  seedColor: Colors.blue,
-  brightness: Brightness.light,
-);
-final defaultDarkColorScheme = ColorScheme.fromSeed(
-  seedColor: Colors.blue,
-  brightness: Brightness.dark,
-);
-
 void main() {
   runZonedGuarded(() async {
     await _main();
   }, (error, stack) {
-    // Root-zone catch-all: an async error that escaped the widget tree,
-    // or a startup step that threw before runApp. It is logged to the
-    // persisted log and collected for the global error surface; if the
-    // app has not started yet, the error is rendered instead of leaving
-    // a black screen.
     Log.error("uncaught asynchronous error", e: error, st: stack);
-    GlobalErrors.instance.record(error, stack);
     if (!_appStarted) {
       _appStarted = true;
       final boot = BootReport.instance;

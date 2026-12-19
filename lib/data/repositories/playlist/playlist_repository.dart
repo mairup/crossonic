@@ -44,13 +44,10 @@ class PlaylistRepository extends ChangeNotifier {
       _auth.featuresFor(_serverOf(null)).isCrossonic;
 
   /// The server a playlist call talks to: the one named, the one owning the
-  /// namespaced playlist id, or the write target (source of the selected
-  /// item → first authenticated real server → local). The active server is
-  /// not consulted: it is an internal login pointer, not a user-chosen write
-  /// destination.
+  /// namespaced playlist id, or the active server.
   String _serverOf(String? serverId, [String? id]) {
     final fromId = id != null ? scopeServerId(id) : null;
-    final resolved = serverId ?? fromId ?? _auth.writeTargetServerId();
+    final resolved = serverId ?? fromId ?? _auth.activeServerId;
     if (resolved == null) throw UnauthenticatedException();
     return resolved;
   }

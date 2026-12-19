@@ -38,68 +38,33 @@ class SongAuthority {
   });
 
   /// Returns the authoritative list of [display] with the display order kept.
-  ///
-  /// The link and stored-row lookups run as chunked batch queries instead of
-  /// one query per song: a merged display list of hundreds of songs would
-  /// otherwise pay hundreds of point queries on every page.
   Future<List<Song>> resolve(List<Song> display) async {
     final serverIds = {for (final song in display) song.id};
-    final localIds = {
-      for (final song in display)
-        if (song.id.startsWith(_localPrefix)) scopeRawId(song.id),
-    };
-    if (localIds.isEmpty) return display;
-
-    // every link of every local song in the list, in two chunked queries
-    final linksByLocal = await _links.linksForLocals(localIds);
-    final neededScopedIds = <String>[];
-    for (final localId in localIds) {
-      for (final link in linksByLocal[localId] ?? const <SongLinkRecord>[]) {
-        final scoped = scopeId(link.serverConfigId, link.serverSongId);
-        if (!serverIds.contains(scoped) && !neededScopedIds.contains(scoped)) {
-          neededScopedIds.add(scoped);
-        }
-      }
-    }
-    final rowByScopedId = <String, db.SongTableData>{};
-    for (var i = 0; i < neededScopedIds.length; i += 500) {
-      final chunk = neededScopedIds.sublist(
-        i,
-        i + 500 > neededScopedIds.length ? neededScopedIds.length : i + 500,
-      );
-      final rows = await (_database.select(_database.songTable)
-            ..where((t) => t.id.isIn(chunk)))
-          .get();
-      for (final row in rows) {
-        rowByScopedId[row.id] = row;
-      }
-    }
-
     final result = <Song>[];
     for (final song in display) {
       if (!song.id.startsWith(_localPrefix)) {
         result.add(song);
         continue;
       }
-      final links = linksByLocal[scopeRawId(song.id)] ?? const [];
+      final links = await _links.serverSongsForLocal(scopeRawId(song.id));
       if (links.isEmpty) {
         result.add(song);
         continue;
       }
-      // the server entry is in the display list: the local copy is a
-      // duplicate of it and goes
-      if (links.any(
-        (link) =>
-            serverIds.contains(scopeId(link.serverConfigId, link.serverSongId)),
-      )) {
+      final scopedIds = [
+        for (final link in links)
+          scopeId(link.serverConfigId, link.serverSongId),
+      ];
+      if (scopedIds.any(serverIds.contains)) {
         continue;
       }
-      // not in the list: render the stored server row when its metadata is
-      // cached (first link in order wins), the local entry otherwise, so a
-      // server-known file still renders offline
       db.SongTableData? row;
-      for (final link in links) {
-        row = rowByScopedId[scopeId(link.serverConfigId, link.serverSongId)];
+      for (final scoped in scopedIds) {
+        row =
+            await (_database.select(_database.songTable)
+                  ..where((t) => t.id.equals(scoped))
+                  ..limit(1))
+                .getSingleOrNull();
         if (row != null) break;
       }
       result.add(row == null ? song : _songs.songFromDBModel(row));

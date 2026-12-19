@@ -7,7 +7,6 @@
  */
 
 import 'package:auto_route/auto_route.dart';
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/ui/artists/artists_viewmodel.dart';
 import 'package:crossonic/ui/common/artist_grid_cell.dart';
 import 'package:crossonic/ui/common/cover_grid_sliver.dart';
@@ -46,7 +45,6 @@ class _ArtistsPageState extends State<ArtistsPage> {
         orElse: () => ArtistsPageMode.alphabetical,
       ),
       initialSeed: widget.initialSeed,
-      library: context.read<MultiSourceLibrary>(),
     )..load();
   }
 

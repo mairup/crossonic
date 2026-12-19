@@ -34,17 +34,10 @@ class AppRouter extends RootStackRouter {
   /// so the report-suppression rule is testable off web.
   final String? Function()? browserPath;
 
-  /// Whether the app runs on the web. Injected (default [kIsWeb]) so the
-  /// auth guard and the share-link browse rule are testable off web: the
-  /// local library is a native-only source, so web without any authenticated
-  /// server has nothing to browse and must sign in.
-  final bool isWeb;
-
   AppRouter({
     required this._authRepository,
     this.browserLocation,
     this.browserPath,
-    this.isWeb = kIsWeb,
   });
 
   @override
@@ -56,7 +49,7 @@ class AppRouter extends RootStackRouter {
 
   @override
   List<AutoRouteGuard> get guards => [
-    AuthGuard(authRepository: _authRepository, isWeb: isWeb),
+    AuthGuard(authRepository: _authRepository),
   ];
 
   AutoRouterDelegate? _canonicalDelegate;
@@ -281,6 +274,21 @@ class AppRouter extends RootStackRouter {
           ],
           restorationId: (match) => match.fullPath,
         ),
+        if (!kIsWeb)
+          AutoRoute(
+            path: "local",
+            page: const EmptyShellRoute("LocalTab"),
+            title: (context, data) => "",
+            children: [
+              AutoRoute(
+                page: LocalRoute.page,
+                path: "",
+                title: (context, data) => "Local",
+              ),
+              ..._childRoutes,
+            ],
+            restorationId: (match) => match.fullPath,
+          ),
       ],
     ),
     AutoRoute(
@@ -479,14 +487,11 @@ class AppRouter extends RootStackRouter {
     return DeepLink(rootedTabRoutes(link.matches));
   }
 
-  /// Whether the user can browse without signing in first, mirroring the
-  /// auth guard: native always has the local library as a source, web needs
-  /// at least one authenticated server. When false, a share link is recorded
-  /// for after login instead of navigating (the guard shows login).
   bool get _canBrowse =>
       _authRepository.isAuthenticated ||
-      _authRepository.hasAuthenticatedServer ||
-      !isWeb;
+      (!kIsWeb &&
+          (!_authRepository.hasServer ||
+              _authRepository.activeServerId == AuthRepository.localServerId));
 
   /// Routes for a share link, recording the target for after login when the
   /// user is not authenticated (the guard replaces the stack with login).
@@ -608,6 +613,7 @@ const Map<String, String> _tabRootRouteNames = {
   "HomeTab": HomeRoute.name,
   "BrowseTab": BrowseRoute.name,
   "PlaylistTab": PlaylistsRoute.name,
+  "LocalTab": LocalRoute.name,
 };
 
 /// Maps a tabless share URL path to the home-tab router path.
@@ -618,13 +624,6 @@ const Map<String, String> _tabRootRouteNames = {
 /// playlist/update — is not a share target and returns null. Song ids stay
 /// percent-encoded; the matcher decodes them once, so an encoded id stays a
 /// single segment.
-///
-/// The id may be server-scoped (`<serverUuid>:<rawId>`, the form the app
-/// writes into the address bar). The segments are rejoined with a plain
-/// `join('/')`, never `package:path`'s join: on web the path package runs in
-/// url style, where a `:`-bearing segment reads as a scheme-bearing URL and
-/// join() drops every segment before it — `/release/<uuid>:<id>` would lose
-/// `release`, match no detail route, and reload to home.
 String? shareLinkTabPath(String path) {
   // split the raw (encoded) path: %2F inside an id stays inside the segment
   final segments = Uri.parse(path).path

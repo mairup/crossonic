@@ -38,8 +38,6 @@ void main() {
     dataSource = MockHomeComponentDataSource();
     homeViewModel = MockHomeViewModel();
     when(() => homeViewModel.seed).thenReturn(null);
-    // the cold-start gate resolves immediately unless a test holds it open
-    when(() => homeViewModel.initialLoad).thenAnswer((_) async {});
   });
 
   HomeReleaseListViewModel buildViewModel({Stream<bool>? refreshStream}) =>
@@ -201,9 +199,6 @@ void main() {
             .thenAnswer((_) => gate.future);
 
         final vm = buildViewModel(refreshStream: refreshController.stream);
-        // let the first load pass the cold-start gate and reach the data
-        // source, so the dispose lands while the fetch is in flight
-        await Future.delayed(Duration.zero);
         vm.dispose();
 
         gate.complete(Result.ok([makeAlbum('a')]));

@@ -11,124 +11,24 @@ import 'dart:io';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
-import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
-import 'package:crossonic/utils/exceptions.dart';
-import 'package:crossonic/utils/result.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+
+import '../playlist/fake_sync_folder_saf.dart';
 
 /// A [LocalCoverStore] recording every cover it is handed.
 class RecordingCoverStore implements LocalCoverStore {
   final List<String> order = [];
   final Map<String, List<int>> covers = {};
 
-  /// Ids whose bytes are gone, as after the OS cleared the cache directory:
-  /// the row may still exist, but nothing can be read from it.
-  final Set<String> evicted = {};
-
-  @override
-  Future<bool> hasReadyCover(String coverId) async =>
-      !evicted.contains(coverId);
-
   @override
   Future<void> putCover(String coverId, List<int> bytes) async {
     order.add(coverId);
     covers[coverId] = List<int>.from(bytes);
-    evicted.remove(coverId);
   }
-}
-
-/// A [LocalCoverStore] whose every put fails, as a full or broken cover
-/// cache would.
-class FailingCoverStore implements LocalCoverStore {
-  @override
-  Future<bool> hasReadyCover(String coverId) async => false;
-
-  @override
-  Future<void> putCover(String coverId, List<int> bytes) async =>
-      throw StateError('cover cache is full');
-}
-
-/// An in-memory [SyncFolderSafClient] serving the fixture tree with
-/// `content://` document URIs and a fixed modification time.
-class FakeSyncFolderSafClient implements SyncFolderSafClient {
-  static final fixedMtime = DateTime.utc(2024, 1, 1, 12);
-
-  FakeSyncFolderSafClient(this.bytesByPath);
-
-  final Map<String, List<int>> bytesByPath;
-  final Map<String, String> docUriByPath = {};
-
-  String _docUri(String path) =>
-      'content://mock/document/${Uri.encodeComponent(path)}';
-
-  @override
-  Future<String?> pickDirectory({String? initialUri}) async => null;
-
-  @override
-  Future<Result<void>> validateTreeUri(String treeUri) async {
-    return const Result.ok(null);
-  }
-
-  @override
-  Future<Map<String, String>> listChildren(String treeUri) async => {};
-
-  @override
-  Future<List<SafTreeEntry>> listTree(String treeUri) async {
-    return bytesByPath.entries.map((entry) {
-      final uri = docUriByPath.putIfAbsent(entry.key, () => _docUri(entry.key));
-      return SafTreeEntry(
-        relativePath: entry.key,
-        documentUri: uri,
-        lastModified: fixedMtime,
-        size: entry.value.length,
-      );
-    }).toList();
-  }
-
-  @override
-  Future<bool> deleteDocument(String documentUri) async => true;
-
-  @override
-  Future<String> copyFileToTree({
-    required String sourcePath,
-    required String treeUri,
-    required String displayName,
-    String? existingDocUri,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<void> copyDocumentToFile({
-    required String sourceDocUri,
-    required String destPath,
-  }) async {
-    final match = docUriByPath.entries
-        .where((e) => e.value == sourceDocUri)
-        .firstOrNull;
-    if (match == null) {
-      throw const AppException('Source SAF document missing');
-    }
-    final file = File(destPath);
-    await file.parent.create(recursive: true);
-    await file.writeAsBytes(bytesByPath[match.key]!);
-  }
-
-  @override
-  Future<String> copyDocumentToTree({
-    required String sourceDocUri,
-    required String destTreeUri,
-    required String displayName,
-    String? existingDocUri,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<String> ensureDirectory({
-    required String treeUri,
-    required String relativePath,
-  }) async => throw UnimplementedError();
 }
 
 const coverFixturePath = 'test/fixtures/local_library';
@@ -270,41 +170,6 @@ void main() {
     });
 
     test(
-      're-extracts local art whose cached bytes were evicted',
-      () async {
-        final folderCover = pngOf(red: 170);
-        await writeCover(music, firstAlbumDir, 'cover.jpg', folderCover);
-
-        final store = RecordingCoverStore();
-        await scannerFor(store).scan();
-
-        final folderCoverId = folderCoverIdFor(firstAlbumDir);
-        final third = await rowFor(thirdPath);
-        expect(third.coverId, folderCoverId);
-        final opening = await rowFor(openingPath);
-        expect(opening.coverId, opening.uuid);
-
-        // the OS cleared the cache directory: the rows survive, the bytes do
-        // not, and a local cover has no server to re-fetch it from
-        store.evicted.add(folderCoverId);
-        store.evicted.add(opening.uuid);
-
-        await scannerFor(store).scan();
-
-        // folder art is re-read from the directory, embedded art from the file
-        expect(store.order.where((id) => id == folderCoverId), hasLength(2));
-        expect(store.order.where((id) => id == opening.uuid), hasLength(2));
-        expect(store.evicted, isEmpty);
-        expect(
-          store.covers[folderCoverId],
-          folderCover,
-          reason: 'the album art must come back byte for byte',
-        );
-      },
-    );
-
-
-    test(
       'prefers cover.jpg over folder.png and folder.jpg over cover.png',
       () async {
         buildUntaggedDir(untaggedDir, [betaPath, gammaPath, deltaPath]);
@@ -423,57 +288,6 @@ void main() {
           expect(row.hasCover, isTrue, reason: name);
           expect(row.coverId, folderCoverId, reason: name);
         }
-      },
-    );
-
-    test(
-      'a failed folder-cover store leaves the row indexed without a cover id',
-      () async {
-        buildUntaggedDir(untaggedDir, [betaPath, gammaPath, deltaPath]);
-        await writeCover(music, untaggedDir, 'cover.jpg', pngOf(red: 120));
-
-        final report = await scannerFor(FailingCoverStore()).scan();
-
-        // the scan survives the store failure: no file is marked unreadable
-        // because of art, and the row simply claims no cover
-        for (final name in [
-          '02 - Beta.ogg',
-          '03 - Gamma.flac',
-          '04 - Delta.opus',
-        ]) {
-          final row = await rowFor('$untaggedDir/$name');
-          expect(row.state, 'indexed', reason: name);
-          expect(row.hasCover, isFalse, reason: name);
-          expect(row.coverId, isNull, reason: name);
-        }
-        expect(report.coversExtracted, 0);
-      },
-    );
-
-    test(
-      'retries a folder cover whose store failed on the next scan',
-      () async {
-        buildUntaggedDir(untaggedDir, [betaPath, gammaPath, deltaPath]);
-        await writeCover(music, untaggedDir, 'cover.jpg', pngOf(red: 120));
-
-        await scannerFor(FailingCoverStore()).scan();
-
-        // the cache recovered: the next scan attaches the art again
-        final store = RecordingCoverStore();
-        final rescan = await scannerFor(store).scan();
-
-        final folderCoverId = folderCoverIdFor(untaggedDir);
-        for (final name in [
-          '02 - Beta.ogg',
-          '03 - Gamma.flac',
-          '04 - Delta.opus',
-        ]) {
-          final row = await rowFor('$untaggedDir/$name');
-          expect(row.hasCover, isTrue, reason: name);
-          expect(row.coverId, folderCoverId, reason: name);
-        }
-        expect(store.covers[folderCoverId], pngOf(red: 120));
-        expect(rescan.coversExtracted, greaterThanOrEqualTo(1));
       },
     );
 

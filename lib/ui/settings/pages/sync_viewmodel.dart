@@ -33,9 +33,8 @@ enum SyncStatus {
 /// The state the Local Synchronization page shows. Everything comes from
 /// [SongDownloader], the single source of local sync state: whether the
 /// favorite songs are kept offline, the quality the background sync stores
-/// songs in, the folder it stores them in, the progress of that sync, and the
-/// platform gate that hides the page's controls on a browser, which has no
-/// offline library.
+/// songs in, the progress of that sync, and the platform gate that hides the
+/// page's controls on a browser, which has no offline library.
 class SyncViewModel extends ChangeNotifier {
   final SongDownloader _downloader;
 
@@ -46,33 +45,16 @@ class SyncViewModel extends ChangeNotifier {
   /// Whether every favorite song is kept in the offline library.
   bool get favoritesDownload => _downloader.downloadFavorites;
 
-  /// The folder the sync writes to. Null before the app has resolved it.
-  String? get syncFolder => _downloader.syncFolder;
-
-  /// Whether the library is in the app's own folder.
-  bool get syncFolderIsDefault => _downloader.syncFolderIsDefault;
-
-  /// Human-readable label for the active sync folder.
-  String get syncFolderDisplay => _downloader.syncFolderDisplay;
-
   /// Whether any local synchronization setting differs from its default.
   bool get hasCustomSettings => _downloader.hasCustomSettings;
 
   bool _busy = false;
   bool get busy => _busy;
 
-  bool _movingFolder = false;
-  bool get movingFolder => _movingFolder;
-
   SyncProgress _progress = const SyncProgress();
 
   /// The background sync snapshot the display renders.
   SyncProgress get progress => _progress;
-
-  /// The server the sync folder is bound to, by display label, or null when
-  /// the folder was never synced from a server or the link was forgotten.
-  String? _linkedServerName;
-  String? get linkedServerName => _linkedServerName;
 
   /// The state the display shows for that snapshot.
   SyncStatus get status {
@@ -89,6 +71,8 @@ class SyncViewModel extends ChangeNotifier {
   bool get localSyncSupported => _downloader.localSyncSupported;
 
   bool _disposed = false;
+  bool _refreshingProgress = false;
+  bool _refreshProgressQueued = false;
 
   SyncViewModel({required this._downloader}) {
     _downloader.addListener(_onDownloaderChanged);
@@ -103,14 +87,25 @@ class SyncViewModel extends ChangeNotifier {
   }
 
   Future<void> _refreshProgress() async {
-    final progress = await _downloader.syncProgress();
-    final linkedServerName = await _downloader.linkedServerName();
-    // the settings page is a pushed route, so a background sync can outlive it:
-    // a snapshot that lands after dispose must not notify a disposed model
-    if (_disposed) return;
-    _progress = progress;
-    _linkedServerName = linkedServerName;
-    notifyListeners();
+    if (_refreshingProgress) {
+      _refreshProgressQueued = true;
+      return;
+    }
+    _refreshingProgress = true;
+    try {
+      do {
+        _refreshProgressQueued = false;
+        final progress = await _downloader.syncProgress();
+        // the settings page is a pushed route, so a background sync can outlive
+        // it: a snapshot that lands after dispose must not notify a disposed
+        // model
+        if (_disposed) return;
+        _progress = progress;
+        notifyListeners();
+      } while (_refreshProgressQueued && !_disposed);
+    } finally {
+      _refreshingProgress = false;
+    }
   }
 
   /// Writes the quality and reports the result. The setting is persisted, and
@@ -126,73 +121,15 @@ class SyncViewModel extends ChangeNotifier {
   Future<Result<void>> setFavoritesDownload(bool download) =>
       _downloader.setFavoritesDownload(download);
 
-  /// Opens the platform's folder picker and applies what the user chose.
-  /// Returns `true` when a folder was selected and applied, `false` when the
-  /// dialog was closed without a choice.
-  Future<Result<bool>> pickFolder() async {
-    if (_busy) return const Result.ok(false);
-    _busy = true;
-    _movingFolder = true;
-    notifyListeners();
-    try {
-      return await _downloader.pickSyncFolder();
-    } finally {
-      _busy = false;
-      _movingFolder = false;
-      if (!_disposed) {
-        notifyListeners();
-      }
-    }
-  }
-
-  /// Drops the folder's server binding: the files stay, and the next sync
-  /// downloads what it cannot match again. The downloader notifies, which
-  /// refreshes the page; the explicit notify covers a binding that was
-  /// already null.
-  Future<void> forgetFolderLink() async {
-    await _downloader.forgetFolderLink();
-    if (!_disposed) notifyListeners();
-  }
-
-  /// The server the sync folder caches, or null when none was picked yet.
-  String? get syncServerConfigId => _downloader.syncServerConfigId;
-
-  /// The servers the user can pick as the sync server, in registry order.
-  List<({String id, String label})> get syncServerOptions =>
-      _downloader.syncServerOptions();
-
-  /// Whether the cache holds files of [serverId], so changing the sync server
-  /// needs the user's decision for them: keep as custom files, or clear and
-  /// re-sync.
-  Future<bool> syncServerCacheConflict(String serverId) =>
-      _downloader.syncServerCacheConflict(serverId);
-
-  /// Applies the sync-server change with the user's decision for the existing
-  /// cache. The downloader notifies, which refreshes the page; the explicit
-  /// notify covers a change that kept everything as it was.
-  Future<Result<void>> setSyncServer(
-    String? serverId, {
-    bool keepCacheAsCustom = true,
-  }) async {
-    final result = await _downloader.setSyncServer(
-      serverId,
-      keepCacheAsCustom: keepCacheAsCustom,
-    );
-    if (!_disposed) notifyListeners();
-    return result;
-  }
-
   /// Resets all local synchronization settings to their defaults.
   Future<Result<void>> resetDefaults() async {
     if (_busy) return const Result.ok(null);
     _busy = true;
-    _movingFolder = true;
     notifyListeners();
     try {
       return await _downloader.resetSyncSettings();
     } finally {
       _busy = false;
-      _movingFolder = false;
       if (!_disposed) {
         notifyListeners();
       }

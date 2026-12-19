@@ -11,11 +11,8 @@ import 'dart:io';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
-import 'package:crossonic/data/repositories/local_library/sync_folder_target.dart';
-import 'package:crossonic/data/repositories/local_library/sync_library_writer.dart';
-import 'package:crossonic/data/repositories/local_library/tag_writer.dart';
+import 'package:crossonic/data/repositories/local_library/tag_bytes_writer.dart';
 import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
-import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/song/song_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/date.dart';
@@ -23,8 +20,6 @@ import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/models/child_model.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
-import 'package:crossonic/utils/exceptions.dart';
-import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,85 +29,6 @@ import 'package:path/path.dart' as p;
 class MockAuthRepository extends Mock implements AuthRepository {}
 
 class MockSubsonicService extends Mock implements SubsonicService {}
-
-/// An in-memory [SyncFolderSafClient] serving the fixture tree with
-/// `content://` document URIs and a fixed modification time.
-class FakeSyncFolderSafClient implements SyncFolderSafClient {
-  static final fixedMtime = DateTime.utc(2024, 1, 1, 12);
-
-  FakeSyncFolderSafClient(this.bytesByPath);
-
-  final Map<String, List<int>> bytesByPath;
-  final Map<String, String> docUriByPath = {};
-
-  String _docUri(String path) =>
-      'content://mock/document/${Uri.encodeComponent(path)}';
-
-  @override
-  Future<String?> pickDirectory({String? initialUri}) async => null;
-
-  @override
-  Future<Result<void>> validateTreeUri(String treeUri) async {
-    return const Result.ok(null);
-  }
-
-  @override
-  Future<Map<String, String>> listChildren(String treeUri) async => {};
-
-  @override
-  Future<List<SafTreeEntry>> listTree(String treeUri) async {
-    return bytesByPath.entries.map((entry) {
-      final uri = docUriByPath.putIfAbsent(entry.key, () => _docUri(entry.key));
-      return SafTreeEntry(
-        relativePath: entry.key,
-        documentUri: uri,
-        lastModified: fixedMtime,
-        size: entry.value.length,
-      );
-    }).toList();
-  }
-
-  @override
-  Future<bool> deleteDocument(String documentUri) async => true;
-
-  @override
-  Future<String> copyFileToTree({
-    required String sourcePath,
-    required String treeUri,
-    required String displayName,
-    String? existingDocUri,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<void> copyDocumentToFile({
-    required String sourceDocUri,
-    required String destPath,
-  }) async {
-    final match = docUriByPath.entries
-        .where((e) => e.value == sourceDocUri)
-        .firstOrNull;
-    if (match == null) {
-      throw const AppException('Source SAF document missing');
-    }
-    final file = File(destPath);
-    await file.parent.create(recursive: true);
-    await file.writeAsBytes(bytesByPath[match.key]!);
-  }
-
-  @override
-  Future<String> copyDocumentToTree({
-    required String sourceDocUri,
-    required String destTreeUri,
-    required String displayName,
-    String? existingDocUri,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<String> ensureDirectory({
-    required String treeUri,
-    required String relativePath,
-  }) async => throw UnimplementedError();
-}
 
 const fixturePath = 'test/fixtures/local_library';
 
@@ -451,9 +367,8 @@ void main() {
         row.uuid: row.matchKey,
     };
 
-    const EmbeddingMetadataWriter().write(
-      betaFile,
-      betaFile,
+    final updated = embedSongTagsBytes(
+      betaFile.readAsBytesSync(),
       Song(
         id: 'x',
         coverId: '',
@@ -478,6 +393,7 @@ void main() {
         suffix: 'ogg',
       ),
     );
+    betaFile.writeAsBytesSync(updated);
     betaFile.setLastModifiedSync(DateTime(2025, 6, 1, 8, 30));
 
     await index();
@@ -518,23 +434,5 @@ void main() {
         .get();
     final detail = plan.map((row) => row.data.values.join(' ')).join('\n');
     expect(detail, contains('local_songs_match_key'));
-  });
-
-  test('the sync writer writes an exact link', () async {
-    final target = File(p.join(temp.path, 'source-alpha.mp3'));
-    File(p.join(fixturePath, secondAlbumDir, '01 - Alpha.mp3'))
-        .copySync(target.path);
-
-    final result = await SyncLibraryWriter(
-      database: database,
-      folder: FileSystemSyncFolder(music.path),
-    ).writeSong(songFor(1), target, extension: '.mp3');
-
-    final rows = await allLinks();
-    final row = rows.singleWhere(
-      (r) => r.serverConfigId == 'srvA' && r.serverSongId == '42',
-    );
-    expect(row.localUuid, result.uuid);
-    expect(await links.localUuidForServerSong('srvA', '42'), result.uuid);
   });
 }

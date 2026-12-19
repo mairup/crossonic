@@ -125,21 +125,15 @@ class DatabaseRecovery {
 ///
 /// A database that cannot be opened poisons its drift instance for good —
 /// the open and migration errors are cached per instance — so every attempt
-/// gets a fresh [createDatabase] instance. The FIRST attempt carries the
-/// migration headroom ([firstAttemptTimeout], deliberately beyond the
-/// first-frame watchdog): an update's migration on a large database can
-/// legitimately run past the watchdog, and abandoning it mid-transaction
-/// would retry against the abandoned instance's own write lock and walk
-/// towards quarantine — data loss for a database that only needed a little
-/// more time. Later attempts get the standard [attemptTimeout]: an open
-/// that hangs is abandoned, never waited on forever. The whole run —
-/// attempts, [backoff], quarantine and rebuild — is further bounded by
-/// [overallTimeout] (kept below the outer startup backstop,
-/// BootReport.databaseTimeout), so startup can never wait on the database
-/// longer than that budget. After [maxAttempts] failures the stored
-/// database is moved aside (native: renamed for forensics; web: removed —
-/// see [quarantineDriftDatabase]) and one final fresh open builds a new
-/// database at the current schema.
+/// gets a fresh [createDatabase] instance. Each attempt is bounded by
+/// [attemptTimeout]: an open that hangs is abandoned, never waited on
+/// forever. The whole run — attempts, [backoff], quarantine and rebuild —
+/// is further bounded by [overallTimeout] (kept below the outer startup
+/// backstop, BootReport.databaseTimeout), so startup can never wait on the
+/// database longer than that budget. After [maxAttempts]
+/// failures the stored database is moved aside (native: renamed for
+/// forensics; web: removed — see [quarantineDriftDatabase]) and one final
+/// fresh open builds a new database at the current schema.
 ///
 /// This never throws: the worst case ([DatabaseOpenOutcome.failed]) returns
 /// the degraded instance so the startup wiring continues and each
@@ -149,10 +143,9 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
   required Database Function() createDatabase,
   Future<String?> Function(String databaseName)? quarantine,
   Duration attemptTimeout = const Duration(seconds: 10),
-  Duration firstAttemptTimeout = const Duration(seconds: 30),
   Duration backoff = const Duration(milliseconds: 250),
   int maxAttempts = 3,
-  Duration overallTimeout = const Duration(seconds: 55),
+  Duration overallTimeout = const Duration(seconds: 40),
 }) async {
   quarantine ??= quarantineDriftDatabase;
 
@@ -173,15 +166,10 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
   for (var attempt = 1; attempt <= maxAttempts; attempt++) {
     if (remaining() < minAttemptBudget) break;
     attemptsMade = attempt;
-    // The first attempt carries the migration headroom; retries get the
-    // standard budget. Both are capped by what is left of the overall run.
-    final attemptBudget = attempt == 1
-        ? _minDuration(firstAttemptTimeout, remaining())
-        : _minDuration(attemptTimeout, remaining());
     Database? database;
     try {
       database = createDatabase();
-      await _probe(database).timeout(attemptBudget);
+      await _probe(database).timeout(_minDuration(attemptTimeout, remaining()));
       final report = DatabaseRecoveryReport(
         outcome: DatabaseOpenOutcome.opened,
         attempts: attempt,
@@ -206,12 +194,7 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
       if (instance != null &&
           e is! TimeoutException &&
           closeBudget > Duration.zero) {
-        try {
-          await instance.close()
-              .timeout(_minDuration(const Duration(seconds: 2), closeBudget));
-        } catch (_) {
-          // abandoned on purpose
-        }
+        await _closeQuietly(instance, closeBudget);
       }
       // Short backoff before the next attempt, never past the overall
       // budget (linear: 250ms after attempt 1, 500ms after attempt 2, ...).
@@ -275,52 +258,58 @@ Future<DatabaseOpenResult> openDatabaseWithRecovery({
         e: e,
         st: st,
       );
-      final report = DatabaseRecoveryReport(
-        outcome: DatabaseOpenOutcome.failed,
+      if (fresh != null && e is! TimeoutException) {
+        await _closeQuietly(fresh, remaining());
+      }
+      return _failedDatabaseResult(
         attempts: attemptsMade,
         error: e,
         stackTrace: st,
         failure: classifyDatabaseOpenFailure(e, stackTrace: st),
         quarantineDetail: quarantineDetail,
       );
-      DatabaseRecovery.instance.record(report);
-      // The contract is to always hand back an instance: a lazy one whose
-      // first query fails fast keeps the startup wiring alive (every
-      // database-backed stage degrades on its own) without ever hanging.
-      return DatabaseOpenResult(
-        database:
-            fresh ??
-            Database(
-              LazyDatabase(
-                () async => throw StateError('database unavailable'),
-              ),
-            ),
-        report: report,
-      );
     }
   }
 
-  // No budget left for a rebuild: hand back the fail-fast instance with the
-  // last classified open failure.
   Log.error(
     'database open budget exhausted — continuing without a working database',
   );
-  final report = DatabaseRecoveryReport(
-    outcome: DatabaseOpenOutcome.failed,
+  return _failedDatabaseResult(
     attempts: attemptsMade,
     error: lastError,
     stackTrace: lastStackTrace,
     failure: lastFailure,
     quarantineDetail: quarantineDetail,
   );
+}
+
+DatabaseOpenResult _failedDatabaseResult({
+  required int attempts,
+  Object? error,
+  StackTrace? stackTrace,
+  DatabaseOpenFailure? failure,
+  String? quarantineDetail,
+}) {
+  final report = DatabaseRecoveryReport(
+    outcome: DatabaseOpenOutcome.failed,
+    attempts: attempts,
+    error: error,
+    stackTrace: stackTrace,
+    failure: failure,
+    quarantineDetail: quarantineDetail,
+  );
   DatabaseRecovery.instance.record(report);
   return DatabaseOpenResult(
-    database: Database(
-      LazyDatabase(() async => throw StateError('database unavailable')),
-    ),
+    database: failFastDatabase(),
     report: report,
   );
 }
+
+/// Returns a [Database] whose executor immediately throws on first query,
+/// keeping startup wiring alive without blocking subsequent stages.
+Database failFastDatabase() => Database(
+  LazyDatabase(() async => throw StateError('database unavailable')),
+);
 
 /// Forces the database open (and its migration) and verifies it ended at the
 /// schema the app expects. [PRAGMA user_version] is the cheapest query that
@@ -337,6 +326,18 @@ Future<void> _probe(Database database) async {
     throw StateError(
       'database is at schema version $version, expected $expected',
     );
+  }
+}
+
+/// Best-effort close of a failed instance, capped at 2s and [budget].
+Future<void> _closeQuietly(Database database, Duration budget) async {
+  if (budget <= Duration.zero) return;
+  try {
+    await database.close().timeout(
+      _minDuration(const Duration(seconds: 2), budget),
+    );
+  } catch (_) {
+    // abandoned on purpose
   }
 }
 

@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/common/album_list_item_viewmodel.dart';
 import 'package:crossonic/ui/common/clickable_list_item_with_context_menu.dart';
@@ -174,7 +175,7 @@ class _AlbumListItemState extends State<AlbumListItem> {
                 toastResult(context, result);
               },
             ),
-            if (viewModel.syncSupported)
+            if (viewModel.syncSupported && !isLocalLibraryId(a.id))
               syncMenuOption(
                 context,
                 synced: viewModel.synced,
@@ -191,11 +192,12 @@ class _AlbumListItemState extends State<AlbumListItem> {
                 AddToPlaylistDialog.show(context, a.name, viewModel.getSongs);
               },
             ),
-            ContextMenuOption(
-              icon: Icons.share,
-              title: "Share",
-              onSelected: () => shareItem(context, albumShareLink(a.id)),
-            ),
+            if (!isLocalLibraryId(a.id))
+              ContextMenuOption(
+                icon: Icons.share,
+                title: "Share",
+                onSelected: () => shareItem(context, albumShareLink(a.id)),
+              ),
             if (!widget.disableGoToArtist && a.artists.isNotEmpty)
               ContextMenuOption(
                 icon: Icons.person,

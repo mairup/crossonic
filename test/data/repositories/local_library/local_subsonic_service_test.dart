@@ -10,7 +10,6 @@ import 'dart:io';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
-import 'package:crossonic/data/repositories/local_library/local_aggregate_writer.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
@@ -51,9 +50,6 @@ class FakeCoverReader implements LocalCoverReader {
 class RecordingCoverStore implements LocalCoverStore {
   final List<String> order = [];
   final Map<String, List<int>> covers = {};
-
-  @override
-  Future<bool> hasReadyCover(String coverId) async => true;
 
   @override
   Future<void> putCover(String coverId, List<int> bytes) async {
@@ -221,10 +217,6 @@ void main() {
             scannedAt: DateTime(2026),
           ),
         );
-    // Keep the rollups in step with the directly-inserted row, the way a
-    // production mutation (scan completion, sync upsert) does, so the
-    // aggregate-served read paths see it.
-    await LocalAggregateWriter(database: database).rebuild();
   }
 
   group('server', () {
@@ -1138,31 +1130,13 @@ void main() {
       expect(await database.select(database.scrobbleTable).get(), isEmpty);
     });
 
-    test('ListenBrainz config defaults, connect and update', () async {
-      final defaults = ok(await service.getListenBrainzConfig(con));
-      expect(defaults.listenBrainzUsername, isNull);
-      expect(defaults.scrobble, isTrue);
-      expect(defaults.syncFeedback, isFalse);
-
-      final connected = ok(await service.connectListenBrainz(con, 'my-token'));
-      expect(connected.listenBrainzUsername, 'my-token');
-      expect(connected.scrobble, isTrue);
-
-      final updated = ok(
-        await service.updateListenBrainzConfig(
-          con,
-          scrobble: false,
-          syncFeedback: true,
-        ),
+    test('ListenBrainz methods report unsupported locally', () async {
+      expect(await service.getListenBrainzConfig(con), isA<Err>());
+      expect(await service.connectListenBrainz(con, 'my-token'), isA<Err>());
+      expect(
+        await service.updateListenBrainzConfig(con, scrobble: false),
+        isA<Err>(),
       );
-      expect(updated.listenBrainzUsername, 'my-token');
-      expect(updated.scrobble, isFalse);
-      expect(updated.syncFeedback, isTrue);
-
-      final reloaded = ok(await service.getListenBrainzConfig(con));
-      expect(reloaded.listenBrainzUsername, 'my-token');
-      expect(reloaded.scrobble, isFalse);
-      expect(reloaded.syncFeedback, isTrue);
     });
 
     test('getCoverArt returns stored bytes or notFound', () async {

@@ -22,7 +22,7 @@ import 'package:crossonic/utils/result.dart';
 // other build has no URL save path.
 export 'save_file_noop.dart'
     if (dart.library.ui_web) 'save_file_web.dart'
-    show saveFile, saveBytesToDisk, saveUrlToDisk;
+    show saveBytesToDisk, saveUrlToDisk;
 
 /// The platform's save-to-disk flow for a named byte payload.
 ///
@@ -47,4 +47,5 @@ typedef SaveUrlToDisk = Future<Result<void>> Function({
   required String mimeType,
   DownloadProgress? onProgress,
   DownloadCancellation? cancellation,
+  Uint8List Function(Uint8List bytes)? transformBytes,
 });

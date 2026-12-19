@@ -69,6 +69,11 @@ class LocalTreeEntry {
 
 /// Provides the audio files of a folder and a way to read them locally.
 abstract class LocalTreeSource {
+  /// Walks the tree once and returns both audio files and standalone folder
+  /// cover images (see [localFolderImageNames]).
+  Future<({List<LocalTreeEntry> audio, List<LocalTreeEntry> folderImages})>
+  listAll();
+
   Future<List<LocalTreeEntry>> list();
 
   /// Every standalone album cover image under the root (see
@@ -86,29 +91,17 @@ class FileSystemTreeSource implements LocalTreeSource {
   FileSystemTreeSource(this.root);
 
   @override
-  Future<List<LocalTreeEntry>> list() async {
-    final entries = await _files();
-    return entries
-        .where((entry) => isLocalAudioFile(entry.relativePath))
-        .toList();
-  }
+  Future<({List<LocalTreeEntry> audio, List<LocalTreeEntry> folderImages})>
+  listAll() async => _partitionEntries(await _files());
 
   @override
-  Future<List<LocalTreeEntry>> listFolderImages() async {
-    final entries = await _files();
-    return entries
-        .where((entry) => isLocalFolderImage(entry.relativePath))
-        .toList();
-  }
+  Future<List<LocalTreeEntry>> list() async => (await listAll()).audio;
+
+  @override
+  Future<List<LocalTreeEntry>> listFolderImages() async =>
+      (await listAll()).folderImages;
 
   /// Every file under the root, before any audio/cover filter is applied.
-  ///
-  /// The walk and its per-file stats are IO/CPU bound and run for thousands
-  /// of entries on a real library, so they happen inside [Isolate.run]; the
-  /// closure captures only [root] (a String) and the walk itself is a static
-  /// function. Web never reaches this class ([treeSourceFor] returns null
-  /// there), but the guard keeps the inline path anywhere isolates are
-  /// unavailable.
   Future<List<LocalTreeEntry>> _files() async {
     final directory = Directory(root);
     if (!await directory.exists()) {
@@ -118,36 +111,39 @@ class FileSystemTreeSource implements LocalTreeSource {
     return Isolate.run(() => _walk(root));
   }
 
-  /// The recursive walk itself: runs inside the [Isolate.run] above, so it
-  /// may only touch [root] and top-level helpers.
   static Future<List<LocalTreeEntry>> _walk(String root) async {
-    final directory = Directory(root);
     final entries = <LocalTreeEntry>[];
-    await for (final entity in directory.list(
-      recursive: true,
-      followLinks: false,
-    )) {
-      if (entity is! File) continue;
-      // A real music folder is not a clean library: .directory, .DS_Store and
-      // thumbnail caches are hidden dotfiles, and following into a hidden
-      // folder would index whatever else lives there. The writer also copies
-      // through a sibling `.tmp` file; a leftover one is half-written.
-      final relativePath = p
-          .relative(entity.path, from: root)
-          .replaceAll(p.separator, '/');
-      if (_isIgnoredLocalPath(relativePath)) continue;
-      final stat = await entity.stat();
-      entries.add(
-        LocalTreeEntry(
-          // One form for every platform: the stored path, local_songs.path and
-          // the sync layout all speak forward slashes.
-          relativePath: relativePath,
-          documentUri: null,
-          lastModified: stat.modified,
-          size: stat.size,
-          isTemporary: false,
-        ),
-      );
+    final pending = <Directory>[Directory(root)];
+    while (pending.isNotEmpty) {
+      final dir = pending.removeLast();
+      await for (final entity in dir.list(followLinks: false)) {
+        final name = p.basename(entity.path);
+        // Prune hidden dotfiles/dot-directories before descending so thumbnail
+        // caches and `.sync` are never walked, and skip leftover `.tmp` files.
+        if (name.startsWith('.')) continue;
+        if (entity is Directory) {
+          pending.add(entity);
+          continue;
+        }
+        if (entity is! File) continue;
+        if (name.toLowerCase().endsWith('.tmp')) continue;
+        if (!isLocalAudioFile(name) && !isLocalFolderImage(name)) continue;
+        final relativePath = p
+            .relative(entity.path, from: root)
+            .replaceAll(p.separator, '/');
+        final stat = await entity.stat();
+        entries.add(
+          LocalTreeEntry(
+            // One form for every platform: the stored path and local_songs.path
+            // all speak forward slashes.
+            relativePath: relativePath,
+            documentUri: null,
+            lastModified: stat.modified,
+            size: stat.size,
+            isTemporary: false,
+          ),
+        );
+      }
     }
     return entries;
   }
@@ -176,46 +172,28 @@ class SafTreeSource implements LocalTreeSource {
        _tempDirectory = tempDirectory ?? getTemporaryDirectory;
 
   @override
-  Future<List<LocalTreeEntry>> list() async {
+  Future<({List<LocalTreeEntry> audio, List<LocalTreeEntry> folderImages})>
+  listAll() async {
     final entries = await _saf.listTree(treeUri);
-    return entries
-        .where(
-          (entry) =>
-              !_isIgnoredLocalPath(entry.relativePath) &&
-              isLocalAudioFile(entry.relativePath),
-        )
-        .map(
-          (entry) => LocalTreeEntry(
+    return _partitionEntries([
+      for (final entry in entries)
+        if (!_isIgnoredLocalPath(entry.relativePath))
+          LocalTreeEntry(
             relativePath: entry.relativePath,
             documentUri: entry.documentUri,
             lastModified: entry.lastModified,
             size: entry.size,
             isTemporary: true,
           ),
-        )
-        .toList();
+    ]);
   }
 
   @override
-  Future<List<LocalTreeEntry>> listFolderImages() async {
-    final entries = await _saf.listTree(treeUri);
-    return entries
-        .where(
-          (entry) =>
-              !_isIgnoredLocalPath(entry.relativePath) &&
-              isLocalFolderImage(entry.relativePath),
-        )
-        .map(
-          (entry) => LocalTreeEntry(
-            relativePath: entry.relativePath,
-            documentUri: entry.documentUri,
-            lastModified: entry.lastModified,
-            size: entry.size,
-            isTemporary: true,
-          ),
-        )
-        .toList();
-  }
+  Future<List<LocalTreeEntry>> list() async => (await listAll()).audio;
+
+  @override
+  Future<List<LocalTreeEntry>> listFolderImages() async =>
+      (await listAll()).folderImages;
 
   @override
   Future<File> materialize(LocalTreeEntry entry) async {
@@ -238,13 +216,27 @@ class SafTreeSource implements LocalTreeSource {
   }
 }
 
+({List<LocalTreeEntry> audio, List<LocalTreeEntry> folderImages})
+_partitionEntries(Iterable<LocalTreeEntry> entries) {
+  final audio = <LocalTreeEntry>[];
+  final folderImages = <LocalTreeEntry>[];
+  for (final entry in entries) {
+    if (isLocalAudioFile(entry.relativePath)) {
+      audio.add(entry);
+    } else if (isLocalFolderImage(entry.relativePath)) {
+      folderImages.add(entry);
+    }
+  }
+  return (audio: audio, folderImages: folderImages);
+}
+
 /// Resolves the [LocalTreeSource] for a stored folder setting, or null when
 /// the folder cannot be scanned on this platform.
 LocalTreeSource? treeSourceFor(String? folder, {SyncFolderSafClient? saf}) {
   if (folder == null || folder.isEmpty || kIsWeb) return null;
-  if (folder.startsWith('content://')) {
+  if (isSafTreeUri(folder)) {
     return SafTreeSource(saf ?? MethodChannelSyncFolderSaf(), folder);
   }
-  if (folder.startsWith('urlbookmark://')) return null;
+  if (isBookmarkUri(folder)) return null;
   return FileSystemTreeSource(folder);
 }

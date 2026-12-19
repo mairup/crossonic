@@ -8,9 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
-import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/settings/settings_repository.dart';
@@ -25,7 +23,6 @@ import 'package:crossonic/ui/main/now_playing/now_playing_desktop.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_expanded.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
 import 'package:crossonic/ui/main/queue_fab.dart';
-import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
 import 'package:crossonic/version_checker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,18 +34,13 @@ import 'package:sliding_up_panel/sliding_up_panel.dart';
 class MainPage extends StatefulWidget {
   const MainPage({super.key});
 
-  /// The home view model that is currently alive. Set when it is created and
-  /// cleared when the page is disposed, so callbacks that outlive a single
-  /// build (the local folder wiring, the resume check) never touch a dead
-  /// model.
-  static HomeViewModel? homeViewModel;
-
   @override
   State<MainPage> createState() => _MainPageState();
 }
 
 class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
   late final NowPlayingViewModel _nowPlayingViewModel;
+  late final HomeViewModel _homeViewModel;
   late final LayoutModeManager _layoutModeManager;
 
   final _slidingUpPanelController = PanelController();
@@ -65,6 +57,13 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
       favoritesRepository: context.read(),
       downloader: context.read(),
     );
+    _homeViewModel = HomeViewModel(
+      settings: context.read<SettingsRepository>().homeLayout,
+      subsonicRepository: context.read(),
+      musicFolders: context.read(),
+      localLibrary: context.read<LocalLibrarySource>(),
+      downloader: context.read<SongDownloader>(),
+    );
     _layoutModeManager = LayoutModeManager();
     WidgetsBinding.instance.addObserver(this);
   }
@@ -72,9 +71,13 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
-    // a resume is the moment a user expects the files they dropped in from
-    // another app to show up; the view model decides whether a scan is due
-    MainPage.homeViewModel?.onResumed();
+    _homeViewModel.onResumed();
+  }
+
+  void _closePanelIfAttached() {
+    if (_slidingUpPanelController.isAttached) {
+      _slidingUpPanelController.close();
+    }
   }
 
   // Back press while the panel is expanded closes it instead of navigating.
@@ -82,11 +85,8 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
   Future<bool> _closeExpandedNowPlaying() async {
     if (!_expandedVisible) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    try {
-      _slidingUpPanelController.close();
-    } catch (_) {
-      return false;
-    }
+    if (!_slidingUpPanelController.isAttached) return false;
+    _slidingUpPanelController.close();
     return true;
   }
 
@@ -108,40 +108,46 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
     );
   }
 
+  static const _tabs = [
+    _MainTab(
+      route: HomeRoute(),
+      routeName: HomeRoute.name,
+      label: "Home",
+      icon: Icons.home_outlined,
+      selectedIcon: Icons.home,
+    ),
+    _MainTab(
+      route: BrowseRoute(),
+      routeName: BrowseRoute.name,
+      label: "Browse",
+      icon: Icons.library_music_outlined,
+      selectedIcon: Icons.library_music,
+    ),
+    _MainTab(
+      route: PlaylistsRoute(),
+      routeName: PlaylistsRoute.name,
+      label: "Playlists",
+      icon: Icons.queue_music_outlined,
+      selectedIcon: Icons.queue_music,
+    ),
+    if (!kIsWeb)
+      _MainTab(
+        route: LocalRoute(),
+        routeName: LocalRoute.name,
+        label: "Local",
+        icon: Icons.folder_outlined,
+        selectedIcon: Icons.folder,
+      ),
+  ];
+
   Widget _buildContent(BuildContext context, ThemeData theme) {
+    final settingsIndex = _tabs.length;
     return VersionChecker(
       child: IntegrateAppImage(
         child: AutoHideFABDetector(
-          child: ChangeNotifierProvider(
-            create: (context) =>
-                SyncViewModel(downloader: context.read<SongDownloader>()),
-            child: ChangeNotifierProvider(
-              create: (context) {
-                final viewModel = HomeViewModel(
-                  settings: context.read<SettingsRepository>().homeLayout,
-                  subsonicRepository: context.read(),
-                  multiSourceLibrary: context.read<MultiSourceLibrary>(),
-                  musicFolders: context.read(),
-                  sync: context.read<SyncViewModel>(),
-                  localLibrary: context.read<LocalLibrarySource>(),
-                  downloader: context.read<SongDownloader>(),
-                  snapshotStore: context.read<HomeSnapshotStore>(),
-                );
-                MainPage.homeViewModel = viewModel;
-                // BUG A (release): on a cold start the engine can dispatch
-                // `resumed` before the page's lifecycle observer exists — the
-                // event is then lost and no second `resumed` ever comes. If
-                // the app is already in the foreground when the view model is
-                // published, run the resume check once here; the fingerprint
-                // gate makes an unchanged folder cost one walk and no database
-                // work.
-                if (WidgetsBinding.instance.lifecycleState ==
-                    AppLifecycleState.resumed) {
-                  viewModel.onResumed();
-                }
-                return viewModel;
-              },
-              builder: (context, _) {
+          child: ChangeNotifierProvider.value(
+            value: _homeViewModel,
+            builder: (context, _) {
               return Theme(
                 data: theme.copyWith(
                   pageTransitionsTheme: PageTransitionsTheme(
@@ -153,27 +159,24 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                   ),
                 ),
                 child: AutoTabsRouter(
-                  routes: const [HomeRoute(), BrowseRoute(), PlaylistsRoute()],
+                  routes: [for (final tab in _tabs) tab.route],
                   homeIndex: 0,
                   builder: (context, child) {
                     final tabsRouter = AutoTabsRouter.of(context);
 
                     Future<void> switchTab(int index) async {
-                      try {
-                        _slidingUpPanelController.close();
-                      } catch (_) {}
+                      _closePanelIfAttached();
 
-                      if (index == 3) {
+                      if (index == settingsIndex) {
                         context.router.push(const SettingsRoute());
                         return;
                       }
 
-                      final (targetRoute, targetRouteName) = switch (index) {
-                        0 => (const HomeRoute(), HomeRoute.name),
-                        1 => (const BrowseRoute(), BrowseRoute.name),
-                        2 => (const PlaylistsRoute(), PlaylistsRoute.name),
-                        _ => (null, ""),
-                      };
+                      final tab = index >= 0 && index < _tabs.length
+                          ? _tabs[index]
+                          : null;
+                      final targetRoute = tab?.route;
+                      final targetRouteName = tab?.routeName ?? "";
 
                       final router = tabsRouter.stackRouterOfIndex(index);
 
@@ -221,6 +224,7 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                         return OrientationBuilder(
                           builder: (BuildContext context, Orientation orientation) {
                             WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (!mounted) return;
                               _layoutModeManager.update(
                                 orientation == Orientation.landscape,
                               );
@@ -357,9 +361,7 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                                           });
                                         });
                                   }
-                                  try {
-                                    _slidingUpPanelController.close();
-                                  } catch (_) {}
+                                  _closePanelIfAttached();
                                   body = Scaffold(
                                     appBar: AppBar(
                                       title: PageTitle(router: tabsRouter),
@@ -427,29 +429,14 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                                             labelType:
                                                 NavigationRailLabelType.all,
                                             destinations: [
-                                              const NavigationRailDestination(
-                                                icon: Icon(Icons.home_outlined),
-                                                selectedIcon: Icon(Icons.home),
-                                                label: Text("Home"),
-                                              ),
-                                              const NavigationRailDestination(
-                                                icon: Icon(
-                                                  Icons.library_music_outlined,
+                                              for (final tab in _tabs)
+                                                NavigationRailDestination(
+                                                  icon: Icon(tab.icon),
+                                                  selectedIcon: Icon(
+                                                    tab.selectedIcon,
+                                                  ),
+                                                  label: Text(tab.label),
                                                 ),
-                                                selectedIcon: Icon(
-                                                  Icons.library_music,
-                                                ),
-                                                label: Text("Browse"),
-                                              ),
-                                              const NavigationRailDestination(
-                                                icon: Icon(
-                                                  Icons.queue_music_outlined,
-                                                ),
-                                                selectedIcon: Icon(
-                                                  Icons.queue_music,
-                                                ),
-                                                label: Text("Playlists"),
-                                              ),
                                               const NavigationRailDestination(
                                                 icon: Icon(Icons.settings),
                                                 selectedIcon: Icon(
@@ -480,40 +467,29 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                                         bottomNavigationBar:
                                             orientation == Orientation.portrait
                                             ? BottomNavigationBar(
+                                                type:
+                                                    BottomNavigationBarType.fixed,
                                                 useLegacyColorScheme: false,
                                                 currentIndex:
                                                     tabsRouter.activeIndex,
                                                 onTap: switchTab,
                                                 items: [
-                                                  BottomNavigationBarItem(
-                                                    icon: Icon(
-                                                      tabsRouter.activeIndex ==
-                                                              0
-                                                          ? Icons.home
-                                                          : Icons.home_outlined,
+                                                  for (
+                                                    var i = 0;
+                                                    i < _tabs.length;
+                                                    i++
+                                                  )
+                                                    BottomNavigationBarItem(
+                                                      icon: Icon(
+                                                        tabsRouter
+                                                                    .activeIndex ==
+                                                                i
+                                                            ? _tabs[i]
+                                                                  .selectedIcon
+                                                            : _tabs[i].icon,
+                                                      ),
+                                                      label: _tabs[i].label,
                                                     ),
-                                                    label: "Home",
-                                                  ),
-                                                  BottomNavigationBarItem(
-                                                    icon: Icon(
-                                                      tabsRouter.activeIndex ==
-                                                              1
-                                                          ? Icons.library_music
-                                                          : Icons
-                                                                .library_music_outlined,
-                                                    ),
-                                                    label: "Browse",
-                                                  ),
-                                                  BottomNavigationBarItem(
-                                                    icon: Icon(
-                                                      tabsRouter.activeIndex ==
-                                                              2
-                                                          ? Icons.queue_music
-                                                          : Icons
-                                                                .queue_music_outlined,
-                                                    ),
-                                                    label: "Playlists",
-                                                  ),
                                                 ],
                                               )
                                             : null,
@@ -531,7 +507,6 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                 ),
               );
             },
-            ),
           ),
         ),
       ),
@@ -541,11 +516,27 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    MainPage.homeViewModel = null;
+    _homeViewModel.dispose();
     _nowPlayingViewModel.dispose();
     _layoutModeManager.dispose();
     super.dispose();
   }
+}
+
+class _MainTab {
+  final PageRouteInfo route;
+  final String routeName;
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+
+  const _MainTab({
+    required this.route,
+    required this.routeName,
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+  });
 }
 
 /// Roots [router]'s stack at [targetRouteName] when it isn't already rooted

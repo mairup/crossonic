@@ -15,12 +15,9 @@ import 'package:crossonic/data/repositories/audio/queue/queue.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/models/server_features.dart';
-import 'package:crossonic/data/repositories/auth/server_config.dart';
 import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
-import 'package:crossonic/data/repositories/library/home_snapshot_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/playlist/models/playlist.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -88,8 +85,6 @@ class MockVersionCheckingSettings extends Mock
 
 class MockCoverRepository extends Mock implements CoverRepository {}
 
-class MockHomeSnapshotStore extends Mock implements HomeSnapshotStore {}
-
 Song _song(String id) => Song(
   id: id,
   coverId: 'cover-$id',
@@ -129,17 +124,10 @@ Album _album(String id) => Album(
   musicBrainzId: null,
 );
 
-AuthRepository _auth({
-  required bool authenticated,
-  bool hasServer = true,
-  bool? hasAuthenticatedServer,
-}) {
+AuthRepository _auth({required bool authenticated, bool hasServer = true}) {
   final auth = MockAuthRepository();
   when(() => auth.hasServer).thenReturn(hasServer);
   when(() => auth.isAuthenticated).thenReturn(authenticated);
-  when(() => auth.hasAuthenticatedServer).thenReturn(
-    hasAuthenticatedServer ?? authenticated,
-  );
   when(() => auth.serverUri).thenReturn(Uri.parse('https://music.example.com'));
   when(() => auth.serverFeatures).thenReturn(
     ValueNotifier(
@@ -185,9 +173,6 @@ List<SingleChildWidget> _appProviders(
   when(() => subsonic.getSong(any())).thenAnswer(
     (inv) async => Result.ok(_song(inv.positionalArguments[0] as String)),
   );
-  // the home viewmodel's resume leg rescans the servers; the chrome platform
-  // fires onResumed at boot, so the stub has to answer
-  when(() => subsonic.rescanServers()).thenAnswer((_) async => 0);
 
   final musicFolders = MockMusicFoldersRepository();
   final debounced = StreamController<void>.broadcast();
@@ -209,17 +194,17 @@ List<SingleChildWidget> _appProviders(
 
   final localLibrary = MockLocalLibrarySource();
   when(() => localLibrary.folder).thenReturn(null);
+  when(() => localLibrary.hasFolder).thenReturn(false);
+  when(() => localLibrary.scanning).thenReturn(false);
+  when(() => localLibrary.folderDisplay).thenReturn('Not set');
+  when(() => localLibrary.addListener(any())).thenReturn(null);
+  when(() => localLibrary.removeListener(any())).thenReturn(null);
 
   final downloader = MockSongDownloader();
   when(() => downloader.getStatus(any())).thenReturn(DownloadStatus.none);
   when(() => downloader.localSyncSupported).thenReturn(true);
-  // MainPage builds the sync viewmodel for the home page's folder rule, so the
-  // harness has to answer the settings reads it does
   when(() => downloader.syncProgress())
       .thenAnswer((_) async => const SyncProgress());
-  // the view model refreshes the folder's server binding with the progress
-  when(() => downloader.linkedServerName()).thenAnswer((_) async => null);
-  when(() => downloader.syncFolderIsDefault).thenReturn(true);
   // the album and artist page headers read the collection request, so the
   // harness has to answer it as the other mocks do
   when(() => downloader.isCollectionSynced(any(), any())).thenReturn(false);
@@ -275,33 +260,10 @@ List<SingleChildWidget> _appProviders(
   // would return null and break the provider.
   when(() => cover.coverGeneration(any())).thenReturn(0);
 
-  // the home sections read the merged library: with no registered servers
-  // every merged read resolves to an empty section without touching mocks
-  when(() => auth.servers).thenReturn(<ServerConfig>[]);
-
-  // home sections paint from a persisted snapshot; an empty cache is the
-  // "no snapshot yet" state and the sections load as usual
-  final snapshotStore = MockHomeSnapshotStore();
-  when(() => snapshotStore.read(any())).thenAnswer((_) async => null);
-  when(
-    () => snapshotStore.currentSignature(),
-  ).thenAnswer((_) async => 'gen:0');
-  when(
-    () => snapshotStore.saveIfChanged(any(), any(), any()),
-  ).thenAnswer((_) async => true);
-  when(() => snapshotStore.noteRescanPass()).thenAnswer((_) async {});
-
   return [
     Provider<AuthRepository>.value(value: auth),
     Provider<SettingsRepository>.value(value: settings),
     Provider<SubsonicRepository>.value(value: subsonic),
-    Provider<MultiSourceLibrary>.value(
-      value: MultiSourceLibrary(
-        authRepository: auth,
-        subsonicRepository: subsonic,
-      ),
-    ),
-    Provider<HomeSnapshotStore>.value(value: snapshotStore),
     Provider<MusicFoldersRepository>.value(value: musicFolders),
     Provider<FavoritesRepository>.value(value: favorites),
     Provider<PlaylistRepository>.value(value: playlists),
@@ -525,11 +487,10 @@ void main() {
   test('a share link while logged out is stored for after login', () {
     final auth = MockAuthRepository();
     when(() => auth.isAuthenticated).thenReturn(false);
-    // a server exists but is not signed in: on web there is no local source,
-    // so the guard shows login and the link waits for it
+    // a server exists but is not signed in: the guard shows login, so the
+    // link waits for it
     when(() => auth.hasServer).thenReturn(true);
-    when(() => auth.hasAuthenticatedServer).thenReturn(false);
-    final r = AppRouter(authRepository: auth, isWeb: true);
+    final r = AppRouter(authRepository: auth);
 
     r.resolveShareLink('/release/abc');
 
@@ -578,10 +539,8 @@ void main() {
   testWidgets(
     'a share link while logged out keeps the auth page and records the target',
     (tester) async {
-      // web: no local source, so a logged-out user is on the login page and
-      // the link target waits for the sign-in
       final auth = _auth(authenticated: false);
-      final router = AppRouter(authRepository: auth, isWeb: true);
+      final router = AppRouter(authRepository: auth);
       await pumpApp(tester, auth, router);
 
       final usernameField = find.byKey(const ValueKey('username'));
@@ -635,10 +594,8 @@ void main() {
   testWidgets(
     'a cold-start share link while logged out lands on the item after login',
     (tester) async {
-      // web: the logged-out user signs in first, then the recorded target
-      // applies
       final auth = _auth(authenticated: false);
-      final router = AppRouter(authRepository: auth, isWeb: true);
+      final router = AppRouter(authRepository: auth);
       await pumpApp(tester, auth, router);
 
       final launch = StreamController<Uri>();
@@ -670,9 +627,8 @@ void main() {
   testWidgets(
     'the pending share link is applied after login and consumed once',
     (tester) async {
-      // web: the target is recorded while logged out and applied on sign-in
       final auth = _auth(authenticated: false);
-      final router = AppRouter(authRepository: auth, isWeb: true);
+      final router = AppRouter(authRepository: auth);
       await pumpApp(tester, auth, router);
 
       router.shareLinkDeepLink(
@@ -776,7 +732,6 @@ void main() {
       final router = AppRouter(
         authRepository: auth,
         browserLocation: () => Uri.parse(address),
-        isWeb: true,
       );
       await pumpApp(tester, auth, router, deepLinkBuilder: router.deepLink);
 
@@ -975,64 +930,6 @@ void main() {
 
     verify(() => resolver.next(false)).called(1);
     verify(() => router.replaceAll([const MainRoute()])).called(1);
-  });
-
-  test('an unauthenticated active server does not bounce on native', () {
-    // merged home: the local library is always a browsable source on native,
-    // so a server that is registered but not signed in must not force the
-    // login page on a user who is not signing into it right now
-    final auth = _auth(authenticated: false, hasServer: true);
-    final guard = AuthGuard(authRepository: auth);
-    final resolver = MockNavigationResolver();
-    final router = MockStackRouter();
-    when(() => resolver.routeName).thenReturn(HomeRoute.name);
-    when(() => resolver.next(any())).thenReturn(null);
-
-    guard.onNavigation(resolver, router);
-
-    verify(() => resolver.next(true)).called(1);
-    verifyNever(() => router.replaceAll(any()));
-  });
-
-  test('web with another authenticated server does not bounce', () {
-    // the active server is signed out but a second one is signed in, so the
-    // merged home still has a source to render on web
-    final auth = _auth(
-      authenticated: false,
-      hasServer: true,
-      hasAuthenticatedServer: true,
-    );
-    final guard = AuthGuard(authRepository: auth, isWeb: true);
-    final resolver = MockNavigationResolver();
-    final router = MockStackRouter();
-    when(() => resolver.routeName).thenReturn(HomeRoute.name);
-    when(() => resolver.next(any())).thenReturn(null);
-
-    guard.onNavigation(resolver, router);
-
-    verify(() => resolver.next(true)).called(1);
-    verifyNever(() => router.replaceAll(any()));
-  });
-
-  test('web with no authenticated server bounces to login', () {
-    // web has no local source: with nothing signed in there is nothing to
-    // browse, so the login page is the only way in
-    final auth = _auth(
-      authenticated: false,
-      hasServer: true,
-      hasAuthenticatedServer: false,
-    );
-    final guard = AuthGuard(authRepository: auth, isWeb: true);
-    final resolver = MockNavigationResolver();
-    final router = MockStackRouter();
-    when(() => resolver.routeName).thenReturn(HomeRoute.name);
-    when(() => resolver.next(any())).thenReturn(null);
-    when(() => router.replaceAll(any())).thenAnswer((_) async {});
-
-    guard.onNavigation(resolver, router);
-
-    verify(() => resolver.next(false)).called(1);
-    verify(() => router.replaceAll([const LoginRoute()])).called(1);
   });
 
   testWidgets('a web page opened without a share link starts on home', (
@@ -1486,7 +1383,7 @@ void main() {
     }
 
     expect(find.text('Create'), findsOneWidget);
-    final reported = config.routeInformationProvider!.value!.uri.path;
+    final reported = config.routeInformationProvider!.value.uri.path;
     expect(reported, '/home/playlist/create');
     expect(canonicalWebPath(reported), '/playlist/create');
   });
@@ -1539,79 +1436,6 @@ void main() {
 
     expect(find.text('Create'), findsOneWidget);
     expect(canonicalWebPath(router.currentPath), '/playlist/create');
-  });
-
-  // Scoped detail URLs: the app writes <serverUuid>:<rawId> into the address
-  // bar, so a reload must resolve the scoped form, not only the raw-id share
-  // link. Regression: on web the path package runs in url style, where a
-  // ':'-bearing segment reads as a scheme-bearing URL and the join dropped the
-  // kind segment, so /release/<uuid>:<id> matched no detail route and reloaded
-  // to home (see shareLinkTabPath).
-  const scopedRelease =
-      '550e8400-e29b-41d4-a716-446655440000:5D0mLXk5bnMMudM39o8RNY';
-  const scopedArtist =
-      '550e8400-e29b-41d4-a716-446655440000:5D0mLXk5bnMMudM39o8RNY';
-  const scopedPlaylist =
-      '550e8400-e29b-41d4-a716-446655440000:6QzMHMo3TU7RTxXDT7CYhG';
-
-  test('scoped share ids keep their kind segment in the tab path', () {
-    expect(
-      shareLinkTabPath('/release/$scopedRelease'),
-      '/home/release/$scopedRelease',
-    );
-    expect(
-      shareLinkTabPath('/artist/$scopedArtist'),
-      '/home/artist/$scopedArtist',
-    );
-    expect(
-      shareLinkTabPath('/playlist/$scopedPlaylist'),
-      '/home/playlist/$scopedPlaylist',
-    );
-    // a percent-encoded colon (some browsers and tools encode ':') keeps the
-    // kind segment too
-    const encoded =
-        '550e8400-e29b-41d4-a716-446655440000%3A5D0mLXk5bnMMudM39o8RNY';
-    expect(shareLinkTabPath('/release/$encoded'), '/home/release/$encoded');
-  });
-
-  test('scoped share links resolve to their detail route', () {
-    final album = router
-        .shareLinkRoutes('/release/$scopedRelease')!
-        .map((r) => _findByName(r, AlbumRoute.name))
-        .nonNulls
-        .single;
-    expect(album.rawPathParams, containsPair('id', scopedRelease));
-
-    final artist = router
-        .shareLinkRoutes('/artist/$scopedArtist')!
-        .map((r) => _findByName(r, ArtistRoute.name))
-        .nonNulls
-        .single;
-    expect(artist.rawPathParams, containsPair('id', scopedArtist));
-
-    final playlist = router
-        .shareLinkRoutes('/playlist/$scopedPlaylist')!
-        .map((r) => _findByName(r, PlaylistRoute.name))
-        .nonNulls
-        .single;
-    expect(playlist.rawPathParams, containsPair('id', scopedPlaylist));
-  });
-
-  testWidgets('a web reload of a scoped release address opens the album', (
-    tester,
-  ) async {
-    // the scoped form the app itself writes must reload to the album, exactly
-    // like the raw-id share link, and the address it rewrites stays canonical
-    final routed = await pumpColdBoot(
-      tester,
-      'https://crossonic.mairup.space/release/$scopedRelease',
-    );
-    expect(routed.currentPath, '/home/release/$scopedRelease');
-    expect(
-      canonicalWebPath(routed.currentPath),
-      '/release/$scopedRelease',
-    );
-    expect(find.text('Test Album'), findsOneWidget);
   });
 }
 

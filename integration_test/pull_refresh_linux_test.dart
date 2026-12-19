@@ -169,7 +169,6 @@ void main() {
       );
 
       final mainCtx = tester.element(find.byType(MainPage));
-      final downloader = Provider.of<SongDownloader>(mainCtx, listen: false);
       final library = Provider.of<LocalLibrarySource>(mainCtx, listen: false);
       final db = Provider.of<Database>(mainCtx, listen: false);
 
@@ -187,7 +186,7 @@ void main() {
       // 2. The folder the gesture must rescan. The GTK picker itself is proven
       // by the local-folder card; this proof is about the gesture, so the
       // setting is applied through the same call the picker ends in.
-      final applied = await downloader.setSyncFolder(musicDir);
+      final applied = await library.setFolder(musicDir);
       _record('FOLDER applied=$applied folder=${library.folder}');
       expect(
         await waitFor(

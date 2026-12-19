@@ -6,26 +6,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
+import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/home/components/data_source.dart';
 import 'package:crossonic/utils/result.dart';
 
-/// The favorite artists section as ONE merged read over the local source and
-/// every authenticated server: an artist appears when any source stars it.
-/// A failed source is skipped; only when every source failed does the
-/// section show its failure state.
 class FavoriteArtistsDataSource implements HomeComponentDataSource<Artist> {
-  final MultiSourceLibrary _library;
+  final SubsonicRepository _repository;
 
-  FavoriteArtistsDataSource({required this._library});
+  FavoriteArtistsDataSource({required this._repository});
 
   @override
   Future<Result<Iterable<Artist>>> get(int count, {String? seed}) async {
-    final result = await _library.starredArtists();
-    if (result.items.isEmpty && result.failures.isNotEmpty) {
-      return Result.error(allSourcesFailed(result.failures));
+    final result = await _repository.getStarredArtists();
+    switch (result) {
+      case Err():
+        return Result.error(result.error);
+      case Ok():
     }
-    return Result.ok(result.items.take(count));
+    return Result.ok(result.value.take(count));
   }
 }

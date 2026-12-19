@@ -43,7 +43,7 @@ class EncryptedStorageLinux implements EncryptedStorage {
   final DBusSecrets Function(String appName) _secretsFactory;
   final Duration _unlockTimeout;
 
-  bool _initialized = false;
+  Future<void>? _initFuture;
   bool _useFallback = false;
 
   DBusSecrets? _storage;
@@ -60,12 +60,10 @@ class EncryptedStorageLinux implements EncryptedStorage {
     required KeyValueRepository keyValueRepo,
     @visibleForTesting
     DBusSecrets Function(String appName)? secretsFactory,
-    Duration unlockTimeout = defaultUnlockTimeout,
+    this._unlockTimeout = defaultUnlockTimeout,
   }) : _keyValue = keyValueRepo,
        _secretsFactory =
            secretsFactory ?? ((appName) => DBusSecrets(appName: appName)),
-       // ignore: prefer_initializing_formals
-       _unlockTimeout = unlockTimeout,
        _fallbackEncryption = AesGcm.with128bits();
 
   @override
@@ -144,24 +142,17 @@ class EncryptedStorageLinux implements EncryptedStorage {
     );
   }
 
-  Future<void> _ensureInitialized() async {
-    if (_initialized) return;
-    _initialized = true;
+  Future<void> _ensureInitialized() => _initFuture ??= _doInitialize();
 
+  Future<void> _doInitialize() async {
     try {
       _storage = _secretsFactory("org.crossonic.app");
-      // Both calls are bounded: a locked keyring without a prompter agent
-      // never answers the unlock prompt, and an unbounded wait would stall
-      // every storage call — and with it server registration — forever. A
-      // timeout lands in the catch below and switches the app to database
-      // storage.
       if (!await _storage!.initialize().timeout(_unlockTimeout)) {
         _useFallback = true;
         Log.error(
           "Failed to initialize dbus secret storage, falling back to insecure storage in database",
         );
-      }
-      if (!await _storage!.unlock().timeout(_unlockTimeout)) {
+      } else if (!await _storage!.unlock().timeout(_unlockTimeout)) {
         _useFallback = true;
         Log.error(
           "Failed to unlock dbus secret storage, falling back to insecure storage in database",

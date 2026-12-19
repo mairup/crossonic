@@ -1,7 +1,0 @@
-{
-  "error": {
-    "code": 70,
-    "message": "Unknown song: fixture-u01",
-    "name": "notFound"
-  }
-}

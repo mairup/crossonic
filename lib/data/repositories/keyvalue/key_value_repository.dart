@@ -112,7 +112,13 @@ class KeyValueRepository implements KeyValueStore {
   Future<List<dynamic>?> loadRawList(String key) async {
     final json = await _loadValue(key);
     if (json == null) return null;
-    final dynamic decoded = jsonDecode(json);
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(json);
+    } on FormatException catch (e) {
+      Log.warn("corrupt JSON for key $key, ignoring it", e: e);
+      return null;
+    }
     if (decoded is! List) {
       Log.warn("value for key $key is not a list, ignoring it");
       return null;

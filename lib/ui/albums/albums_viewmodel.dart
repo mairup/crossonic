@@ -9,7 +9,6 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -27,36 +26,8 @@ enum AlbumsPageMode {
   genre,
 }
 
-/// The page modes the home sections link to and that therefore read the
-/// merged, deduplicated library instead of the active server alone.
-/// [AlbumsPageMode.alphabetical] and [AlbumsPageMode.genre] have no merged
-/// equivalent and keep reading the active server.
-const Set<AlbumsPageMode> _mergedModes = {
-  AlbumsPageMode.favorites,
-  AlbumsPageMode.random,
-  AlbumsPageMode.recentlyAdded,
-  AlbumsPageMode.recentlyPlayed,
-  AlbumsPageMode.frequentlyPlayed,
-};
-
-AlbumsSortMode _sortModeFor(AlbumsPageMode mode) => switch (mode) {
-  AlbumsPageMode.alphabetical => AlbumsSortMode.alphabetical,
-  AlbumsPageMode.favorites => AlbumsSortMode.starred,
-  AlbumsPageMode.frequentlyPlayed => AlbumsSortMode.frequentlyPlayed,
-  AlbumsPageMode.random => AlbumsSortMode.random,
-  AlbumsPageMode.recentlyAdded => AlbumsSortMode.recentlyAdded,
-  AlbumsPageMode.recentlyPlayed => AlbumsSortMode.recentlyPlayed,
-  AlbumsPageMode.genre =>
-    AlbumsSortMode.alphabetical, // shouldn't happen
-};
-
 class AlbumsViewModel extends ChangeNotifier {
   final SubsonicRepository _subsonic;
-
-  /// The merged library the home-linked modes read. When null (tests, or a
-  /// caller that has no merged source) those modes fall back to the active
-  /// server; the page always provides it, so "see all" never falls back.
-  final MultiSourceLibrary? _library;
 
   static final int _pageSize = 250;
 
@@ -88,7 +59,6 @@ class AlbumsViewModel extends ChangeNotifier {
     required MusicFoldersRepository musicFolders,
     required AlbumsPageMode mode,
     String? initialSeed,
-    this._library,
   }) : _subsonic = subsonic,
        _mode = mode,
        _genre = "",
@@ -111,8 +81,7 @@ class AlbumsViewModel extends ChangeNotifier {
     required this._subsonic,
     required this._genre,
     required MusicFoldersRepository musicFolders,
-  }) : _library = null,
-       _mode = AlbumsPageMode.genre,
+  }) : _mode = AlbumsPageMode.genre,
        _initialSeed = null {
     refresh();
     _musicFolderSub = musicFolders.debounced.listen((event) {
@@ -149,61 +118,32 @@ class AlbumsViewModel extends ChangeNotifier {
       albums.removeRange(page * _pageSize, albums.length);
     }
     notifyListeners();
-
-    // random without a seed the server understands cannot page stably, so it
-    // draws one big batch instead (same guard as before the merged reads).
-    final noSeedRandom =
-        _mode == AlbumsPageMode.random && !_subsonic.supports.randomSeed;
-    final size = noSeedRandom ? 500 : _pageSize;
-    final offset = page * _pageSize;
-
+    final Result<Iterable<Album>> result;
     if (_mode == AlbumsPageMode.genre) {
-      final result = await _subsonic.getAlbumsByGenre(
+      result = await _subsonic.getAlbumsByGenre(
         _genre,
         _pageSize,
-        offset,
+        page * _pageSize,
       );
-      switch (result) {
-        case Err():
-          _status = FetchStatus.failure;
-          notifyListeners();
-          return;
-        case Ok():
-      }
-      _status = FetchStatus.success;
-      _reachedEnd = result.value.length < _pageSize;
-      albums.addAll(result.value);
-      notifyListeners();
-      return;
-    }
-
-    if (_library != null && _mergedModes.contains(_mode)) {
-      final result = await _library.albums(
-        type: albumListTypeFor(_sortModeFor(_mode)),
-        seed: _mode == AlbumsPageMode.random ? _seed : null,
-        size: size,
-        offset: offset,
+    } else {
+      result = await _subsonic.getAlbums(
+        switch (_mode) {
+          AlbumsPageMode.alphabetical => AlbumsSortMode.alphabetical,
+          AlbumsPageMode.favorites => AlbumsSortMode.starred,
+          AlbumsPageMode.frequentlyPlayed => AlbumsSortMode.frequentlyPlayed,
+          AlbumsPageMode.random => AlbumsSortMode.random,
+          AlbumsPageMode.recentlyAdded => AlbumsSortMode.recentlyAdded,
+          AlbumsPageMode.recentlyPlayed => AlbumsSortMode.recentlyPlayed,
+          AlbumsPageMode.genre =>
+            AlbumsSortMode.alphabetical, // shouldn't happen
+        },
+        _mode == AlbumsPageMode.random && !_subsonic.supports.randomSeed
+            ? 500
+            : _pageSize,
+        page * _pageSize,
+        _seed,
       );
-      // a failed source is skipped; only when every source failed does the
-      // page show its failure state.
-      if (result.items.isEmpty && result.failures.isNotEmpty) {
-        _status = FetchStatus.failure;
-        notifyListeners();
-        return;
-      }
-      _status = FetchStatus.success;
-      _reachedEnd = result.items.length < size;
-      albums.addAll(result.items);
-      notifyListeners();
-      return;
     }
-
-    final result = await _subsonic.getAlbums(
-      _sortModeFor(_mode),
-      size,
-      offset,
-      _seed,
-    );
     switch (result) {
       case Err():
         _status = FetchStatus.failure;
@@ -212,7 +152,7 @@ class AlbumsViewModel extends ChangeNotifier {
       case Ok():
     }
     _status = FetchStatus.success;
-    _reachedEnd = result.value.length < size;
+    _reachedEnd = result.value.length < _pageSize;
     albums.addAll(result.value);
     notifyListeners();
   }

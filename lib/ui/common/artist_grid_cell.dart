@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/common/artist_list_item_viewmodel.dart';
 import 'package:crossonic/ui/common/dialogs/add_to_playlist.dart';
@@ -129,7 +130,7 @@ class _ArtistGridCellState extends State<ArtistGridCell> {
               toastResult(context, result);
             },
           ),
-          if (_viewModel.syncSupported)
+          if (_viewModel.syncSupported && !isLocalLibraryId(a.id))
             syncMenuOption(
               context,
               synced: _viewModel.synced,
@@ -143,11 +144,12 @@ class _ArtistGridCellState extends State<ArtistGridCell> {
               AddToPlaylistDialog.show(context, a.name, _viewModel.getSongs);
             },
           ),
-          ContextMenuOption(
-            title: "Share",
-            icon: Icons.share,
-            onSelected: () => shareItem(context, artistShareLink(a.id)),
-          ),
+          if (!isLocalLibraryId(a.id))
+            ContextMenuOption(
+              title: "Share",
+              icon: Icons.share,
+              onSelected: () => shareItem(context, artistShareLink(a.id)),
+            ),
           ContextMenuOption(
             title: "Info",
             icon: Icons.info_outline,

@@ -13,10 +13,9 @@ import 'package:crossonic/ui/home/home_refresh_coordinator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('the sections leg reads only after the work legs settled', () async {
+  test('runs every leg concurrently and settles only when all did', () async {
     final sections = Completer<int>();
     final local = Completer<ScanReport?>();
-    final servers = Completer<int>();
     final retry = Completer<int>();
     final started = <String>[];
 
@@ -29,10 +28,6 @@ void main() {
         started.add("local");
         return local.future;
       },
-      servers: () {
-        started.add("servers");
-        return servers.future;
-      },
       retry: () {
         started.add("retry");
         return retry.future;
@@ -42,39 +37,27 @@ void main() {
     final future = coordinator.run();
     expect(
       started,
-      ["local", "servers", "retry"],
-      reason: "the work legs must start before the first one settles",
+      ["sections", "local", "retry"],
+      reason: "every leg must start before the first one settles",
     );
 
     var done = false;
     unawaited(future.then((_) => done = true));
 
-    local.complete(const ScanReport(indexed: 2));
+    sections.complete(3);
     await Future<void>.delayed(Duration.zero);
-    expect(
-      started,
-      ["local", "servers", "retry"],
-      reason: "the sections must not read the library before the scan "
-          "committed (BUG B lag-one-gesture)",
-    );
+    expect(done, isFalse, reason: "the gesture must wait for the local scan");
 
     retry.complete(1);
-    servers.complete(2);
     await Future<void>.delayed(Duration.zero);
-    expect(
-      started,
-      ["local", "servers", "retry", "sections"],
-      reason: "the sections leg runs once every work leg settled",
-    );
-    expect(done, isFalse, reason: "the gesture must wait for the sections");
+    expect(done, isFalse, reason: "the gesture must wait for the retry leg");
 
-    sections.complete(3);
+    local.complete(const ScanReport(indexed: 2));
     final report = await future;
 
     expect(done, isTrue);
     expect(report.sections, 3);
     expect(report.local?.indexed, 2);
-    expect(report.servers, 2);
     expect(report.retried, 1);
     expect(coordinator.running, isFalse);
   });
@@ -89,7 +72,6 @@ void main() {
         return 1;
       },
       local: () async => null,
-      servers: () async => 0,
       retry: () async => 0,
     );
 
@@ -111,7 +93,6 @@ void main() {
     final coordinator = HomeRefreshCoordinator(
       sections: () async => throw Exception("server unreachable"),
       local: () async => const ScanReport(indexed: 4, removed: 1),
-      servers: () async => 2,
       retry: () async => 2,
     );
 
@@ -120,25 +101,7 @@ void main() {
     expect(report.sections, 0);
     expect(report.local?.indexed, 4);
     expect(report.local?.removed, 1);
-    expect(report.servers, 2);
     expect(report.retried, 2);
-    expect(coordinator.running, isFalse);
-  });
-
-  test('a failing server rescan is reported as zero and does not abort the others', () async {
-    final coordinator = HomeRefreshCoordinator(
-      sections: () async => 1,
-      local: () async => const ScanReport(indexed: 1),
-      servers: () async => throw Exception("registry unavailable"),
-      retry: () async => 0,
-    );
-
-    final report = await coordinator.run();
-
-    expect(report.servers, 0);
-    expect(report.sections, 1);
-    expect(report.local?.indexed, 1);
-    expect(report.retried, 0);
     expect(coordinator.running, isFalse);
   });
 
@@ -150,7 +113,6 @@ void main() {
         return 1;
       },
       local: () async => null,
-      servers: () async => 0,
       retry: () async => 0,
     );
 

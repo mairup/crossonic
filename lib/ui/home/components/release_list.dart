@@ -54,26 +54,23 @@ class HomeReleaseList extends StatelessWidget {
               ),
             );
           }
-          return withHomeSnapshotUpdatingBar(
-            stale: viewModel.snapshotStale,
-            sliver: SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: SizedBox(
-                  height: _itemHeight,
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: albums.length,
-                    itemExtent: _itemHeight * (4.0 / 5),
-                    itemBuilder: (context, index) {
-                      final a = albums[index];
-                      return AspectRatio(
-                        key: ValueKey("${a.id}-$index"),
-                        aspectRatio: 4.0 / 5,
-                        child: AlbumGridCell(album: a),
-                      );
-                    },
-                  ),
+          return SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: SizedBox(
+                height: _itemHeight,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: albums.length,
+                  itemExtent: _itemHeight * (4.0 / 5),
+                  itemBuilder: (context, index) {
+                    final a = albums[index];
+                    return AspectRatio(
+                      key: ValueKey("${a.id}-$index"),
+                      aspectRatio: 4.0 / 5,
+                      child: AlbumGridCell(album: a),
+                    );
+                  },
                 ),
               ),
             ),

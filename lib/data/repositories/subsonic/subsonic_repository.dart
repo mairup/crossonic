@@ -44,19 +44,6 @@ enum AlbumsSortMode {
   starred,
 }
 
-/// The OpenSubsonic album list type a home/albums [AlbumsSortMode] reads
-/// with. Shared by [SubsonicRepository.getAlbums] and the merged home
-/// reads, so the two can never drift apart.
-AlbumListType albumListTypeFor(AlbumsSortMode mode) => switch (mode) {
-  AlbumsSortMode.random => AlbumListType.random,
-  AlbumsSortMode.recentlyAdded => AlbumListType.newest,
-  AlbumsSortMode.highestRated => AlbumListType.highest,
-  AlbumsSortMode.frequentlyPlayed => AlbumListType.frequent,
-  AlbumsSortMode.recentlyPlayed => AlbumListType.recent,
-  AlbumsSortMode.alphabetical => AlbumListType.alphabeticalByName,
-  AlbumsSortMode.starred => AlbumListType.starred,
-};
-
 typedef SearchResult = ({
   Iterable<Song> songs,
   Iterable<Album> albums,
@@ -77,14 +64,6 @@ class SubsonicRepository {
   final FavoritesRepository _favorites;
   final SongRepository _songs;
   final MusicFoldersRepository _musicFolders;
-
-  /// The budget for one server leg of a concurrent fan-out — the merged home
-  /// reads in MultiSourceLibrary and [rescanServers]: the connect+response
-  /// time a single server is allowed before the read gives up on it and
-  /// returns everything else. Independent of the general HTTP client timeout
-  /// (15 s) in SubsonicService, so one unreachable server cannot stall the
-  /// home for the full timeout.
-  static const Duration serverLegBudget = Duration(seconds: 5);
 
   /// The support of the active server; existing view code depends on it.
   ServerSupport get supports => supportsFor(null);
@@ -394,55 +373,6 @@ class SubsonicRepository {
     }
   }
 
-  /// Asks every registered real server to rescan its index.
-  ///
-  /// The local source is skipped (its scan is fingerprint-gated in
-  /// [LocalLibrarySource.scanIfChanged]); servers that are not authenticated
-  /// are skipped too. The server legs run CONCURRENTLY, each bounded by
-  /// [budget] (default [serverLegBudget]): one unreachable server is
-  /// reported as its own failed leg and never stalls or aborts the rest, so
-  /// a dead host cannot gate the pull-to-refresh coordinator. Returns the
-  /// number of servers a scan was actually started on.
-  Future<int> rescanServers({Duration budget = serverLegBudget}) async {
-    final legs = <Future<bool>>[];
-    for (final server in _auth.servers) {
-      if (server.isLocal || server.id == AuthRepository.localServerId) {
-        continue;
-      }
-      if (!_auth.isServerAuthenticated(server.id)) continue;
-      legs.add(_rescanServer(server.id, budget));
-    }
-    final started = await Future.wait(legs);
-    return started.where((didStart) => didStart).length;
-  }
-
-  /// One server's rescan leg: the status check, then the start, each call
-  /// bounded by [budget]. A leg that misses the budget or errors is this
-  /// server's own failure — it is never thrown and never gates the others.
-  Future<bool> _rescanServer(String serverId, Duration budget) async {
-    try {
-      final status = await getScanStatus(serverId: serverId).timeout(budget);
-      switch (status) {
-        case Err():
-          return false; // an unreachable server is its own failed leg
-        case Ok():
-          if (status.value.scanning) {
-            return false; // an in-flight scan is not stacked
-          }
-      }
-      final result = await startScan(serverId: serverId).timeout(budget);
-      return result is Ok;
-    } catch (e, st) {
-      Log.debug(
-        "rescan leg failed for $serverId",
-        e: e,
-        st: st,
-        tag: "SubsonicRepository",
-      );
-      return false;
-    }
-  }
-
   Future<Result<Iterable<Artist>>> getArtists({String? serverId}) async {
     final server = _resolveServerId(serverId);
     final result = await _service.getArtists(
@@ -538,30 +468,19 @@ class SubsonicRepository {
     String? seed,
     String? serverId,
   ]) async {
-    return getAlbumList(
-      albumListTypeFor(sort),
-      size: count,
-      offset: offset,
-      seed: seed,
-      serverId: serverId,
-    );
-  }
-
-  /// The album list by its OpenSubsonic type, so callers that already speak
-  /// [AlbumListType] (like the merged home reads) do not have to round-trip
-  /// through [AlbumsSortMode], which cannot express every type.
-  Future<Result<Iterable<Album>>> getAlbumList(
-    AlbumListType type, {
-    int? size,
-    int? offset,
-    String? seed,
-    String? serverId,
-  }) async {
     final server = _resolveServerId(serverId);
     final result = await _service.getAlbumList2(
       _con(server),
-      type,
-      size: size,
+      switch (sort) {
+        AlbumsSortMode.random => AlbumListType.random,
+        AlbumsSortMode.recentlyAdded => AlbumListType.newest,
+        AlbumsSortMode.highestRated => AlbumListType.highest,
+        AlbumsSortMode.frequentlyPlayed => AlbumListType.frequent,
+        AlbumsSortMode.recentlyPlayed => AlbumListType.recent,
+        AlbumsSortMode.alphabetical => AlbumListType.alphabeticalByName,
+        AlbumsSortMode.starred => AlbumListType.starred,
+      },
+      size: count,
       offset: offset,
       seed: seed,
       musicFolderIds: _mFolderIds(server),

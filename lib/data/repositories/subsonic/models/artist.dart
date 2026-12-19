@@ -27,31 +27,6 @@ class Artist {
     required this.genres,
   });
 
-  factory Artist.fromJson(Map<String, dynamic> json) => Artist(
-    id: json['id'] as String,
-    name: json['name'] as String,
-    coverId: json['coverId'] as String,
-    albums: (json['albums'] as List<dynamic>?)
-        ?.map((a) => Album.fromJson(a as Map<String, dynamic>))
-        .toList(),
-    albumCount: (json['albumCount'] as num?)?.toInt(),
-    genres: (json['genres'] as List<dynamic>?)
-        ?.map((g) => g as String)
-        .toList(),
-  );
-
-  /// JSON mapping for the home snapshot cache: every field round-trips, so
-  /// a painted section restores exactly what the load rendered. Hand-written
-  /// for the same reason as [Album.toJson].
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'name': name,
-    'coverId': coverId,
-    'albums': albums?.map((a) => a.toJson()).toList(),
-    'albumCount': albumCount,
-    'genres': genres,
-  };
-
   factory Artist.fromArtistID3Model(ArtistID3Model a, {String? serverId}) {
     String scoped(String id) => serverId == null ? id : scopeId(serverId, id);
 

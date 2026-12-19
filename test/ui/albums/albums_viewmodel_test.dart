@@ -1,13 +1,9 @@
 import 'dart:async';
 
-import 'package:crossonic/data/repositories/auth/auth_repository.dart';
-import 'package:crossonic/data/repositories/auth/server_config.dart';
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
-import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/ui/albums/albums_viewmodel.dart';
 import 'package:crossonic/utils/fetch_status.dart';
 import 'package:crossonic/utils/result.dart';
@@ -16,27 +12,10 @@ import 'package:mocktail/mocktail.dart';
 
 class MockSubsonicRepository extends Mock implements SubsonicRepository {}
 
-class MockAuthRepository extends Mock implements AuthRepository {}
-
 class MockMusicFoldersRepository extends Mock
     implements MusicFoldersRepository {}
 
 class MockServerSupport extends Mock implements ServerSupport {}
-
-/// A second source for the merged-read tests: the local source plus one
-/// authenticated server, both contributing to the merged list.
-final localServer = ServerConfig(
-  id: AuthRepository.localServerId,
-  label: "Local library",
-  uri: Uri.parse("local://"),
-  isLocal: true,
-);
-
-ServerConfig remoteServer(String id) => ServerConfig(
-  id: id,
-  label: id,
-  uri: Uri.parse("https://$id.example"),
-);
 
 Album makeAlbum(String id) => Album(
       id: id,
@@ -57,7 +36,6 @@ Album makeAlbum(String id) => Album(
 void main() {
   setUpAll(() {
     registerFallbackValue(AlbumsSortMode.alphabetical);
-    registerFallbackValue(AlbumListType.starred);
   });
 
   late MockSubsonicRepository subsonic;
@@ -408,157 +386,6 @@ void main() {
 
       expect(statuses.first, FetchStatus.loading);
       expect(statuses.last, FetchStatus.success);
-    });
-  });
-
-  // The home-linked modes read the merged library: the local source plus
-  // every authenticated server as ONE list, paged stably, with a dead source
-  // skipped and scoped ids preserved.
-  group('merged reads (MultiSourceLibrary)', () {
-    late MockAuthRepository auth;
-    late MultiSourceLibrary library;
-
-    setUp(() {
-      auth = MockAuthRepository();
-      library = MultiSourceLibrary(
-        authRepository: auth,
-        subsonicRepository: subsonic,
-      );
-      when(() => auth.servers).thenReturn([
-        localServer,
-        remoteServer('srvA'),
-      ]);
-      when(() => auth.isServerAuthenticated(any())).thenAnswer((inv) {
-        final id = inv.positionalArguments.single as String;
-        return id == 'srvA';
-      });
-    });
-
-    AlbumsViewModel buildMerged({
-      AlbumsPageMode mode = AlbumsPageMode.recentlyAdded,
-      String? initialSeed,
-    }) =>
-        AlbumsViewModel(
-          subsonic: subsonic,
-          musicFolders: musicFolders,
-          mode: mode,
-          initialSeed: initialSeed,
-          library: library,
-        );
-
-    /// Stubs one source's album list to return [size] albums carrying that
-    /// source's scoped id, so merged rows keep the `serverId:raw` form.
-    void stubAlbums(String serverId, {bool fail = false}) {
-      when(
-        () => subsonic.getAlbumList(
-          any(),
-          size: any(named: 'size'),
-          offset: any(named: 'offset'),
-          seed: any(named: 'seed'),
-          serverId: serverId,
-        ),
-      ).thenAnswer((inv) async {
-        if (fail) return Result.error(Exception('unreachable'));
-        final size = inv.namedArguments[#size] as int? ?? 250;
-        return Result.ok(
-          List.generate(size, (i) => makeAlbum('$serverId:$i')),
-        );
-      });
-    }
-
-    test('pages across two sources without duplicate rows', () async {
-      stubAlbums(localServer.id);
-      stubAlbums('srvA');
-
-      final vm = buildMerged();
-      await Future.delayed(Duration.zero);
-
-      expect(vm.status, FetchStatus.success);
-      expect(vm.albums.length, 250);
-      final page0 = vm.albums.map((a) => a.id).toList();
-
-      await vm.nextPage();
-      await Future.delayed(Duration.zero);
-
-      expect(vm.albums.length, 500);
-      final allIds = vm.albums.map((a) => a.id).toList();
-      // the second page continues the merged order and repeats nothing
-      expect(allIds.toSet().length, 500);
-      expect(allIds.sublist(0, 250), page0);
-      expect(
-        allIds.skip(250).toSet().intersection(page0.toSet()),
-        isEmpty,
-      );
-    });
-
-    test('rows carry the source-scoped id of the winning copy', () async {
-      stubAlbums(localServer.id);
-      stubAlbums('srvA');
-
-      final vm = buildMerged();
-      await Future.delayed(Duration.zero);
-
-      // every row id is scoped to a known source, never a bare raw id
-      expect(vm.albums, isNotEmpty);
-      for (final album in vm.albums) {
-        expect(
-          album.id.startsWith('${localServer.id}:') ||
-              album.id.startsWith('srvA:'),
-          isTrue,
-          reason: 'unscoped album id ${album.id}',
-        );
-      }
-    });
-
-    test('a dead second server still shows the living source', () async {
-      stubAlbums(localServer.id);
-      stubAlbums('srvA', fail: true);
-
-      final vm = buildMerged();
-      await Future.delayed(Duration.zero);
-
-      expect(vm.status, FetchStatus.success);
-      expect(vm.albums, isNotEmpty);
-      expect(
-        vm.albums.every((a) => a.id.startsWith('${localServer.id}:')),
-        isTrue,
-      );
-    });
-
-    test('fails only when every source failed', () async {
-      stubAlbums(localServer.id, fail: true);
-      stubAlbums('srvA', fail: true);
-
-      final vm = buildMerged();
-      await Future.delayed(Duration.zero);
-
-      expect(vm.status, FetchStatus.failure);
-      expect(vm.albums, isEmpty);
-    });
-
-    test('random mode passes the route seed to every source', () async {
-      when(() => supports.randomSeed).thenReturn(true);
-      final seeds = <String?>[];
-      when(
-        () => subsonic.getAlbumList(
-          any(),
-          size: any(named: 'size'),
-          offset: any(named: 'offset'),
-          seed: any(named: 'seed'),
-          serverId: any(named: 'serverId'),
-        ),
-      ).thenAnswer((inv) async {
-        seeds.add(inv.namedArguments[#seed] as String?);
-        final size = inv.namedArguments[#size] as int? ?? 250;
-        return Result.ok(List.generate(size, (i) => makeAlbum('x:$i')));
-      });
-
-      buildMerged(mode: AlbumsPageMode.random, initialSeed: 'route-seed');
-      await Future.delayed(Duration.zero);
-
-      // both sources were drawn with the one seed the route carried in
-      expect(seeds, isNotEmpty);
-      expect(seeds.every((s) => s == 'route-seed'), isTrue);
     });
   });
 }

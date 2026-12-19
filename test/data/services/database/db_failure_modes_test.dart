@@ -34,7 +34,7 @@ const _dbName = 'crossonic_database';
 
 /// A migration failure shaped exactly like the typed
 /// `DatabaseMigrationError` the migration card lands: its toString names
-/// the version range it ran ('Database migration 13→22 failed: …'). The
+/// the version range it ran ('Database migration 13→19 failed: …'). The
 /// classifier is message-based on purpose (the web worker serializes errors
 /// down to toString), so this is the contract the open path sees.
 class _InjectedMigrationError implements Exception {
@@ -101,7 +101,7 @@ void main() {
       await file.writeAsBytes(List.filled(4096, 0x42));
       return file;
     }
-    // a real schema-20 database, then cut below one page: the header claims
+    // a real schema-19 database, then cut below one page: the header claims
     // a 4096-byte page 1 the file no longer holds — any page read fails
     final seed = Database(NativeDatabase(file));
     // force the open so the schema (and the file) actually exist
@@ -187,7 +187,7 @@ void main() {
       // ...and a fresh, valid database was built in its place at the app
       // schema (the original path exists again — as the new database)
       expect(dbFile().existsSync(), isTrue);
-      expect(await storedVersion(result.database), 22);
+      expect(await storedVersion(result.database), 23);
 
       // the app reaches the recovery state instead of hanging
       expect(result.report.needsAttention, isTrue);
@@ -218,7 +218,7 @@ void main() {
           .toList();
       expect(quarantined, hasLength(1));
       expect(quarantined.single.lengthSync(), 2048);
-      expect(await storedVersion(result.database), 22);
+      expect(await storedVersion(result.database), 23);
       await result.database.close();
     });
   });
@@ -261,13 +261,13 @@ void main() {
           .toList();
       expect(quarantined, hasLength(1));
       expect(dbFile().existsSync(), isTrue);
-      expect(await storedVersion(result.database), 22);
+      expect(await storedVersion(result.database), 23);
       expect(result.report.needsAttention, isTrue);
       await result.database.close();
     });
 
     test('one version above the app schema is also unknown', () async {
-      final file = await plantStamped(23); // schemaVersion is 22
+      final file = await plantStamped(24); // schemaVersion is 23
       final (result, escaped) = await runGuarded(
         () => openDatabaseWithRecovery(
           createDatabase: () => Database(NativeDatabase(file)),
@@ -278,7 +278,7 @@ void main() {
       );
 
       expect(result.report.failure?.kind, DatabaseOpenFailureKind.unknownSchema);
-      expect(result.report.failure?.schemaVersionOnDisk, 23);
+      expect(result.report.failure?.schemaVersionOnDisk, 24);
       expect(result.report.outcome, DatabaseOpenOutcome.rebuilt);
       expect(escaped, isEmpty);
       final quarantined = tempDir
@@ -324,7 +324,7 @@ void main() {
       expect(result.report.failure?.schemaVersionOnDisk, 14);
       expect(result.report.error, isA<_InjectedMigrationError>());
 
-      // recovery still completes: quarantine + fresh schema-22 database
+      // recovery still completes: quarantine + fresh schema-19 database
       expect(result.report.outcome, DatabaseOpenOutcome.rebuilt);
       final quarantined = tempDir
           .listSync()
@@ -332,7 +332,7 @@ void main() {
           .where((f) => f.path.contains('$_dbName.sqlite.corrupt-'))
           .toList();
       expect(quarantined, hasLength(1));
-      expect(await storedVersion(result.database), 22);
+      expect(await storedVersion(result.database), 23);
       expect(result.report.needsAttention, isTrue);
       await result.database.close();
     });

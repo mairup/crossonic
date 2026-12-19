@@ -45,62 +45,6 @@ class Album {
     required this.musicBrainzId,
   });
 
-  factory Album.fromJson(Map<String, dynamic> json) => Album(
-    id: json['id'] as String,
-    name: json['name'] as String,
-    coverId: json['coverId'] as String,
-    songs: (json['songs'] as List<dynamic>?)
-        ?.map((s) => Song.fromJson(s as Map<String, dynamic>))
-        .toList(),
-    songCount: (json['songCount'] as num).toInt(),
-    displayArtist: json['displayArtist'] as String,
-    artists: (json['artists'] as List<dynamic>)
-        .map(
-          (a) => (
-            id: (a as Map<String, dynamic>)['id'] as String,
-            name: a['name'] as String,
-          ),
-        )
-        .toList(),
-    discTitles: (json['discTitles'] as Map<String, dynamic>?)
-        ?.map((k, v) => MapEntry(int.parse(k), v as String)) ??
-        {},
-    releaseType: ReleaseType.values.firstWhere(
-      (t) => t.name == json['releaseType'],
-      orElse: () => ReleaseType.album,
-    ),
-    releaseDate: json['releaseDate'] == null
-        ? null
-        : Date.fromJson(json['releaseDate'] as Map<String, dynamic>),
-    originalDate: json['originalDate'] == null
-        ? null
-        : Date.fromJson(json['originalDate'] as Map<String, dynamic>),
-    version: json['version'] as String?,
-    musicBrainzId: json['musicBrainzId'] as String?,
-  );
-
-  /// JSON mapping for the home snapshot cache: every field round-trips, so
-  /// a painted section restores exactly what the load rendered. Hand-written
-  /// (not `json_annotation`) because the model carries record fields, an
-  /// int-keyed map and an enum, which the generator does not map cleanly.
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'name': name,
-    'coverId': coverId,
-    'songs': songs?.map((s) => s.toJson()).toList(),
-    'songCount': songCount,
-    'displayArtist': displayArtist,
-    'artists': artists
-        .map((a) => <String, dynamic>{'id': a.id, 'name': a.name})
-        .toList(),
-    'discTitles': discTitles.map((k, v) => MapEntry(k.toString(), v)),
-    'releaseType': releaseType.name,
-    'releaseDate': releaseDate?.toJson(),
-    'originalDate': originalDate?.toJson(),
-    'version': version,
-    'musicBrainzId': musicBrainzId,
-  };
-
   factory Album.fromAlbumID3Model(
     AlbumID3Model album, {
     Iterable<Song>? songs,

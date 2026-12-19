@@ -94,16 +94,6 @@ class AuthGuard extends AutoRouteGuard {
 
     if (resolver.routeName != LoginRoute.name &&
         !_authRepository.isAuthenticated) {
-      // Merged home: the home renders every source, so an unauthenticated
-      // active server does not mean there is nothing to browse — the local
-      // library (native) and any other authenticated server still render.
-      // The user is not bounced to a login page for a source they are not
-      // signing into right now. Web has no local source: with no
-      // authenticated server at all the login page is the only way in.
-      if (!isWeb || _authRepository.hasAuthenticatedServer) {
-        resolver.next(true);
-        return;
-      }
       resolver.next(false);
       router.replaceAll([const LoginRoute()]);
       return;

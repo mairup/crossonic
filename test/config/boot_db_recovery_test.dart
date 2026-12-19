@@ -130,7 +130,7 @@ void main() {
     await pumpRecoveryBoot(
       tester,
       StateError(
-        'runMigrationSteps was asked to downgrade from versions 99 to 21. '
+        'runMigrationSteps was asked to downgrade from versions 99 to 19. '
         'Migration steps can only upgrade.',
       ),
     );
@@ -150,7 +150,7 @@ void main() {
     await pumpRecoveryBoot(
       tester,
       StateError(
-        'Database migration 14→20 failed: Bad state: No element',
+        'Database migration 14→19 failed: Bad state: No element',
       ),
     );
 

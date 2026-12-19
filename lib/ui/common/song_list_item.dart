@@ -11,6 +11,7 @@ import 'package:crossonic/data/repositories/playlist/download_choices.dart';
 import 'package:crossonic/data/repositories/playlist/download_subtitle.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/ui/common/clickable_list_item_with_context_menu.dart';
 import 'package:crossonic/ui/common/cover_art.dart';
@@ -271,7 +272,7 @@ class _SongListItemState extends State<SongListItem> {
                       toastResult(context, result);
                     },
                   ),
-                  if (viewModel.syncSupported)
+                  if (viewModel.syncSupported && !isLocalLibraryId(s.id))
                     syncMenuOption(
                       context,
                       synced: viewModel.synced,
@@ -295,16 +296,19 @@ class _SongListItemState extends State<SongListItem> {
                   // library, as do the collection downloads (a playlist, the
                   // favorites). A closed dialog reports CanceledException,
                   // which the save keeps silent.
-                  ContextMenuOption(
-                    icon: Icons.download,
-                    title: "Download",
-                    onSelected: () => _save(context),
-                  ),
-                  ContextMenuOption(
-                    icon: Icons.share,
-                    title: "Share",
-                    onSelected: () => shareItem(context, songShareLink(s.id)),
-                  ),
+                  if (!isLocalLibraryId(s.id)) ...[
+                    ContextMenuOption(
+                      icon: Icons.download,
+                      title: "Download",
+                      onSelected: () => _save(context),
+                    ),
+                    ContextMenuOption(
+                      icon: Icons.share,
+                      title: "Share",
+                      onSelected: () =>
+                          shareItem(context, songShareLink(s.id)),
+                    ),
+                  ],
                   if (!widget.disableGoToAlbum && s.album != null)
                     ContextMenuOption(
                       icon: Icons.album,

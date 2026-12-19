@@ -61,8 +61,11 @@ class ScanWorker {
 
   Isolate? _isolate;
   ReceivePort? _receivePort;
+  ReceivePort? _exitPort;
   SendPort? _workerSend;
   StreamSubscription<dynamic>? _receiveSub;
+  StreamSubscription<dynamic>? _exitSub;
+  Future<void>? _startFuture;
   final _pending = <int, Completer<ScanJobResult?>>{};
   var _nextIndex = 0;
   var _restarts = 0;
@@ -73,11 +76,24 @@ class ScanWorker {
   bool get fellBack => _fellBack;
 
   /// Spawns the worker isolate and waits for its handshake. Idempotent while
-  /// a worker is up.
-  Future<void> start() async {
-    if (_isolate != null || _disposed) return;
+  /// a worker is up or starting.
+  Future<void> start() {
+    if (_disposed || _isolate != null) return Future.value();
+    final existing = _startFuture;
+    if (existing != null) return existing;
+    final future = _startInternal();
+    _startFuture = future;
+    future.whenComplete(() {
+      if (identical(_startFuture, future)) _startFuture = null;
+    });
+    return future;
+  }
+
+  Future<void> _startInternal() async {
     final receivePort = ReceivePort();
+    final exitPort = ReceivePort();
     _receivePort = receivePort;
+    _exitPort = exitPort;
     final handshake = Completer<SendPort>();
     _receiveSub = receivePort.listen((message) {
       if (message is SendPort) {
@@ -88,18 +104,42 @@ class ScanWorker {
         _deliver(message);
       }
     });
-    final isolate = await Isolate.spawn(
-      _entryPoint,
-      receivePort.sendPort,
-      errorsAreFatal: false,
-      debugName: 'CrossonicScanWorker',
-    );
-    _isolate = isolate;
-    _workerSend = await handshake.future.timeout(
-      const Duration(seconds: 10),
-      onTimeout: () =>
-          throw StateError('scan worker did not complete its handshake'),
-    );
+    _exitSub = exitPort.listen((_) {
+      // If the worker exits unexpectedly while jobs are waiting, unblock them
+      // right away instead of sitting until jobTimeout.
+      if (!handshake.isCompleted) {
+        handshake.completeError(
+          StateError('scan worker exited before completing handshake'),
+        );
+      }
+      _failAllPending(null);
+    });
+    try {
+      final isolate = await Isolate.spawn(
+        _entryPoint,
+        receivePort.sendPort,
+        onExit: exitPort.sendPort,
+        errorsAreFatal: false,
+        debugName: 'CrossonicScanWorker',
+      );
+      if (_disposed) {
+        isolate.kill(priority: Isolate.immediate);
+        await _teardown();
+        return;
+      }
+      _isolate = isolate;
+      _workerSend = await handshake.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () =>
+            throw StateError('scan worker did not complete its handshake'),
+      );
+      if (_disposed) {
+        await _teardown();
+      }
+    } catch (_) {
+      await _teardown();
+      rethrow;
+    }
   }
 
   /// Submits [path] for tag reading and awaits the result.
@@ -119,6 +159,8 @@ class ScanWorker {
         return null;
       }
     }
+    final send = _workerSend;
+    if (send == null || _disposed) return null;
     final job = ScanJob(
       index: _nextIndex++,
       path: path,
@@ -127,7 +169,7 @@ class ScanWorker {
     final completer = Completer<ScanJobResult?>();
     _pending[job.index] = completer;
     try {
-      _workerSend!.send([job]);
+      send.send([job]);
     } catch (e) {
       _pending.remove(job.index);
       Log.debug('scan worker: send failed, restarting', e: e);
@@ -195,6 +237,10 @@ class ScanWorker {
     _receiveSub = null;
     _receivePort?.close();
     _receivePort = null;
+    await _exitSub?.cancel();
+    _exitSub = null;
+    _exitPort?.close();
+    _exitPort = null;
   }
 
   /// Shuts the worker down. Nothing runs past a finished scan.

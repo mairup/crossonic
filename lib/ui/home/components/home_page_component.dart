@@ -9,29 +9,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The subtle "updating" state of a home section painted from a stale
-/// snapshot: a thin indeterminate bar above the content while the background
-/// refresh settles. The content stays fully painted — the bar never replaces
-/// it, and a section whose snapshot is fresh (or whose content came from the
-/// load itself) renders unchanged.
-Widget withHomeSnapshotUpdatingBar({
-  required bool stale,
-  required Widget sliver,
-}) {
-  if (!stale) return sliver;
-  return SliverMainAxisGroup(
-    slivers: [
-      const SliverToBoxAdapter(
-        child: SizedBox(
-          height: 3,
-          child: LinearProgressIndicator(minHeight: 3),
-        ),
-      ),
-      sliver,
-    ],
-  );
-}
-
 class HomePageComponent extends StatelessWidget {
   final String text;
   final PageRouteInfo? route;

@@ -7,7 +7,6 @@
  */
 
 import 'package:auto_route/auto_route.dart';
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/ui/albums/albums_viewmodel.dart';
 import 'package:crossonic/ui/common/album_grid_sliver.dart';
 import 'package:crossonic/ui/common/refresh_scroll_view.dart';
@@ -55,7 +54,6 @@ class _AlbumsPageState extends State<AlbumsPage> {
           orElse: () => AlbumsPageMode.alphabetical,
         ),
         initialSeed: widget.initialSeed,
-        library: context.read<MultiSourceLibrary>(),
       );
     }
     _controller.addListener(_onScroll);

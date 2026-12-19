@@ -353,27 +353,6 @@ class CoverRepository extends BaseCacheManager
     }
   }
 
-  /// Whether [coverId] resolves to readable bytes right now, checking the
-  /// scoped and unscoped spellings of a local id. Used by the scanner to tell
-  /// a live cover from a row whose cache file was evicted.
-  @override
-  Future<bool> hasReadyCover(String coverId) async {
-    final ids = <String>{coverId};
-    final serverId = scopeServerId(coverId);
-    if (serverId == null) {
-      ids.add(scopeId(AuthRepository.localServerId, coverId));
-    } else if (serverId == AuthRepository.localServerId) {
-      ids.add(scopeRawId(coverId));
-    }
-    final rows = await _db.managers.coverCacheTable
-        .filter((f) => f.coverId.isIn(ids.toList()))
-        .get();
-    for (final row in rows) {
-      if (await cacheFileIsReady(row)) return true;
-    }
-    return false;
-  }
-
   Future<void> _evictStaleVariants(String id, {int? keepSize}) async {
     _memCache.removeWhere((key, _) => key.startsWith("$id\t"));
     final staleRows = await _db.managers.coverCacheTable

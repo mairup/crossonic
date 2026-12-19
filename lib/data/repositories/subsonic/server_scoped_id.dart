@@ -28,3 +28,12 @@ String scopeRawId(String scopedId) {
   if (separator <= 0) return scopedId;
   return scopedId.substring(separator + 1);
 }
+
+/// The server id of the on-device personal library.
+const String localLibraryServerId = "local";
+
+/// Whether [scopedId] belongs to the on-device personal library. Its items
+/// are already files on this device: they have no share link, nothing to
+/// sync and nothing to download.
+bool isLocalLibraryId(String scopedId) =>
+    scopeServerId(scopedId) == localLibraryServerId;

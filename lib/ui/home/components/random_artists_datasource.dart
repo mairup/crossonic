@@ -9,28 +9,27 @@
 import 'dart:math';
 
 import 'package:collection/collection.dart';
-import 'package:crossonic/data/repositories/library/multi_source_library.dart';
 import 'package:crossonic/data/repositories/subsonic/models/artist.dart';
+import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/home/components/data_source.dart';
 import 'package:crossonic/utils/result.dart';
 
-/// The random artists section as ONE merged read over the local source and
-/// every authenticated server, shuffled with the home's seed so the section
-/// is stable for a given seed. A failed source is skipped; only when every
-/// source failed does the section show its failure state.
 class RandomArtistsDataSource implements HomeComponentDataSource<Artist> {
-  final MultiSourceLibrary _library;
+  final SubsonicRepository _repository;
 
-  RandomArtistsDataSource({required this._library});
+  RandomArtistsDataSource({required this._repository});
 
   @override
   Future<Result<Iterable<Artist>>> get(int count, {String? seed}) async {
-    final result = await _library.artists();
-    if (result.items.isEmpty && result.failures.isNotEmpty) {
-      return Result.error(allSourcesFailed(result.failures));
+    if (!_repository.supports.randomSeed) seed = null;
+    final result = await _repository.getArtists();
+    switch (result) {
+      case Err():
+        return Result.error(result.error);
+      case Ok():
     }
     return Result.ok(
-      result.items
+      result.value
           .shuffled(seed != null ? Random(seed.hashCode) : null)
           .take(count),
     );

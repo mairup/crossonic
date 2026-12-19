@@ -12,20 +12,19 @@ import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
-import 'package:crossonic/data/repositories/linking/folder_provenance_repository.dart';
 import 'package:crossonic/data/repositories/linking/match_key.dart';
 import 'package:crossonic/data/repositories/linking/song_link_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_cover_store.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
 import 'package:crossonic/data/repositories/local_library/scan_worker.dart';
 import 'package:crossonic/data/repositories/local_library/tag_reader.dart';
-import 'package:crossonic/data/repositories/local_library/uuid_v4.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
 
 /// The cover id the scanner assigns to a directory's standalone folder image.
 /// Deterministic, so every track of the directory shares one cache entry and a
@@ -62,10 +61,6 @@ class LocalLibraryScanner {
   final LocalTreeSource _source;
   final LocalCoverStore? _coverStore;
   final TagReader _tagReader;
-
-  /// The tag-reading isolate, null in tests and on web: the scan then reads
-  /// inline exactly as before. Created and disposed per scan by
-  /// [LocalLibrarySource], never shared across passes.
   final ScanWorker? worker;
 
   /// Folder-image entries indexed by directory and lowercased basename, built
@@ -79,10 +74,6 @@ class LocalLibraryScanner {
   /// Cover ids whose bytes were already handed to the store during this scan.
   final _storedFolderCovers = <String>{};
 
-  /// Phase instrumentation of one scan pass. The scanner is created per
-  /// scan, so these accumulate within a single pass and are logged once at
-  /// debug level when [scan] finishes — evidence for where a slow scan
-  /// spends its time, not guesswork.
   final Stopwatch _tagsWatch = Stopwatch();
   final Stopwatch _coversWatch = Stopwatch();
   final Stopwatch _dbWatch = Stopwatch();
@@ -95,17 +86,7 @@ class LocalLibraryScanner {
     this._coverStore,
     this._tagReader = const AudioMetadataTagReader(),
     this.worker,
-    this.folderKey,
   });
-
-  /// The library folder's key (path or SAF grant URI), recorded as this
-  /// folder's server provenance when a scan backfills a row the sync
-  /// downloaded. Null in tests and while no folder is set.
-  final String? folderKey;
-
-  /// Whether this scan already recorded the folder's provenance: one upsert
-  /// per scan, not one per backfilled row.
-  bool _provenanceRecorded = false;
 
   /// A cheap fingerprint of a listing (audio files and standalone folder cover
   /// images). A resume must tell "same files" from "something changed" without
@@ -113,61 +94,42 @@ class LocalLibraryScanner {
   static String fingerprintOf(
     Iterable<LocalTreeEntry> entries, {
     Iterable<LocalTreeEntry> folderImages = const [],
-  }) {
-    String digest(Iterable<LocalTreeEntry> items) {
-      final parts = <String>[
-        for (final entry in items)
-          "${entry.relativePath}\u0000"
-              "${entry.lastModified.millisecondsSinceEpoch}\u0000"
-              "${entry.size}",
-      ]..sort();
-      return sha256.convert(utf8.encode(parts.join("\n"))).toString();
-    }
+  }) => _fingerprintFromRecords(
+    _toFingerprintRecords(entries),
+    _toFingerprintRecords(folderImages),
+  );
 
-    return "${digest(entries)}:${digest(folderImages)}";
-  }
-
-  /// Listings above this size get their fingerprint computed off the UI
-  /// isolate; smaller ones stay inline (the spawn would cost more than the
-  /// digest).
   static const int _fingerprintIsolateThreshold = 500;
 
-  /// [fingerprintOf] for a large listing, computed inside [Isolate.run]:
-  /// only the (relativePath, mtimeMs, size) records the digest reads cross
-  /// the port. The digest is byte-identical to the inline one, so a
-  /// fingerprint computed under either path compares equal — the threshold
-  /// may move between two scans of the same folder.
+  /// [fingerprintOf] for large listings, computed off the UI isolate via
+  /// [Isolate.run]. Byte-identical to [fingerprintOf].
   static Future<String> fingerprintOfIsolate(
     List<LocalTreeEntry> entries, {
     List<LocalTreeEntry> folderImages = const [],
   }) {
     if (kIsWeb ||
-        entries.length + folderImages.length <=
-            _fingerprintIsolateThreshold) {
+        entries.length + folderImages.length <= _fingerprintIsolateThreshold) {
       return Future.value(
         fingerprintOf(entries, folderImages: folderImages),
       );
     }
-    final audioRecords = [
-      for (final entry in entries)
-        (
-          entry.relativePath,
-          entry.lastModified.millisecondsSinceEpoch,
-          entry.size,
-        ),
-    ];
-    final imageRecords = [
-      for (final entry in folderImages)
-        (
-          entry.relativePath,
-          entry.lastModified.millisecondsSinceEpoch,
-          entry.size,
-        ),
-    ];
+    final audioRecords = _toFingerprintRecords(entries);
+    final imageRecords = _toFingerprintRecords(folderImages);
     return Isolate.run(
       () => _fingerprintFromRecords(audioRecords, imageRecords),
     );
   }
+
+  static List<(String, int, int)> _toFingerprintRecords(
+    Iterable<LocalTreeEntry> items,
+  ) => [
+    for (final entry in items)
+      (
+        entry.relativePath,
+        entry.lastModified.millisecondsSinceEpoch,
+        entry.size,
+      ),
+  ];
 
   static String _fingerprintFromRecords(
     List<(String, int, int)> audioRecords,
@@ -201,17 +163,6 @@ class LocalLibraryScanner {
       return;
     }
     final rawSongId = scopeRawId(serverSongId);
-    // A row the sync downloaded names the server this folder belongs to:
-    // record the binding once per scan so a re-sync matches the files that
-    // are already here instead of downloading them again.
-    final key = folderKey;
-    if (!_provenanceRecorded && key != null && key.isNotEmpty) {
-      _provenanceRecorded = true;
-      await FolderProvenanceRepository(database: _database).record(
-        key,
-        serverConfigId,
-      );
-    }
     if (await links.localUuidForServerSong(serverConfigId, rawSongId) ==
         row.uuid) {
       return;
@@ -299,105 +250,21 @@ class LocalLibraryScanner {
   }
 
   /// Hands [cover]'s bytes to the store once per scan. Returns whether a put
-  /// actually happened: false for a duplicate (an earlier track of the
-  /// directory already stored them — the bytes are in the store), for a
-  /// missing store, and for a failed one. A store failure must never abort
-  /// the scan: the row simply stays without a cover id and the read-time
-  /// fallback can still re-derive the art from the files.
+  /// actually happened.
   Future<bool> _storeFolderCover(
     ({String coverId, List<int> bytes}) cover,
   ) async {
+    if (!_storedFolderCovers.add(cover.coverId)) return false;
     final store = _coverStore;
     if (store == null) return false;
-    if (!_storedFolderCovers.add(cover.coverId)) return false;
     _coversWatch.start();
     _coverBytes += cover.bytes.length;
     try {
       await store.putCover(cover.coverId, cover.bytes);
       return true;
-    } catch (e, st) {
-      // the id is not marked as stored, so a later scan retries the put
-      _storedFolderCovers.remove(cover.coverId);
-      Log.debug(
-        "local library scan: could not store folder cover ${cover.coverId}",
-        e: e,
-        st: st,
-      );
-      return false;
     } finally {
       _coversWatch.stop();
     }
-  }
-
-  /// Re-reads the art behind [row] when its cached bytes are gone. A cover
-  /// row outlives its cache file (Android clears the cache directory on
-  /// storage pressure) and a local cover has no server to ask, so the only
-  /// recovery is the source itself: the art the row was originally given —
-  /// the album directory's folder image, or the track's embedded art — and
-  /// the other one only as a fallback. Returns the row update, or null when
-  /// no art can be recovered.
-  Future<
-    ({String uuid, bool hasCover, String? coverId, DateTime scannedAt})?
-  >
-  _repairLocalCover(
-    db.LocalSongsTableData row,
-    LocalTreeEntry entry,
-    DateTime now,
-  ) async {
-    final store = _coverStore;
-    if (store == null) return null;
-    if (await store.hasReadyCover(row.coverId ?? row.uuid)) return null;
-    final dir = p.posix.dirname(entry.relativePath);
-
-    Future<({String uuid, bool hasCover, String? coverId, DateTime scannedAt})?>
-    fromFolderArt() async {
-      final cover = await _folderCover(dir);
-      if (cover == null || !await _storeFolderCover(cover)) return null;
-      return (
-        uuid: row.uuid,
-        hasCover: true,
-        coverId: cover.coverId,
-        scannedAt: now,
-      );
-    }
-
-    Future<({String uuid, bool hasCover, String? coverId, DateTime scannedAt})?>
-    fromEmbeddedArt() async {
-      File? file;
-      try {
-        file = await _source.materialize(entry);
-        final tags = _tagReader.read(file);
-        final bytes = tags.cover;
-        if (bytes == null || bytes.isEmpty) return null;
-        await store.putCover(row.uuid, bytes);
-        return (
-          uuid: row.uuid,
-          hasCover: true,
-          coverId: row.uuid,
-          scannedAt: now,
-        );
-      } catch (e, st) {
-        Log.debug(
-          "local library scan: could not repair cover for ${entry.relativePath}",
-          e: e,
-          st: st,
-        );
-        return null;
-      } finally {
-        if (file != null && entry.isTemporary) {
-          try {
-            if (await file.exists()) await file.delete();
-          } catch (_) {}
-        }
-      }
-    }
-
-    // Folder art needs no tag read, so it goes first when the row was given
-    // the directory's art; an embedded-art row keeps its own bytes.
-    if (row.coverId == folderCoverIdFor(dir)) {
-      return await fromFolderArt() ?? await fromEmbeddedArt();
-    }
-    return await fromEmbeddedArt() ?? await fromFolderArt();
   }
 
   Future<List<LocalTreeEntry>> _safeListFolderImages() async {
@@ -422,13 +289,24 @@ class LocalLibraryScanner {
         listingStartedAt ?? (entries == null ? DateTime.now() : null);
     // a resume fingerprints the same listing the scan would walk, so a
     // changed folder costs one walk instead of two
-    final listing = entries ?? await _source.list();
+    final List<LocalTreeEntry> listing;
+    final List<LocalTreeEntry> images;
+    if (entries != null && folderImages != null) {
+      listing = entries;
+      images = folderImages;
+    } else if (entries == null && folderImages == null) {
+      final all = await _source.listAll();
+      listing = all.audio;
+      images = all.folderImages;
+    } else {
+      listing = entries ?? await _source.list();
+      images = folderImages ?? await _safeListFolderImages();
+    }
     Log.debug("local library scan: ${listing.length} audio files found");
 
     _imagesByDirectory.clear();
     _folderCovers.clear();
     _storedFolderCovers.clear();
-    final images = folderImages ?? await _safeListFolderImages();
     for (final image in images) {
       final directory = p.posix.dirname(image.relativePath);
       _imagesByDirectory.putIfAbsent(
@@ -458,10 +336,6 @@ class LocalLibraryScanner {
     final phaseWatch = Stopwatch()..start();
     var filesSinceYield = 0;
 
-    /// Yields to the event loop every [_dbBatchSize] files: the pass is
-    /// IO-bound and the scan worker provides the parallelism, the yield only
-    /// keeps the UI event loop breathing between batches (also when a stretch
-    /// indexes nothing and no flush is due).
     Future<void> yieldPass() async {
       if (++filesSinceYield < _dbBatchSize) return;
       filesSinceYield = 0;
@@ -530,63 +404,14 @@ class LocalLibraryScanner {
           pendingBackfills.add(existing);
         }
         if (existing.state == 'indexed') {
-          final dir = p.posix.dirname(entry.relativePath);
-          final expectedFolderId = folderCoverIdFor(dir);
-          final bestImage = _bestFolderImage(dir);
-          if (!existing.hasCover && _coverStore != null && bestImage != null) {
-            final cover = await _folderCover(dir);
-            if (cover != null) {
-              if (await _storeFolderCover(cover)) coversExtracted++;
-              pendingCoverUpdates.add((
-                uuid: existing.uuid,
-                hasCover: true,
-                coverId: cover.coverId,
-                scannedAt: now,
-              ));
-            }
-          } else if (existing.hasCover &&
-              existing.coverId == expectedFolderId) {
-            if (bestImage == null) {
-              pendingCoverUpdates.add((
-                uuid: existing.uuid,
-                hasCover: false,
-                coverId: null,
-                scannedAt: now,
-              ));
-            } else if (_coverStore != null &&
-                bestImage.lastModified.isAfter(existing.scannedAt)) {
-              final cover = await _folderCover(dir);
-              if (cover != null) {
-                if (await _storeFolderCover(cover)) coversExtracted++;
-                pendingCoverUpdates.add((
-                  uuid: existing.uuid,
-                  hasCover: true,
-                  coverId: cover.coverId,
-                  scannedAt: now,
-                ));
-              } else {
-                pendingCoverUpdates.add((
-                  uuid: existing.uuid,
-                  hasCover: false,
-                  coverId: null,
-                  scannedAt: now,
-                ));
-              }
-            }
-          }
-        }
-        // A local cover whose cache file was evicted (the OS clears an app's
-        // cache directory; the rows survive) has no bytes any more, and a
-        // local cover has no server to re-fetch from — that album would show
-        // a placeholder forever. Re-extract it here, while the listing is
-        // already in hand; folder art first, embedded art only if needed.
-        if (existing.state == 'indexed' &&
-            existing.hasCover &&
-            _coverStore != null) {
-          final repaired = await _repairLocalCover(existing, entry, now);
-          if (repaired != null) {
-            pendingCoverUpdates.add(repaired);
-            coversExtracted++;
+          final coverResult = await _reconcileSkippedFolderCover(
+            existing,
+            entry.relativePath,
+            now,
+          );
+          if (coverResult != null) {
+            if (coverResult.extracted) coversExtracted++;
+            pendingCoverUpdates.add(coverResult.update);
           }
         }
         skipped++;
@@ -598,22 +423,16 @@ class LocalLibraryScanner {
         continue;
       }
 
-      final uuid = existing?.uuid ?? uuidV4();
+      final uuid = existing?.uuid ?? const Uuid().v4();
       File? file;
       try {
         file = await _source.materialize(entry);
         final tags = await _readTags(file);
         final embeddedCover = tags.cover;
-        // hasCover/coverId record that the track has art. Embedded art names
-        // the carrying file even without a store (the read-time fallback
-        // re-reads the file's picture); folder art is claimed only when its
-        // bytes reached the store (see below).
         var hasCover = embeddedCover != null;
         String? coverId = hasCover ? uuid : null;
         if (embeddedCover != null) {
           if (_coverStore != null) {
-            // a cover-store failure must not abort the row into unreadable:
-            // the file is indexed, the art is simply not cached this pass
             _coversWatch.start();
             _coverBytes += embeddedCover.length;
             try {
@@ -635,15 +454,8 @@ class LocalLibraryScanner {
           );
           if (folder != null) {
             if (await _storeFolderCover(folder)) coversExtracted++;
-            // the cover id is claimed only when the bytes are in the store:
-            // a fresh put this scan, or an earlier track of the directory
-            // that already stored them. A failed store leaves the row
-            // without art (the read-time fallback can still re-derive the
-            // folder image, but the scan does not claim it).
-            if (_storedFolderCovers.contains(folder.coverId)) {
-              hasCover = true;
-              coverId = folder.coverId;
-            }
+            hasCover = true;
+            coverId = folder.coverId;
           }
         }
         // rekeying happens for the affected row only; a metadata change
@@ -729,7 +541,13 @@ class LocalLibraryScanner {
         if (entry.isTemporary && file != null) {
           try {
             if (await file.exists()) await file.delete();
-          } catch (_) {}
+          } catch (e, st) {
+            Log.debug(
+              'local library scan: failed to delete temp file ${file.path}',
+              e: e,
+              st: st,
+            );
+          }
         }
       }
 
@@ -788,14 +606,78 @@ class LocalLibraryScanner {
     return report;
   }
 
-  /// Reads the tags of a materialized [file]: through the scan worker when
-  /// one is attached (the parse and the embedded-art decode then run off the
-  /// UI isolate), inline otherwise. A worker hiccup (timeout, restart,
-  /// fallback) answers null and the file is read inline, so a pass never
-  /// stalls on the worker; a parse error inside the worker is the file's own
-  /// and propagates like an inline one. The worker always reads with the
-  /// default [AudioMetadataTagReader]; an injected test reader implies no
-  /// worker.
+  Future<
+    ({
+      ({String uuid, bool hasCover, String? coverId, DateTime scannedAt})
+      update,
+      bool extracted,
+    })?
+  >
+  _reconcileSkippedFolderCover(
+    db.LocalSongsTableData existing,
+    String relativePath,
+    DateTime now,
+  ) async {
+    final dir = p.posix.dirname(relativePath);
+    final expectedFolderId = folderCoverIdFor(dir);
+    final bestImage = _bestFolderImage(dir);
+
+    if (!existing.hasCover) {
+      if (_coverStore == null || bestImage == null) return null;
+      final cover = await _folderCover(dir);
+      if (cover == null) return null;
+      final extracted = await _storeFolderCover(cover);
+      return (
+        update: (
+          uuid: existing.uuid,
+          hasCover: true,
+          coverId: cover.coverId,
+          scannedAt: now,
+        ),
+        extracted: extracted,
+      );
+    }
+
+    if (existing.coverId != expectedFolderId) return null;
+    if (bestImage == null) {
+      return (
+        update: (
+          uuid: existing.uuid,
+          hasCover: false,
+          coverId: null,
+          scannedAt: now,
+        ),
+        extracted: false,
+      );
+    }
+    if (_coverStore == null ||
+        !bestImage.lastModified.isAfter(existing.scannedAt)) {
+      return null;
+    }
+    final cover = await _folderCover(dir);
+    if (cover == null) {
+      return (
+        update: (
+          uuid: existing.uuid,
+          hasCover: false,
+          coverId: null,
+          scannedAt: now,
+        ),
+        extracted: false,
+      );
+    }
+    final extracted = await _storeFolderCover(cover);
+    return (
+      update: (
+        uuid: existing.uuid,
+        hasCover: true,
+        coverId: cover.coverId,
+        scannedAt: now,
+      ),
+      extracted: extracted,
+    );
+  }
+
   Future<LocalTags> _readTags(File file) async {
     _tagsWatch.start();
     _tagFiles++;

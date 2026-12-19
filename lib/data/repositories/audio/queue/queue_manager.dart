@@ -63,37 +63,36 @@ class QueueManager extends ChangeNotifier {
     required this._keyValue,
   });
 
+  Future<QueueTableData> _loadQueueOrDefault(String queueId) async {
+    final existing = await _db.managers.queueTable
+        .filter((f) => f.id(queueId))
+        .getSingleOrNull();
+    if (existing != null) return existing;
+    Log.warn(
+      "queue '$queueId' is missing, falling back to the default queue",
+    );
+    if (queueId != _defaultQueueId) {
+      await _keyValue.remove(_currentQueueIdKey);
+    }
+    await _db.managers.queueTable.create(
+      (o) => o(id: _defaultQueueId, name: "Default"),
+      mode: InsertMode.insertOrIgnore,
+    );
+    return _db.managers.queueTable
+        .filter((f) => f.id(_defaultQueueId))
+        .getSingle();
+  }
+
   Future<void> init() async {
     await _db.managers.queueTable.create(
       (o) => o(id: _defaultQueueId, name: "Default"),
       mode: InsertMode.insertOrIgnore,
     );
 
-    _currentQueueId =
+    final storedQueueId =
         await _keyValue.loadString(_currentQueueIdKey) ?? _defaultQueueId;
-
-    var queue = await _db.managers.queueTable
-        .filter((f) => f.id(_currentQueueId))
-        .getSingleOrNull();
-    if (queue == null) {
-      // stale pointer: the saved queue is gone (deleted, or the database
-      // was cleared underneath us). Fall back to the default queue instead
-      // of throwing inside the startup chain — that used to end in a
-      // black screen because no first frame was ever built.
-      Log.warn(
-        "current queue '$_currentQueueId' is missing, falling back to the "
-        "default queue",
-      );
-      await _keyValue.remove(_currentQueueIdKey);
-      _currentQueueId = _defaultQueueId;
-      await _db.managers.queueTable.create(
-        (o) => o(id: _defaultQueueId, name: "Default"),
-        mode: InsertMode.insertOrIgnore,
-      );
-      queue = await _db.managers.queueTable
-          .filter((f) => f.id(_currentQueueId))
-          .getSingle();
-    }
+    final queue = await _loadQueueOrDefault(storedQueueId);
+    _currentQueueId = queue.id;
 
     _regularLength = await _db.managers.queueSongTable
         .filter((f) => f.queueId.id(_currentQueueId))
@@ -109,9 +108,6 @@ class QueueManager extends ChangeNotifier {
           .filter((f) => f.id(currentSongId))
           .getSingleOrNull();
       if (currentSong == null) {
-        // stale pointer: the song row was deleted (server removal, folder
-        // rescan, scoped-id change). Clear it and continue with no current
-        // song instead of throwing at startup.
         Log.warn(
           "current song '$currentSongId' is missing, clearing the pointer",
         );
@@ -126,41 +122,19 @@ class QueueManager extends ChangeNotifier {
   Future<Queue> createNewQueue(String name) async {
     final id = const Uuid().v4();
 
-    bool? loop;
-    int? currentIndex;
-    var currentQueue = _currentQueueId;
-    var current = await _db.managers.queueTable
-        .filter((f) => f.id(currentQueue))
-        .getSingleOrNull();
-    if (current == null) {
-      // the queue this one would be copied from is gone; fall back to the
-      // default queue (recreated if the database was cleared) instead of
-      // throwing
-      Log.warn(
-        "current queue '$currentQueue' is missing while creating a new "
-        "queue, falling back to the default queue",
-      );
-      await _keyValue.remove(_currentQueueIdKey);
-      _currentQueueId = _defaultQueueId;
-      currentQueue = _defaultQueueId;
-      await _db.managers.queueTable.create(
-        (o) => o(id: _defaultQueueId, name: "Default"),
-        mode: InsertMode.insertOrIgnore,
-      );
-      current = await _db.managers.queueTable
-          .filter((f) => f.id(currentQueue))
-          .getSingle();
-    }
-    loop = current.loop;
-    currentIndex = current.currentIndex;
+    final current = await _loadQueueOrDefault(_currentQueueId);
+    _currentQueueId = current.id;
+    final currentQueue = current.id;
+    final loop = current.loop;
+    final currentIndex = current.currentIndex;
 
     await _db.transaction(() async {
       await _db.managers.queueTable.create(
         (o) => o(
           id: id,
           name: name,
-          loop: Value.absentIfNull(loop),
-          currentIndex: Value.absentIfNull(currentIndex),
+          loop: Value(loop),
+          currentIndex: Value(currentIndex),
         ),
       );
       final idVariable = Variable(id);
@@ -192,7 +166,7 @@ class QueueManager extends ChangeNotifier {
       id: id,
       name: name,
       songCount: songCount,
-      currentIndex: currentIndex ?? -1,
+      currentIndex: currentIndex,
       isDefault: false,
     );
   }
@@ -202,31 +176,9 @@ class QueueManager extends ChangeNotifier {
     bool notify = true,
     bool updateCurrent = true,
   }) async {
-    var queue =
-        await _db.managers.queueTable
-            .filter((f) => f.id(queueId))
-            .getSingleOrNull();
-    if (queue == null) {
-      // the queue row is gone (deleted, or the database was cleared):
-      // fall back to the default queue instead of throwing, so a stale
-      // queue id can never strand the player
-      Log.warn(
-        "queue '$queueId' is missing, falling back to the default queue",
-      );
-      if (queueId != _defaultQueueId) {
-        await _keyValue.remove(_currentQueueIdKey);
-      }
-      queueId = _defaultQueueId;
-      await _db.managers.queueTable.create(
-        (o) => o(id: _defaultQueueId, name: "Default"),
-        mode: InsertMode.insertOrIgnore,
-      );
-      queue = await _db.managers.queueTable
-          .filter((f) => f.id(queueId))
-          .getSingle();
-    }
+    final queue = await _loadQueueOrDefault(queueId);
     final queueLength = await _db.managers.queueSongTable
-        .filter((f) => f.queueId.id(queueId))
+        .filter((f) => f.queueId.id(queue.id))
         .count();
     final currentSong = await _getSongAt(queue.currentIndex, queueId: queue.id);
     _currentQueueId = queue.id;

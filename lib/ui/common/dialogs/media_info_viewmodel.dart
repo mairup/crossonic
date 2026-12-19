@@ -7,6 +7,8 @@
  */
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
+import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/fetch_status.dart';
 import 'package:crossonic/utils/format.dart';
@@ -70,10 +72,12 @@ class MediaInfoDialogViewModel extends ChangeNotifier {
     _status = FetchStatus.loading;
     notifyListeners();
 
-    final result = await _subsonic.getSong(_auth.con, id);
+    final (con, rawId) = _target(id);
+    final result = await _subsonic.getSong(con, rawId);
     switch (result) {
       case Err():
         _status = FetchStatus.failure;
+        notifyListeners();
         return;
       case Ok():
     }
@@ -166,10 +170,12 @@ class MediaInfoDialogViewModel extends ChangeNotifier {
     _status = FetchStatus.loading;
     notifyListeners();
 
-    final result = await _subsonic.getAlbum(_auth.con, id);
+    final (con, rawId) = _target(id);
+    final result = await _subsonic.getAlbum(con, rawId);
     switch (result) {
       case Err():
         _status = FetchStatus.failure;
+        notifyListeners();
         return;
       case Ok():
     }
@@ -261,10 +267,12 @@ class MediaInfoDialogViewModel extends ChangeNotifier {
     _status = FetchStatus.loading;
     notifyListeners();
 
-    final result = await _subsonic.getArtist(_auth.con, id);
+    final (con, rawId) = _target(id);
+    final result = await _subsonic.getArtist(con, rawId);
     switch (result) {
       case Err():
         _status = FetchStatus.failure;
+        notifyListeners();
         return;
       case Ok():
     }
@@ -300,10 +308,12 @@ class MediaInfoDialogViewModel extends ChangeNotifier {
     _status = FetchStatus.loading;
     notifyListeners();
 
-    final result = await _subsonic.getPlaylist(_auth.con, id);
+    final (con, rawId) = _target(id);
+    final result = await _subsonic.getPlaylist(con, rawId);
     switch (result) {
       case Err():
         _status = FetchStatus.failure;
+        notifyListeners();
         return;
       case Ok():
     }
@@ -323,6 +333,16 @@ class MediaInfoDialogViewModel extends ChangeNotifier {
 
     _status = FetchStatus.success;
     notifyListeners();
+  }
+
+  /// Ids are namespaced with their owning server (`local:<uuid>` for the
+  /// personal library), so the call goes to that server with the raw id.
+  (Connection, String) _target(String id) {
+    final serverId = scopeServerId(id);
+    return (
+      serverId == null ? _auth.con : _auth.connectionFor(serverId),
+      scopeRawId(id),
+    );
   }
 
   Uri? _mbidToUrlIfCrossonic(String mbid, String type) {

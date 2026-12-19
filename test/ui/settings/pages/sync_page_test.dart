@@ -12,7 +12,6 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
-import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -20,11 +19,9 @@ import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/ui/settings/pages/sync_page.dart';
-import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
@@ -43,26 +40,8 @@ class MockFavoritesRepository extends Mock implements FavoritesRepository {}
 
 class MockSongDownloader extends Mock implements SongDownloader {}
 
-class FakeSyncFolderSafClient extends Fake implements SyncFolderSafClient {
-  final Set<String> validTrees = {};
-
-  @override
-  Future<Result<void>> validateTreeUri(String treeUri) async {
-    if (validTrees.contains(treeUri)) {
-      return const Result.ok(null);
-    }
-    return const Result.error(AppException('Cannot access folder'));
-  }
-
-  @override
-  Future<Map<String, String>> listChildren(String treeUri) async => const {};
-
-  @override
-  Future<List<SafTreeEntry>> listTree(String treeUri) async => const [];
-}
-
-/// The acceptance surface: the favorites sync toggle, quality segments, folder
-/// picker, and top-right reset action in the Local Synchronization page.
+/// The acceptance surface: the favorites sync toggle, quality segments, and
+/// top-right reset action in the Local Synchronization page.
 void main() {
   late db.Database database;
   late KeyValueRepository keyValue;
@@ -96,9 +75,6 @@ void main() {
         supportsPost: false,
       ),
     );
-    // the sync server picker reads the registry; these tests do not exercise
-    // it, so an empty one keeps the dropdown on "None — files stay custom"
-    when(() => auth.servers).thenReturn([]);
     when(
       () => subsonic.generateQuery(
         any(),
@@ -388,12 +364,10 @@ void main() {
     when(() => browser.localSyncSupported).thenReturn(false);
     when(() => browser.syncQuality).thenReturn(SyncQuality.compressed);
     when(() => browser.downloadFavorites).thenReturn(false);
-    when(() => browser.syncFolderDisplay).thenReturn('Default');
     when(() => browser.hasCustomSettings).thenReturn(false);
     when(
       () => browser.syncProgress(),
     ).thenAnswer((_) async => const SyncProgress());
-    when(() => browser.linkedServerName()).thenAnswer((_) async => null);
 
     await pumpPage(tester, browser);
 
@@ -407,23 +381,20 @@ void main() {
     );
   });
 
-  group('sync folder and reset', () {
+  group('reset', () {
     late Directory temp;
     late String appDir;
 
     setUp(() async {
-      temp = await Directory.systemTemp.createTemp('sync-folder-page');
-      appDir = path.join(temp.path, 'app-support', 'downloaded_songs');
+      temp = await Directory.systemTemp.createTemp('sync-reset-page');
+      appDir = path.join(temp.path, 'app-support', '.sync');
     });
 
     tearDown(() async {
       await temp.delete(recursive: true);
     });
 
-    SongDownloader makeFolderDownloader({
-      SyncFolderSafClient? saf,
-      Future<String?> Function({String? initialSafUri})? pickDirectory,
-    }) => SongDownloader(
+    SongDownloader makeDownloader() => SongDownloader(
       db: database,
       auth: auth,
       subsonic: subsonic,
@@ -431,153 +402,60 @@ void main() {
       keyValue: keyValue,
       favorites: MockFavoritesRepository(),
       defaultDir: () async => appDir,
-      cancelGroup: () async {},
       syncPass: () {},
-      saf: saf,
-      pickDirectory: pickDirectory,
     );
 
     testWidgets(
-        'shows read-only Default label and Choose button without text fields',
-        (tester) async {
-      final source = makeFolderDownloader();
-      await source.resolveSyncFolder();
-      await pumpPage(tester, source);
-
-      expect(find.text('Sync folder'), findsOneWidget);
-      expect(find.text('Default'), findsOneWidget);
-      expect(find.text('Choose'), findsOneWidget);
-      expect(find.byType(TextField), findsNothing);
-      expect(find.byType(TextFormField), findsNothing);
-      expect(find.text('Apply'), findsNothing);
-      expect(find.text('Use default location'), findsNothing);
-      expect(
-        find.textContaining('Changing this moves the songs'),
-        findsNothing,
-      );
-    });
-
-    testWidgets('tapping Choose opens picker, updates folder, and handles cancel',
-        (tester) async {
-      final picked = path.join(temp.path, 'music-sync');
-      var pickCount = 0;
-      String? nextPick = picked;
-      final source = makeFolderDownloader(
-        pickDirectory: ({initialSafUri}) async {
-          pickCount++;
-          return nextPick;
-        },
-      );
-      await source.resolveSyncFolder();
-      await pumpPage(tester, source);
-
-      await tester.tap(find.text('Choose'));
-      await tester.pumpAndSettle();
-
-      expect(pickCount, 1);
-      expect(source.syncFolder, picked);
-      expect(find.text(picked), findsOneWidget);
-
-      nextPick = null;
-      await tester.tap(find.text('Choose'));
-      await tester.pumpAndSettle();
-
-      expect(pickCount, 2);
-      expect(source.syncFolder, picked);
-    });
-
-    testWidgets('tapping Choose reports picker errors', (tester) async {
-      final source = makeFolderDownloader(
-        pickDirectory: ({initialSafUri}) async =>
-            throw const AppException('Picker unavailable'),
-      );
-      await source.resolveSyncFolder();
-      await pumpPage(tester, source);
-
-      await tester.tap(find.text('Choose'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Picker unavailable'), findsOneWidget);
-      expect(source.syncFolderIsDefault, isTrue);
-    });
-
-    testWidgets('Android uses Choose button with no text input and formats SAF path',
-        (tester) async {
-      const safUri =
-          'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FCrossonic';
-      final saf = FakeSyncFolderSafClient()..validTrees.add(safUri);
-      final source = makeFolderDownloader(
-        saf: saf,
-        pickDirectory: ({initialSafUri}) async => safUri,
-      );
-      await source.resolveSyncFolder();
-
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      try {
+      'does not render a sync folder picker',
+      (tester) async {
+        final source = makeDownloader();
+        await source.reconcileSyncFolder(const []);
         await pumpPage(tester, source);
 
-        expect(find.text('Choose'), findsOneWidget);
-        expect(find.byType(TextField), findsNothing);
-
-        await tester.tap(find.text('Choose'));
-        await tester.pumpAndSettle();
-
-        expect(source.syncFolder, safUri);
-        expect(find.text('Internal storage/Music/Crossonic'), findsOneWidget);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
+        expect(find.text('Sync folder'), findsNothing);
+        expect(find.text('Choose'), findsNothing);
+      },
+    );
 
     testWidgets(
-        'top-right reset icon is disabled at defaults and resets after Yes confirmation',
-        (tester) async {
-      final customFolder = path.join(temp.path, 'custom-music');
-      final source = makeFolderDownloader(
-        pickDirectory: ({initialSafUri}) async => customFolder,
-      );
-      await source.resolveSyncFolder();
-      await pumpPage(tester, source);
+      'top-right reset icon is disabled at defaults and resets after Yes confirmation',
+      (tester) async {
+        final source = makeDownloader();
+        await source.reconcileSyncFolder(const []);
+        await pumpPage(tester, source);
 
-      IconButton resetButton() => tester.widget<IconButton>(
-        find.widgetWithIcon(IconButton, Icons.settings_backup_restore),
-      );
+        IconButton resetButton() => tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.settings_backup_restore),
+        );
 
-      expect(resetButton().onPressed, isNull);
+        expect(resetButton().onPressed, isNull);
 
-      await tester.tap(find.byType(SwitchListTile));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Original'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Choose'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byType(SwitchListTile));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Original'));
+        await tester.pumpAndSettle();
 
-      expect(resetButton().onPressed, isNotNull);
+        expect(resetButton().onPressed, isNotNull);
 
-      // Declining the dialog leaves settings customized
-      await tester.tap(find.byIcon(Icons.settings_backup_restore));
-      await tester.pumpAndSettle();
-      expect(find.text('Reset to defaults?'), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.settings_backup_restore));
+        await tester.pumpAndSettle();
+        expect(find.text('Reset to defaults?'), findsOneWidget);
 
-      await tester.tap(find.text('No'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('No'));
+        await tester.pumpAndSettle();
 
-      expect(source.downloadFavorites, isTrue);
-      expect(source.syncQuality, SyncQuality.best);
-      expect(source.syncFolder, customFolder);
+        expect(source.downloadFavorites, isTrue);
+        expect(source.syncQuality, SyncQuality.best);
 
-      // Confirming resets all 3 settings
-      await tester.tap(find.byIcon(Icons.settings_backup_restore));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Yes'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.settings_backup_restore));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Yes'));
+        await tester.pumpAndSettle();
 
-      expect(source.downloadFavorites, isFalse);
-      expect(source.syncQuality, SyncQuality.compressed);
-      expect(source.syncFolderIsDefault, isTrue);
-      expect(source.syncFolder, appDir);
-      expect(find.text('Default'), findsOneWidget);
-      expect(resetButton().onPressed, isNull);
-    });
+        expect(source.downloadFavorites, isFalse);
+        expect(source.syncQuality, SyncQuality.compressed);
+        expect(resetButton().onPressed, isNull);
+      },
+    );
   });
 }

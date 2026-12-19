@@ -284,51 +284,6 @@ void main() {
     );
   });
 
-  test(
-    'an unscoped local cover id is served without an HTTP round-trip',
-    () async {
-      // playlist covers and song rows carry the raw id: the local branch must
-      // answer them instead of asking a server that cannot know the id
-      final repo = startRepository(
-        hasServer: true,
-        covers: {'playlist-1': localCoverBytes},
-      );
-
-      final file = await repo.loadCoverFile('playlist-1', 256);
-
-      expect(await file.readAsBytes(), localCoverBytes);
-      verifyNever(
-        () => subsonic.getCoverUri(
-          any(),
-          size: any(named: 'size'),
-          constantSalt: any(named: 'constantSalt'),
-        ),
-      );
-    },
-  );
-
-  test(
-    'an unscoped id the local library does not own still goes to the server',
-    () async {
-      final repo = startRepository(hasServer: true);
-
-      // no localProvider bytes, no cache row and no local_songs row for this
-      // id: a legacy raw remote id, which the server path answers for (the
-      // mock throws loudly when reached)
-      await expectLater(
-        repo.loadCoverFile('remote-raw-id', 256),
-        throwsA(isA<UnsupportedError>()),
-      );
-      verify(
-        () => subsonic.getCoverUri(
-          'remote-raw-id',
-          size: any(named: 'size'),
-          constantSalt: any(named: 'constantSalt'),
-        ),
-      ).called(1);
-    },
-  );
-
   test('starting with no real server keeps the local cover cache', () async {
     await seedCover('local:cover3', 1024, localCoverBytes);
 

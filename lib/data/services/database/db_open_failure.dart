@@ -75,7 +75,10 @@ class DatabaseOpenFailure {
 
 final RegExp _downgradeVersion = RegExp(r'from versions (\d+)');
 final RegExp _probeVersion = RegExp(r'at schema version (\d+)');
-final RegExp _migrationFromVersion = RegExp(r'database migration (\d+)');
+final RegExp _migrationFromVersion = RegExp(
+  r'database migration (\d+)',
+  caseSensitive: false,
+);
 
 /// Classifies [error] from a database open attempt.
 ///
@@ -116,8 +119,7 @@ DatabaseOpenFailure classifyDatabaseOpenFailure(
 
   // SQLite engine strings for a file that is not (or no longer is) a usable
   // database: SQLITE_NOTADB and SQLITE_CORRUPT.
-  if (lower.contains('file is not a database') ||
-      lower.contains('database disk image is malformed') ||
+  if (lower.contains('database disk image is malformed') ||
       lower.contains('is not a database')) {
     return DatabaseOpenFailure(
       kind: DatabaseOpenFailureKind.corruptFile,
@@ -149,12 +151,9 @@ DatabaseOpenFailure classifyDatabaseOpenFailure(
   // and a wrapped downgrade or IO error is caught by the more specific
   // checks above.
   if (lower.contains('database migration') && lower.contains('failed')) {
-    final version = _migrationFromVersion.firstMatch(lower);
     return DatabaseOpenFailure(
       kind: DatabaseOpenFailureKind.migrationFailed,
-      schemaVersionOnDisk: version == null
-          ? null
-          : int.tryParse(version.group(1)!),
+      schemaVersionOnDisk: versionOf(_migrationFromVersion),
       cause: error,
       stackTrace: stackTrace,
     );
