@@ -16,6 +16,7 @@ import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/playlist/sync_store.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
@@ -959,6 +960,99 @@ void main() {
         await keyValue.loadBool(SongDownloader.syncOnMobileDataKey),
         isFalse,
       );
+    },
+  );
+
+  test(
+    'setFavoriteAlbumsDownload includes tracks from starred remote albums and excludes local albums',
+    () async {
+      final downloader = makeDownloader(syncPass: () {});
+      await database.managers.songTable.create(
+        (o) => o(
+          id: 'srv1:s1',
+          coverId: '',
+          title: 'Remote Album Track',
+          displayArtist: 'Artist',
+          albumId: const Value('srv1:al1'),
+          updated: DateTime.now(),
+        ),
+      );
+      await database.managers.songTable.create(
+        (o) => o(
+          id: 'local:ls1',
+          coverId: '',
+          title: 'Local Album Track',
+          displayArtist: 'Artist',
+          albumId: const Value('local:lal1'),
+          updated: DateTime.now(),
+        ),
+      );
+      await database.managers.favoritesTable.create(
+        (o) => o(
+          id: 'srv1:al1',
+          type: FavoriteType.album.name,
+          starred: DateTime.now(),
+        ),
+      );
+      await database.managers.favoritesTable.create(
+        (o) => o(
+          id: 'local:lal1',
+          type: FavoriteType.album.name,
+          starred: DateTime.now(),
+        ),
+      );
+      when(() => repo.getAlbums(AlbumsSortMode.starred, 500, 0)).thenAnswer(
+        (_) async => Result.ok([
+          Album(
+            id: 'srv1:al1',
+            coverId: '',
+            name: 'Starred Album',
+            displayArtist: 'Artist',
+            artists: const [],
+            discTitles: const {},
+            releaseType: ReleaseType.album,
+            songCount: 1,
+            releaseDate: null,
+            originalDate: null,
+            version: null,
+            musicBrainzId: null,
+            songs: null,
+          ),
+        ]),
+      );
+      when(() => repo.getAlbum('srv1:al1')).thenAnswer(
+        (_) async => Result.ok(
+          Album(
+            id: 'srv1:al1',
+            coverId: '',
+            name: 'Starred Album',
+            displayArtist: 'Artist',
+            artists: const [],
+            discTitles: const {},
+            releaseType: ReleaseType.album,
+            songCount: 1,
+            releaseDate: null,
+            originalDate: null,
+            version: null,
+            musicBrainzId: null,
+            songs: const [],
+          ),
+        ),
+      );
+
+      expect(await downloader.offlineSongIds(), isEmpty);
+
+      final onRes = await downloader.setFavoriteAlbumsDownload(true);
+      expect(onRes, isA<Ok>());
+      expect(downloader.downloadFavoriteAlbums, isTrue);
+      expect(downloader.hasCustomSettings, isTrue);
+      expect(await downloader.offlineSongIds(), {'srv1:s1'});
+      verify(() => repo.getAlbum('srv1:al1')).called(1);
+
+      final offRes = await downloader.setFavoriteAlbumsDownload(false);
+      expect(offRes, isA<Ok>());
+      expect(downloader.downloadFavoriteAlbums, isFalse);
+      expect(await downloader.offlineSongIds(), isEmpty);
     },
   );
 }

@@ -81,6 +81,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// Key the "keep every favorite song offline" setting is stored under.
   static const favoritesDownloadKey = "favorites.download";
 
+  /// Key the "keep every favorite album offline" setting is stored under.
+  static const favoriteAlbumsDownloadKey = "favorites.albums.download";
+
   /// Key the offline-library storage quality is stored under.
   static const syncQualityKey = "sync.quality";
 
@@ -140,6 +143,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   String? _dir;
   SyncQuality _syncQuality = defaultSyncQuality;
   bool _downloadFavorites = false;
+  bool _downloadFavoriteAlbums = false;
   bool _syncOnMobileData = false;
   bool _disposed = false;
   Timer? _updateDebounce;
@@ -194,12 +198,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
   bool get downloadFavorites => _downloadFavorites;
 
+  bool get downloadFavoriteAlbums => _downloadFavoriteAlbums;
+
   /// Whether background sync may run over metered / mobile connections.
   bool get syncOnMobileData => _syncOnMobileData;
 
   /// Whether any sync setting differs from its default.
   bool get hasCustomSettings =>
       _downloadFavorites ||
+      _downloadFavoriteAlbums ||
       _syncQuality != defaultSyncQuality ||
       _syncOnMobileData;
 
@@ -212,6 +219,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     Log.debug("initializing song downloader...");
     _downloadFavorites =
         await _keyValue.loadBool(favoritesDownloadKey) ?? false;
+    _downloadFavoriteAlbums =
+        await _keyValue.loadBool(favoriteAlbumsDownloadKey) ?? false;
     _syncQuality = syncQualityFromStored(
       await _keyValue.loadString(syncQualityKey),
     );
@@ -554,12 +563,14 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     if (kIsWeb) return const Result.ok(null);
     try {
       await _keyValue.store(favoritesDownloadKey, false);
+      await _keyValue.store(favoriteAlbumsDownloadKey, false);
       await _keyValue.store(syncQualityKey, defaultSyncQuality.name);
       await _keyValue.store(syncOnMobileDataKey, false);
     } on Exception catch (e) {
       return Result.error(e);
     }
     _downloadFavorites = false;
+    _downloadFavoriteAlbums = false;
     _syncQuality = defaultSyncQuality;
     _syncOnMobileData = false;
     notifyListeners();
@@ -568,7 +579,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   }
 
   void _onFavoritesChanged() {
-    if (_downloadFavorites) update();
+    if (_downloadFavorites || _downloadFavoriteAlbums) update();
   }
 
   Future<Result<void>> setFavoritesDownload(bool download) async {
@@ -588,6 +599,38 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       return Result.error(e);
     }
     _downloadFavorites = download;
+    notifyListeners();
+    _syncPass();
+    return const Result.ok(null);
+  }
+
+  Future<Result<void>> setFavoriteAlbumsDownload(bool download) async {
+    if (kIsWeb) return const Result.ok(null);
+    if (_downloadFavoriteAlbums == download) return const Result.ok(null);
+    if (download) {
+      final albumsResult = await _subsonicRepo.getAlbums(
+        AlbumsSortMode.starred,
+        500,
+        0,
+      );
+      switch (albumsResult) {
+        case Err():
+          return Result.error(albumsResult.error);
+        case Ok(:final value):
+          for (final album in value) {
+            if (scopeServerId(album.id) == AuthRepository.localServerId) {
+              continue;
+            }
+            await _subsonicRepo.getAlbum(album.id);
+          }
+      }
+    }
+    try {
+      await _keyValue.store(favoriteAlbumsDownloadKey, download);
+    } on Exception catch (e) {
+      return Result.error(e);
+    }
+    _downloadFavoriteAlbums = download;
     notifyListeners();
     _syncPass();
     return const Result.ok(null);
@@ -647,11 +690,23 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     final albumIds = _syncedCollections
         .where((c) => c.$1 == SyncCollectionType.album)
         .map((c) => c.$2)
-        .toList();
+        .toSet();
+    if (_downloadFavoriteAlbums) {
+      albumIds.addAll(
+        (await (_db.selectOnly(_db.favoritesTable)
+                  ..addColumns([_db.favoritesTable.id])
+                  ..where(
+                    _db.favoritesTable.type.equals(FavoriteType.album.name),
+                  ))
+                .map((row) => row.read(_db.favoritesTable.id))
+                .get())
+            .nonNulls,
+      );
+    }
     if (albumIds.isNotEmpty) {
       songIds.addAll(
         (await _db.managers.songTable
-                .filter((f) => f.albumId.isIn(albumIds))
+                .filter((f) => f.albumId.isIn(albumIds.toList()))
                 .get())
             .map((r) => r.id),
       );

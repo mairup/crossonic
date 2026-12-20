@@ -13,6 +13,7 @@ import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
+import 'package:crossonic/data/repositories/subsonic/models/album.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
@@ -87,6 +88,9 @@ void main() {
     when(
       () => subsonicRepo.getStarredSongs(),
     ).thenAnswer((_) async => const Result.ok(<Song>[]));
+    when(
+      () => subsonicRepo.getAlbums(AlbumsSortMode.starred, 500, 0),
+    ).thenAnswer((_) async => const Result.ok(<Album>[]));
     downloader = SongDownloader(
       db: database,
       auth: auth,
@@ -143,11 +147,10 @@ void main() {
     );
   }
 
-  testWidgets('shows Original and Compressed quality segments', (tester) async {
+  testWidgets('shows Original and Compressed quality options', (tester) async {
     await pumpPage(tester, downloader);
 
     expect(find.text('Local Synchronization'), findsOneWidget);
-    expect(find.byType(SegmentedButton<SyncQuality>), findsOneWidget);
     expect(find.text('Original'), findsOneWidget);
     expect(find.text('Compressed'), findsOneWidget);
     expect(find.textContaining('transcoded by the server'), findsNothing);
@@ -156,15 +159,21 @@ void main() {
 
   testWidgets('selecting Original or Compressed stores the quality setting',
       (tester) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
     await pumpPage(tester, downloader);
     expect(downloader.syncQuality, SyncQuality.compressed);
 
+    await tester.ensureVisible(find.text('Original'));
     await tester.tap(find.text('Original'));
     await tester.pumpAndSettle();
 
     expect(downloader.syncQuality, SyncQuality.best);
     expect(await keyValue.loadString(SongDownloader.syncQualityKey), 'best');
 
+    await tester.ensureVisible(find.text('Compressed'));
     await tester.tap(find.text('Compressed'));
     await tester.pumpAndSettle();
 
@@ -181,10 +190,14 @@ void main() {
     await downloader.setSyncQuality(SyncQuality.best);
     await pumpPage(tester, downloader);
 
-    final segmented = tester.widget<SegmentedButton<SyncQuality>>(
-      find.byType(SegmentedButton<SyncQuality>),
+    final originalTile = tester.widget<ListTile>(
+      find.widgetWithText(ListTile, 'Original'),
     );
-    expect(segmented.selected, {SyncQuality.best});
+    final compressedTile = tester.widget<ListTile>(
+      find.widgetWithText(ListTile, 'Compressed'),
+    );
+    expect(originalTile.selected, isTrue);
+    expect(compressedTile.selected, isFalse);
   });
 
   testWidgets('offers the favorites sync as a concise toggle, off by default',
@@ -226,6 +239,39 @@ void main() {
           .value,
       isTrue,
     );
+  });
+
+  testWidgets('toggling Sync favorite albums stores and confirms before turning off', (
+    tester,
+  ) async {
+    await pumpPage(tester, downloader);
+    final albumTile = find.widgetWithText(
+      SwitchListTile,
+      'Sync favorite albums',
+    );
+    expect(tester.widget<SwitchListTile>(albumTile).value, isFalse);
+
+    await tester.tap(albumTile);
+    await tester.pumpAndSettle();
+
+    expect(downloader.downloadFavoriteAlbums, isTrue);
+    expect(
+      await keyValue.loadBool(SongDownloader.favoriteAlbumsDownloadKey),
+      isTrue,
+    );
+
+    await tester.tap(albumTile);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        "You won't be able to play your favorite albums offline anymore.",
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Yes'));
+    await tester.pumpAndSettle();
+
+    expect(downloader.downloadFavoriteAlbums, isFalse);
   });
 
   testWidgets('toggling Sync on mobile data stores the setting', (
@@ -402,6 +448,7 @@ void main() {
     when(() => browser.localSyncSupported).thenReturn(false);
     when(() => browser.syncQuality).thenReturn(SyncQuality.compressed);
     when(() => browser.downloadFavorites).thenReturn(false);
+    when(() => browser.downloadFavoriteAlbums).thenReturn(false);
     when(() => browser.syncOnMobileData).thenReturn(false);
     when(() => browser.hasCustomSettings).thenReturn(false);
     when(
@@ -474,9 +521,14 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.tap(
+          find.widgetWithText(SwitchListTile, 'Sync favorite albums'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
           find.widgetWithText(SwitchListTile, 'Sync on mobile data'),
         );
         await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Original'));
         await tester.tap(find.text('Original'));
         await tester.pumpAndSettle();
 
@@ -490,6 +542,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(source.downloadFavorites, isTrue);
+        expect(source.downloadFavoriteAlbums, isTrue);
         expect(source.syncOnMobileData, isTrue);
         expect(source.syncQuality, SyncQuality.best);
 
@@ -499,6 +552,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(source.downloadFavorites, isFalse);
+        expect(source.downloadFavoriteAlbums, isFalse);
         expect(source.syncOnMobileData, isFalse);
         expect(source.syncQuality, SyncQuality.compressed);
         expect(resetButton().onPressed, isNull);
