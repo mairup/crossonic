@@ -537,6 +537,41 @@ void main() {
       );
     });
   }
+
+  test('M4A preserves 64-bit largesize mdat header verbatim', () {
+    final ftyp = _makeMp4Box('ftyp', Uint8List.fromList(latin1.encode('M4A ')));
+    final moov = _makeMp4Box('moov', Uint8List(0));
+    final sample = Uint8List.fromList([0xAA, 0xBB, 0xCC, 0xDD]);
+    final mdatTotal = 16 + sample.length;
+    final mdat = BytesBuilder(copy: false)
+      ..add([0, 0, 0, 1])
+      ..add(latin1.encode('mdat'))
+      ..add([0, 0, 0, 0, 0, 0, 0, mdatTotal])
+      ..add(sample);
+    final input = Uint8List.fromList([...ftyp, ...moov, ...mdat.takeBytes()]);
+
+    final tagged = embedSongTagsBytes(
+      input,
+      makeSong(suffix: 'm4a', title: 'Large Box'),
+      extension: '.m4a',
+    );
+    final outBoxes = _parseMp4Boxes(tagged);
+    final outMdat = outBoxes.firstWhere((b) => b.type == 'mdat');
+    expect(_readU32BE(tagged, outMdat.start), 1);
+    expect(_readU64BE(tagged, outMdat.start + 8), mdatTotal);
+    expect(outMdat.payload, equals(sample));
+  });
+
+  test('M4A without a moov box throws FormatException', () {
+    final ftyp = _makeMp4Box('ftyp', Uint8List.fromList(latin1.encode('M4A ')));
+    final mdat = _makeMp4Box('mdat', Uint8List.fromList([1, 2, 3, 4]));
+    final input = Uint8List.fromList([...ftyp, ...mdat]);
+
+    expect(
+      () => embedSongTagsBytes(input, makeSong(suffix: 'm4a'), extension: '.m4a'),
+      throwsA(_formatException()),
+    );
+  });
 }
 
 Matcher _formatException() =>

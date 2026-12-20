@@ -31,6 +31,7 @@ import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/media_integration/media_integration.dart';
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
+import 'package:crossonic/utils/exceptions.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:crossonic/utils/throttle.dart';
 import 'package:flutter/foundation.dart';
@@ -400,7 +401,7 @@ class PlaybackManager {
   bool? _wasAuthenticated;
 
   Future<void> _onAuthChanged() async {
-    if (_auth.isAuthenticated) {
+    if (_auth.hasAuthenticatedServer) {
       // configure the stream URL before restoring the queue: queue.init
       // replays the persisted current song into the player, which would
       // otherwise construct a stream URL from an unconfigured base and,
@@ -421,7 +422,7 @@ class PlaybackManager {
   }
 
   Future<void> _onTranscodingChanged() async {
-    if (!_auth.isAuthenticated) return;
+    if (!_auth.hasAuthenticatedServer) return;
     _transcoding = await _settings.transcoding.activeTranscoding();
     Log.debug(
       "current active transcoding profile: ${_transcoding.$1.name}${_transcoding.$1 != TranscodingCodec.raw ? "${_transcoding.$2} kbps" : ""}",
@@ -602,7 +603,7 @@ class PlaybackManager {
   }
 
   Future<void> _configurePlayerServerURL([String? songId]) async {
-    if (_auth.isAuthenticated) {
+    if (_auth.hasAuthenticatedServer) {
       final serverId = _serverOf(songId);
       final support = serverId != null
           ? _subsonic.supportsFor(serverId)
@@ -680,18 +681,30 @@ class PlaybackManager {
   }
 
   Uri _createStreamUri([String? songId]) {
-    if (!_auth.isAuthenticated) return Uri();
-    final con = _conFor(songId);
-    return Uri.parse(
-      '${con.baseUri}/rest/stream${Uri(queryParameters: _subsonic.generateQuery(const {}, con.auth))}',
-    );
+    final local = _localFileUri(songId);
+    if (local != null) return local;
+    if (!_auth.hasAuthenticatedServer) return Uri();
+    if (_serverOf(songId) == AuthRepository.localServerId) return Uri();
+    try {
+      final con = _conFor(songId);
+      return Uri.parse(
+        '${con.baseUri}/rest/stream${Uri(queryParameters: _subsonic.generateQuery(const {}, con.auth))}',
+      );
+    } on UnauthenticatedException {
+      return Uri();
+    }
   }
 
   Uri _createCoverUri([String? songId]) {
-    if (!_auth.isAuthenticated) return Uri();
-    final con = _conFor(songId);
-    return Uri.parse(
-      '${con.baseUri}/rest/getCoverArt${Uri(queryParameters: _subsonic.generateQuery(const {}, con.auth))}',
-    );
+    if (!_auth.hasAuthenticatedServer) return Uri();
+    if (_serverOf(songId) == AuthRepository.localServerId) return Uri();
+    try {
+      final con = _conFor(songId);
+      return Uri.parse(
+        '${con.baseUri}/rest/getCoverArt${Uri(queryParameters: _subsonic.generateQuery(const {}, con.auth))}',
+      );
+    } on UnauthenticatedException {
+      return Uri();
+    }
   }
 }

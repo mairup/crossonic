@@ -143,4 +143,23 @@ void main() {
     expect(found.keys, [hash]);
     expect(found[hash], p.join(dir, '$hash.mp3'));
   });
+
+  test('sweepOrphanSyncTmpFiles removes only .tmp files', () {
+    final dir = p.join(temp.path, hiddenSyncDirName);
+    ensureHiddenSyncDirSync(dir);
+    final hash = syncHashFor('srv1:s9');
+    final good = File(p.join(dir, '$hash.mp3'))..writeAsBytesSync([1, 2]);
+    final part = File(p.join(dir, '$hash.part'))..writeAsBytesSync([3, 4]);
+    final tmp1 = File(p.join(dir, '$hash.111.tmp'))..writeAsBytesSync([5]);
+    final tmp2 = File(p.join(dir, 'other.222.tmp'))..writeAsBytesSync([6]);
+
+    final removed = sweepOrphanSyncTmpFiles(dir);
+
+    expect(removed, 2);
+    expect(tmp1.existsSync(), isFalse);
+    expect(tmp2.existsSync(), isFalse);
+    expect(good.existsSync(), isTrue);
+    expect(part.existsSync(), isTrue);
+    expect(File(p.join(dir, nomediaFileName)).existsSync(), isTrue);
+  });
 }

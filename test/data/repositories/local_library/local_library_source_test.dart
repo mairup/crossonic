@@ -6,10 +6,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
+import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:drift/native.dart';
@@ -147,5 +149,72 @@ void main() {
         reason: 'a full scan must leave the folder known as scanned',
       );
     });
+
+    test(
+      'switching folders while a scan is in flight indexes the new folder',
+      () async {
+        final gate = Completer<void>();
+        final dirB = Directory(p.join(temp.path, 'folder_b'))..createSync();
+        File(
+          p.join(dirB.path, 'track_b.mp3'),
+        ).writeAsBytesSync(File(p.join(music.path, openingPath)).readAsBytesSync());
+
+        final slowSaf = _GatedSafClient(
+          gate: gate,
+          entryBytes: File(p.join(music.path, openingPath)).readAsBytesSync(),
+        );
+        final switching = LocalLibrarySource(
+          database: database,
+          folder: 'content://tree/a',
+          saf: slowSaf,
+        );
+
+        final firstScan = switching.scan();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // Switch to folder B while folder A's scan is still blocked in listTree.
+        final switchResult = switching.setFolder(dirB.path);
+        gate.complete();
+        await firstScan;
+        await switchResult;
+
+        final rows = await database.select(database.localSongsTable).get();
+        expect(rows.map((r) => r.path), ['track_b.mp3']);
+        expect(switching.folder, dirB.path);
+      },
+    );
   });
+}
+
+class _GatedSafClient implements SyncFolderSafClient {
+  final Completer<void> gate;
+  final List<int> entryBytes;
+
+  _GatedSafClient({required this.gate, required this.entryBytes});
+
+  @override
+  Future<String?> pickDirectory({String? initialUri}) async => null;
+
+  @override
+  Future<List<SafTreeEntry>> listTree(String treeUri) async {
+    await gate.future;
+    return [
+      SafTreeEntry(
+        relativePath: 'track_a.mp3',
+        documentUri: 'content://tree/a/doc/1',
+        lastModified: DateTime.utc(2024, 1, 1),
+        size: entryBytes.length,
+      ),
+    ];
+  }
+
+  @override
+  Future<void> copyDocumentToFile({
+    required String sourceDocUri,
+    required String destPath,
+  }) async {
+    final file = File(destPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(entryBytes);
+  }
 }

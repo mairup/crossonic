@@ -225,10 +225,15 @@ class PlaylistRepository extends ChangeNotifier {
       if (result.value == null) {
         await refresh(forceRefresh: true);
         final p = await _db.managers.playlistTable
-            .filter((f) => f.id.contains("$server:"))
+            .filter((f) => f.id.startsWith("$server:"))
             .orderBy((o) => o.created.desc())
             .limit(1)
-            .getSingle();
+            .getSingleOrNull();
+        if (p == null) {
+          return const Result.error(
+            AppException("Created playlist was not returned by server"),
+          );
+        }
         return Result.ok(p.id);
       }
       final id = _scoped(server, result.value!.id);

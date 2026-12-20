@@ -291,6 +291,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     _dir ??= await _defaultDir();
     final dir = _dir!;
     await ensureHiddenSyncDir(dir);
+    if (_finalizing.isEmpty) {
+      sweepOrphanSyncTmpFiles(dir);
+    }
     final byHash = scanSyncedHashFiles(dir);
     _syncedFiles.clear();
     for (final id in library) {
@@ -434,6 +437,15 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         }
         final record = recordById[id];
         if (record != null) {
+          if (record.status == TaskStatus.complete &&
+              File(path.join(dir, syncStagingFilename(id))).existsSync()) {
+            await finalizeDownload(id);
+            if (_syncedFiles.containsKey(id)) {
+              songIds.remove(id);
+              changed = true;
+              continue;
+            }
+          }
           if (record.status.isFinalState) {
             await FileDownloader().database.deleteRecordWithId(id);
             if (_downloadStatus.remove(id) != null) changed = true;
@@ -802,17 +814,17 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   @visibleForTesting
   Future<void> finalizeDownload(String id) async {
     final dir = _dir;
-    if (dir == null) return;
-    final staging = File(path.join(dir, syncStagingFilename(id)));
-    if (!await staging.exists()) {
-      if (_syncedFiles.containsKey(id)) {
-        _downloadStatus[id] = DownloadStatus.downloaded;
-        _notify();
-      }
-      return;
-    }
+    if (dir == null || _finalizing.contains(id)) return;
     _finalizing.add(id);
     try {
+      final staging = File(path.join(dir, syncStagingFilename(id)));
+      if (!await staging.exists()) {
+        if (_syncedFiles.containsKey(id)) {
+          _downloadStatus[id] = DownloadStatus.downloaded;
+          _notify();
+        }
+        return;
+      }
       final song = await _cachedSong(id);
       final cover = await _loadCoverBytes(song);
       final finalPath = await writeAtomicSyncedFile(

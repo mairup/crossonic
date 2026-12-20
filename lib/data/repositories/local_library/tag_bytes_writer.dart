@@ -755,8 +755,11 @@ class Mp4BytesWriter {
       );
       updated[i] = newPayload;
       if (mdatStart != null && box.start < mdatStart) {
-        moovDeltaBeforeMdat += (newPayload.length + 8) - box.totalSize;
+        moovDeltaBeforeMdat += _boxSize(newPayload.length) - box.totalSize;
       }
+    }
+    if (updated.isEmpty) {
+      throw const FormatException('MP4 file has no moov box');
     }
 
     final out = BytesBuilder(copy: false);
@@ -775,7 +778,9 @@ class Mp4BytesWriter {
         }
         out.add(_box('moov', payload));
       } else {
-        out.add(_box(box.type, box.payload));
+        // Preserve untouched top-level boxes verbatim (keeps 64-bit largesize
+        // headers and avoids copying mdat payload bytes through _box).
+        out.add(Uint8List.sublistView(data, box.start, box.start + box.totalSize));
       }
     }
     return out.takeBytes();
@@ -1023,10 +1028,26 @@ class Mp4BytesWriter {
     return boxes;
   }
 
+  static int _boxSize(int payloadLength) {
+    final total32 = payloadLength + 8;
+    return total32 <= 0xFFFFFFFF ? total32 : payloadLength + 16;
+  }
+
   static Uint8List _box(String type, Uint8List payload) {
     final out = BytesBuilder(copy: false);
-    _writeUint32BE(out, payload.length + 8);
-    out.add(latin1.encode(type));
+    final total32 = payload.length + 8;
+    if (total32 <= 0xFFFFFFFF) {
+      _writeUint32BE(out, total32);
+      out.add(latin1.encode(type));
+    } else {
+      final total64 = payload.length + 16;
+      final hi = total64 ~/ 0x100000000;
+      final lo = total64 - hi * 0x100000000;
+      _writeUint32BE(out, 1);
+      out.add(latin1.encode(type));
+      _writeUint32BE(out, hi);
+      _writeUint32BE(out, lo);
+    }
     out.add(payload);
     return out.takeBytes();
   }

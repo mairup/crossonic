@@ -138,6 +138,24 @@ String _writeSyncedFileIsolate(
   return finalPath;
 }
 
+/// Deletes crash-orphaned `*.tmp` staging files inside the hidden sync
+/// directory [dir]. Call only when no atomic write is in flight (such as
+/// startup reconciliation).
+int sweepOrphanSyncTmpFiles(String dir) {
+  final directory = Directory(dir);
+  if (!directory.existsSync()) return 0;
+  var removed = 0;
+  for (final entity in directory.listSync()) {
+    if (entity is! File) continue;
+    if (!p.basename(entity.path).endsWith('.tmp')) continue;
+    try {
+      entity.deleteSync();
+      removed++;
+    } catch (_) {}
+  }
+  return removed;
+}
+
 /// Scans the flat hidden sync directory [dir] and returns `hash -> path` for
 /// every finalized synced file, ignoring `.nomedia`, `.part`, `.tmp`, and
 /// directories.

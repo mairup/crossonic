@@ -35,6 +35,9 @@ class LocalLibrarySource extends ChangeNotifier implements LocalSongSource {
   final SyncFolderSafClient _saf;
   late final Future<String?> Function({String? initialFolder}) _pickDirectory;
 
+  /// The read-only Android SAF client used to list and read the local folder.
+  SyncFolderSafClient get saf => _saf;
+
   /// The cover sink a scan writes the extracted art into. Attached after
   /// construction by the provider wiring, because the cover repository (the
   /// app's only cover store) is created after this source.
@@ -168,15 +171,28 @@ class LocalLibrarySource extends ChangeNotifier implements LocalSongSource {
 
   /// In-flight scan shared by concurrent [scan] / [scanIfChanged] callers.
   Future<ScanReport>? _activeScan;
+  String? _activeScanFolder;
 
   /// Walks the configured folder and indexes it. An unconfigured folder yields
-  /// an empty report. Concurrent calls coalesce onto the in-flight scan.
-  Future<ScanReport> scan() =>
-      _activeScan ?? _track(() async {
-        final listing = await _list();
-        if (listing == null) return const ScanReport();
-        return _scanWith(listing);
-      }());
+  /// an empty report. Concurrent calls for the same folder coalesce onto the
+  /// in-flight scan; switching folders mid-scan queues a fresh scan for the new
+  /// folder once the in-flight one finishes.
+  Future<ScanReport> scan() {
+    final targetFolder = folder;
+    final active = _activeScan;
+    if (active != null && _activeScanFolder == targetFolder) return active;
+    final future = () async {
+      if (active != null) {
+        try {
+          await active;
+        } catch (_) {}
+      }
+      final listing = await _list();
+      if (listing == null) return const ScanReport();
+      return _scanWith(listing);
+    }();
+    return _track(future, targetFolder);
+  }
 
   /// Rescans the folder only when it changed since the last scan.
   ///
@@ -196,20 +212,28 @@ class LocalLibrarySource extends ChangeNotifier implements LocalSongSource {
     if (listing == null || listing.fingerprint == _fingerprint) return false;
     // a scan started or the folder changed while this one was listing
     if (_activeScan != null || folder != listedFolder) return false;
-    await _track(_scanWith(listing));
+    await _track(_scanWith(listing), listedFolder);
     return true;
   }
 
-  Future<ScanReport> _track(Future<ScanReport> scan) {
-    final tracked = scan.whenComplete(() => _activeScan = null);
+  Future<ScanReport> _track(Future<ScanReport> scan, String? scanFolder) {
+    late final Future<ScanReport> tracked;
+    tracked = scan.whenComplete(() {
+      if (identical(_activeScan, tracked)) {
+        _activeScan = null;
+        _activeScanFolder = null;
+      }
+    });
     _activeScan = tracked;
+    _activeScanFolder = scanFolder;
     return tracked;
   }
 
   /// Lists the configured folder and fingerprints the listing; null when no
   /// folder is configured.
   Future<_Listing?> _list() async {
-    final source = treeSourceFor(folder, saf: _saf);
+    final listedFolder = folder;
+    final source = treeSourceFor(listedFolder, saf: _saf);
     if (source == null) return null;
     final startedAt = DateTime.now();
     final listing = await source.listAll();
@@ -218,6 +242,7 @@ class LocalLibrarySource extends ChangeNotifier implements LocalSongSource {
       folderImages: listing.folderImages,
     );
     return (
+      folder: listedFolder,
       source: source,
       audio: listing.audio,
       folderImages: listing.folderImages,
@@ -243,9 +268,11 @@ class LocalLibrarySource extends ChangeNotifier implements LocalSongSource {
             folderImages: listing.folderImages,
             listingStartedAt: listing.startedAt,
           );
-      // only a scan that returned indexed this listing: a throw above leaves
-      // the old fingerprint so the next resume asks again
-      _fingerprint = listing.fingerprint;
+      // only a scan that returned indexed this listing, and only if the user
+      // has not switched folders while it was running
+      if (folder == listing.folder) {
+        _fingerprint = listing.fingerprint;
+      }
       return report;
     } finally {
       await worker?.dispose();
@@ -325,6 +352,7 @@ class LocalLibrarySource extends ChangeNotifier implements LocalSongSource {
 }
 
 typedef _Listing = ({
+  String? folder,
   LocalTreeSource source,
   List<LocalTreeEntry> audio,
   List<LocalTreeEntry> folderImages,

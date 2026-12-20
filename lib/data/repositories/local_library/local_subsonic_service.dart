@@ -14,6 +14,7 @@ import 'package:crossonic/data/repositories/cover/cover_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_tree_source.dart';
+import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/server_scoped_id.dart';
 import 'package:uuid/uuid.dart';
 import 'package:crossonic/data/services/database/database.dart';
@@ -93,18 +94,54 @@ class LocalSubsonicService extends SubsonicService {
     return "${path.substring(0, dot)}$extension";
   }
 
+  String? _safLyricsFolder;
+  DateTime? _safLyricsScanStart;
+  Map<String, String>? _safLyricsByPath;
+
+  Future<String?> _resolveSafLyricsUri(String treeUri, String lrcRelPath) async {
+    final key = lrcRelPath.replaceAll("\\", "/").toLowerCase();
+    if (_safLyricsByPath == null ||
+        _safLyricsFolder != treeUri ||
+        _safLyricsScanStart != library.scanStart) {
+      final entries = await library.saf.listTree(treeUri);
+      final map = <String, String>{};
+      for (final entry in entries) {
+        final normalized = entry.relativePath.replaceAll("\\", "/");
+        if (normalized.toLowerCase().endsWith(".lrc")) {
+          map[normalized.toLowerCase()] = entry.documentUri;
+        }
+      }
+      _safLyricsFolder = treeUri;
+      _safLyricsScanStart = library.scanStart;
+      _safLyricsByPath = map;
+    }
+    return _safLyricsByPath![key];
+  }
+
   Future<String?> _lyricsText(LocalSongsTableData row) async {
-    final source = treeSourceFor(library.folder);
+    final folder = library.folder;
+    final source = treeSourceFor(folder, saf: library.saf);
     if (source == null) return null;
+    final lrcRelPath = _replaceExtension(row.path, ".lrc");
     final contentUri = row.contentUri;
+    final isSaf = folder != null && isSafTreeUri(folder);
+    String? docUri;
+    if (isSaf) {
+      try {
+        docUri = await _resolveSafLyricsUri(folder, lrcRelPath);
+      } on Object {
+        docUri = null;
+      }
+      if (docUri == null) return null;
+    } else if (contentUri != null && contentUri.isNotEmpty) {
+      docUri = _replaceExtension(contentUri, ".lrc");
+    }
     final entry = LocalTreeEntry(
-      relativePath: _replaceExtension(row.path, ".lrc"),
-      documentUri: contentUri == null || contentUri.isEmpty
-          ? null
-          : _replaceExtension(contentUri, ".lrc"),
+      relativePath: lrcRelPath,
+      documentUri: docUri,
       lastModified: row.lastModified,
       size: 0,
-      isTemporary: contentUri != null && contentUri.isNotEmpty,
+      isTemporary: docUri != null && docUri.isNotEmpty,
     );
     File? file;
     try {
@@ -127,7 +164,7 @@ class LocalSubsonicService extends SubsonicService {
     while (rawLines.isNotEmpty && rawLines.last.trim().isEmpty) {
       rawLines.removeLast();
     }
-    final timestampPattern = RegExp(r"^\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]");
+    final timestampPattern = RegExp(r"\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]");
     final offsetPattern = RegExp(
       r"^\[offset:\s*([+-]?\d+)\s*\]$",
       caseSensitive: false,
@@ -136,6 +173,16 @@ class LocalSubsonicService extends SubsonicService {
 
     var offsetMs = 0.0;
     final parsed = <StructuredLyricsLine>[];
+
+    double matchMs(RegExpMatch match) {
+      final minutes = int.parse(match.group(1)!);
+      final seconds = int.parse(match.group(2)!);
+      final fraction = match.group(3);
+      final millis = fraction == null
+          ? 0
+          : int.parse(fraction.padRight(3, "0").substring(0, 3));
+      return ((minutes * 60 + seconds) * 1000 + millis).toDouble();
+    }
 
     for (final raw in rawLines) {
       final text = raw.endsWith("\r") ? raw.substring(0, raw.length - 1) : raw;
@@ -147,27 +194,30 @@ class LocalSubsonicService extends SubsonicService {
         continue;
       }
 
-      final starts = <double>[];
-      var remaining = text;
-      while (true) {
-        final match = timestampPattern.firstMatch(remaining);
-        if (match == null) break;
-        final minutes = int.parse(match.group(1)!);
-        final seconds = int.parse(match.group(2)!);
-        final fraction = match.group(3);
-        final millis = fraction == null
-            ? 0
-            : int.parse(fraction.padRight(3, "0").substring(0, 3));
-        starts.add(((minutes * 60 + seconds) * 1000 + millis).toDouble());
-        remaining = remaining.substring(match.end);
-      }
-
-      if (starts.isEmpty) {
+      final matches = timestampPattern.allMatches(text).toList();
+      if (matches.isEmpty) {
         if (metadataPattern.hasMatch(trimmed)) continue;
         parsed.add((value: text, start: null));
-      } else {
-        for (final start in starts) {
-          parsed.add((value: remaining.trimLeft(), start: start));
+        continue;
+      }
+
+      // Group consecutive timestamps with no lyric text between them (chorus
+      // form `[t1][t2]Text`), and split whenever text sits between timestamps
+      // (`[t1]First [t2]Second`).
+      final pendingStarts = <double>[];
+      for (var i = 0; i < matches.length; i++) {
+        pendingStarts.add(matchMs(matches[i]));
+        final segEnd = i + 1 < matches.length
+            ? matches[i + 1].start
+            : text.length;
+        final segment = text.substring(matches[i].end, segEnd);
+        final isLast = i + 1 == matches.length;
+        if (isLast || segment.trim().isNotEmpty) {
+          final cueText = isLast ? segment.trimLeft() : segment.trim();
+          for (final start in pendingStarts) {
+            parsed.add((value: cueText, start: start));
+          }
+          pendingStarts.clear();
         }
       }
     }

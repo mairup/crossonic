@@ -187,6 +187,7 @@ void main() {
     ));
 
     when(() => auth.isAuthenticated).thenReturn(false);
+    when(() => auth.hasAuthenticatedServer).thenReturn(false);
     when(() => auth.addListener(any())).thenReturn(null);
     when(() => settings.transcoding).thenReturn(transcoding);
     when(() => settings.replayGain).thenReturn(replayGain);

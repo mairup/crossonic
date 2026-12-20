@@ -15,6 +15,7 @@ import 'package:crossonic/ui/auth/login/dom_login_form_host.dart';
 import 'package:crossonic/ui/auth/login/dom_login_form_spec.dart';
 import 'package:crossonic/ui/auth/login/login_viewmodel.dart';
 import 'package:crossonic/ui/common/buttons.dart';
+import 'package:crossonic/ui/common/dialogs/confirmation.dart';
 import 'package:crossonic/ui/common/form_page_body.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:crossonic/utils/exceptions.dart';
@@ -104,10 +105,26 @@ class _LoginPageState extends State<LoginPage> with RestorationMixin {
                   IconButton(
                     tooltip: "Change server",
                     onPressed: () async {
+                      final confirmed = await ConfirmationDialog.showYesNo(
+                        context,
+                        title: "Remove server?",
+                        message:
+                            "Crossonic will forget ${viewModel.serverURL} and its cached data.",
+                      );
+                      if (!(confirmed ?? false) || !context.mounted) return;
                       final router = context.router;
                       await viewModel.resetServerUri();
-                      if (router.current.name != ConnectServerRoute.name) {
-                        await router.replaceAll([const ConnectServerRoute()]);
+                      if (!context.mounted) return;
+                      if (viewModel.isAuthenticated) {
+                        if (router.current.name != MainRoute.name) {
+                          await router.replaceAll([const MainRoute()]);
+                        }
+                      } else if (!viewModel.hasServer) {
+                        if (router.current.name != ConnectServerRoute.name) {
+                          await router.replaceAll([const ConnectServerRoute()]);
+                        }
+                      } else {
+                        setState(() {});
                       }
                     },
                     icon: const Icon(Icons.edit),

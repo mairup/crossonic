@@ -402,5 +402,47 @@ void main() {
         repo.dispose();
       },
     );
+
+    test(
+      'create returns Err instead of throwing StateError when server returns Ok(null) and no playlists exist',
+      () async {
+        final mockAuth = MockAuthRepository();
+        when(() => mockAuth.isAuthenticated).thenReturn(true);
+        when(() => mockAuth.activeServerId).thenReturn('srv1');
+        when(() => mockAuth.servers).thenReturn(const []);
+        final con = Connection(
+          baseUri: Uri.parse('https://one.example.com'),
+          auth: EmptyAuth(),
+          supportsPost: false,
+          serverId: 'srv1',
+        );
+        when(() => mockAuth.con).thenReturn(con);
+        when(() => mockAuth.connectionFor('srv1')).thenReturn(con);
+        when(
+          () => subsonic.createPlaylist(
+            any(),
+            playlistName: any(named: 'playlistName'),
+          ),
+        ).thenAnswer((_) async => const Result.ok(null));
+        when(
+          () => subsonic.getPlaylists(any()),
+        ).thenAnswer((_) async => Result.ok(PlaylistsModel(playlist: const [])));
+
+        final repo = PlaylistRepository(
+          subsonic: subsonic,
+          auth: mockAuth,
+          db: database,
+          coverRepository: coverRepo,
+          songDownloader: downloader,
+          songRepository: songRepo,
+        );
+        await pumpEventQueue();
+
+        final result = await repo.create('Ghost Playlist');
+
+        expect(result, isA<Err<String>>());
+        repo.dispose();
+      },
+    );
   });
 }

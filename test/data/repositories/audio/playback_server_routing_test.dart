@@ -9,6 +9,7 @@
 import 'package:crossonic/data/repositories/audio/casting/device_manager.dart';
 import 'package:crossonic/data/repositories/audio/playback_manager.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
+import 'package:crossonic/data/repositories/audio/players/local_song_source.dart';
 import 'package:crossonic/data/repositories/audio/queue/queue_manager.dart';
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/auth/models/server_features.dart';
@@ -165,6 +166,7 @@ void main() {
     ));
 
     when(() => auth.isAuthenticated).thenReturn(true);
+    when(() => auth.hasAuthenticatedServer).thenReturn(true);
     when(() => auth.activeServerId).thenReturn("srvA");
     when(() => auth.addListener(any())).thenReturn(null);
     when(() => auth.connectionFor("srvA")).thenReturn(connection("a.example"));
@@ -309,4 +311,83 @@ void main() {
       verify(() => player.setNext(any())).called(1);
     },
   );
+
+  test(
+    'remote server songs still resolve stream and cover URIs when Local is active',
+    () async {
+      when(() => auth.isAuthenticated).thenReturn(false);
+      when(() => auth.hasAuthenticatedServer).thenReturn(true);
+      when(() => auth.activeServerId).thenReturn(AuthRepository.localServerId);
+
+      final localSource = _FakeLocalSongSource({
+        scopeId(AuthRepository.localServerId, 'u1'): '/music/track.flac',
+      });
+      final streamResolvers = <Uri Function(Song)>[];
+      final coverResolvers = <Uri Function(Song)>[];
+      when(
+        () => player.configureServerURL(
+          streamUriFor: any(named: 'streamUriFor'),
+          coverUriFor: any(named: 'coverUriFor'),
+          supportsTimeOffset: any(named: 'supportsTimeOffset'),
+          supportsTimeOffsetMs: any(named: 'supportsTimeOffsetMs'),
+          maxBitRate: any(named: 'maxBitRate'),
+          format: any(named: 'format'),
+          updateCurrentMediaItem: any(named: 'updateCurrentMediaItem'),
+        ),
+      ).thenAnswer((invocation) async {
+        streamResolvers.add(
+          invocation.namedArguments[#streamUriFor] as Uri Function(Song),
+        );
+        coverResolvers.add(
+          invocation.namedArguments[#coverUriFor] as Uri Function(Song),
+        );
+      });
+
+      PlaybackManager(
+        queueManager: queue,
+        playerManager: player,
+        deviceManager: device,
+        authRepository: auth,
+        settingsRepository: settings,
+        subsonicRepository: subsonic,
+        favoritesRepository: favorites,
+        integration: integration,
+        methodChannel: methodChannel,
+        queuePrefetcher: prefetcher,
+        localSource: localSource,
+      );
+      await pumpEventQueue();
+
+      expect(streamResolvers, isNotEmpty);
+      final stream = streamResolvers.last(makeSong(scopeId("srvA", "s1")));
+      expect(stream.host, "a.example");
+      expect(stream.path, "/rest/stream");
+
+      final cover = coverResolvers.last(makeSong(scopeId("srvA", "s1")));
+      expect(cover.host, "a.example");
+      expect(cover.path, "/rest/getCoverArt");
+
+      final localStream = streamResolvers.last(
+        makeSong(scopeId(AuthRepository.localServerId, 'u1')),
+      );
+      expect(localStream.scheme, 'file');
+      expect(localStream.toFilePath(), '/music/track.flac');
+
+      final localCover = coverResolvers.last(
+        makeSong(scopeId(AuthRepository.localServerId, 'u1')),
+      );
+      expect(localCover, Uri());
+    },
+  );
+}
+
+class _FakeLocalSongSource implements LocalSongSource {
+  final Map<String, String> _paths;
+  _FakeLocalSongSource(this._paths);
+
+  @override
+  bool isDownloaded(String songId) => _paths.containsKey(songId);
+
+  @override
+  String? getPath(String songId) => _paths[songId];
 }

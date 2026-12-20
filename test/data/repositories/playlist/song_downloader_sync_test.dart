@@ -29,6 +29,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:path/path.dart' as path;
 
 class MockAuthRepository extends Mock implements AuthRepository {}
 
@@ -786,6 +787,80 @@ void main() {
     expect(enqueuedTaskIds, ['srvOk:s2']);
     expect(downloader.getStatus('srvOk:s2'), DownloadStatus.enqueued);
   });
+
+  test(
+    'updateNow finalizes an already-staged .part file for a complete record without re-enqueuing',
+    () async {
+      final temp = Directory.systemTemp.createTempSync('sync-staged-recover');
+      addTearDown(() => temp.deleteSync(recursive: true));
+
+      final enqueuedTaskIds = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('com.bbflight.background_downloader'),
+            (call) async {
+              if (call.method == 'enqueueAll') {
+                final args = call.arguments as List<dynamic>;
+                final list = jsonDecode(args[0] as String) as List<dynamic>;
+                for (final item in list) {
+                  enqueuedTaskIds.add(
+                    (item as Map<String, dynamic>)['taskId'] as String,
+                  );
+                }
+                return List<bool>.filled(list.length, true);
+              }
+              return true;
+            },
+          );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('com.bbflight.background_downloader'),
+              null,
+            );
+      });
+
+      const songId = 'srv1:staged1';
+      await addSong(songId);
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: songId, added: DateTime.now()),
+      );
+
+      final staging = File(path.join(temp.path, syncStagingFilename(songId)));
+      staging.writeAsBytesSync(
+        File(
+          'test/fixtures/local_library/Test Artist/Second Album (2021)/01 - Alpha.mp3',
+        ).readAsBytesSync(),
+      );
+      final orphanTmp = File(path.join(temp.path, 'stale.999.tmp'))
+        ..writeAsBytesSync([1, 2, 3]);
+
+      await storageDelegate.storeTaskRecord(
+        TaskRecord(
+          DownloadTask(
+            group: 'song_download',
+            url: 'http://music.example:4533/rest/stream?id=staged1&format=mp3&maxBitRate=320',
+            filename: syncStagingFilename(songId),
+            taskId: songId,
+          ),
+          TaskStatus.complete,
+          1.0,
+          staging.lengthSync(),
+        ),
+      );
+
+      final downloader = makeDownloader(defaultDir: () async => temp.path);
+      await downloader.reconcileSyncFolder(const []);
+      expect(orphanTmp.existsSync(), isFalse);
+
+      await downloader.updateNow();
+
+      expect(enqueuedTaskIds, isEmpty);
+      expect(downloader.getStatus(songId), DownloadStatus.downloaded);
+      expect(downloader.getPath(songId), isNotNull);
+      expect(staging.existsSync(), isFalse);
+    },
+  );
 
   test(
     'setSyncOnMobileData persists, flips requiresWiFi, and re-enqueues pending Wi-Fi tasks',

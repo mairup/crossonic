@@ -14,6 +14,7 @@ import 'package:crossonic/data/repositories/local_library/local_cover_store.dart
 import 'package:crossonic/data/repositories/local_library/local_index_ids.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/local_library/local_subsonic_service.dart';
+import 'package:crossonic/data/repositories/playlist/sync_folder_saf.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/data/services/database/database.dart' as db;
 import 'package:crossonic/data/services/opensubsonic/auth.dart';
@@ -24,6 +25,7 @@ import 'package:crossonic/data/services/opensubsonic/subsonic_service.dart';
 import 'package:crossonic/utils/result.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:path/path.dart' as p;
@@ -1062,6 +1064,81 @@ void main() {
       );
       expect(beta.structuredLyrics, isEmpty);
     });
+
+    test('parses multi-segment inline timestamps and chorus lines', () async {
+      final betaLrc = File(p.join(music.path, secondAlbumDir, '02 - Beta.lrc'));
+      betaLrc.writeAsStringSync(
+        '[00:10.00]First line\n'
+        '[00:15.00][00:25.00]Chorus\n'
+        '[00:30.00]Second [00:40.00]Fragment\n',
+      );
+      addTearDown(() {
+        if (betaLrc.existsSync()) betaLrc.deleteSync();
+      });
+
+      final res = ok(
+        await service.getLyricsBySongId(con, await uuidFor(betaPath)),
+      );
+      final lines = res.structuredLyrics!.single.line!;
+      expect(
+        lines.map((l) => (l.start, l.value)).toList(),
+        [
+          (10000.0, 'First line'),
+          (15000.0, 'Chorus'),
+          (25000.0, 'Chorus'),
+          (30000.0, 'Second'),
+          (40000.0, 'Fragment'),
+        ],
+      );
+    });
+
+    test('resolves SAF sidecar .lrc with opaque document URIs', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (call) async =>
+                call.method == 'getTemporaryDirectory' ? temp.path : null,
+          );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'),
+              null,
+            );
+      });
+
+      final safDb = db.Database(NativeDatabase.memory());
+      addTearDown(() => safDb.close());
+      final saf = _OpaqueSafClient({
+        'Album/01 - Alpha.mp3': (
+          uri: 'content://opaque/doc-audio-1',
+          bytes: File(p.join(music.path, alphaPath)).readAsBytesSync(),
+        ),
+        'Album/01 - Alpha.lrc': (
+          uri: 'content://opaque/doc-lyrics-2',
+          bytes: '[00:05.00]Opaque line\n'.codeUnits,
+        ),
+      });
+      final safLibrary = LocalLibrarySource(
+        database: safDb,
+        folder: 'content://opaque/tree/music',
+        saf: saf,
+      );
+      await safLibrary.scan();
+      final safService = LocalSubsonicService(
+        database: safDb,
+        library: safLibrary,
+      );
+      final row = await safDb.select(safDb.localSongsTable).getSingle();
+
+      final res = ok(await safService.getLyricsBySongId(con, row.uuid));
+      expect(res.structuredLyrics, hasLength(1));
+      expect(
+        res.structuredLyrics!.single.line!.map((l) => (l.start, l.value)).toList(),
+        [(5000.0, 'Opaque line')],
+      );
+    });
   });
 
   group('scan and playback', () {
@@ -1236,4 +1313,36 @@ void main() {
       verifyNever(() => localSlot.getArtist(remoteCon, any()));
     });
   });
+}
+
+class _OpaqueSafClient implements SyncFolderSafClient {
+  final Map<String, ({String uri, List<int> bytes})> _files;
+
+  _OpaqueSafClient(this._files);
+
+  @override
+  Future<String?> pickDirectory({String? initialUri}) async => null;
+
+  @override
+  Future<List<SafTreeEntry>> listTree(String treeUri) async => [
+    for (final entry in _files.entries)
+      SafTreeEntry(
+        relativePath: entry.key,
+        documentUri: entry.value.uri,
+        lastModified: DateTime.utc(2025, 1, 1),
+        size: entry.value.bytes.length,
+      ),
+  ];
+
+  @override
+  Future<void> copyDocumentToFile({
+    required String sourceDocUri,
+    required String destPath,
+  }) async {
+    final match = _files.values.where((f) => f.uri == sourceDocUri).firstOrNull;
+    if (match == null) throw StateError('missing $sourceDocUri');
+    final file = File(destPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(match.bytes);
+  }
 }

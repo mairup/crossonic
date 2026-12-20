@@ -48,6 +48,10 @@ class LoginViewModel extends ChangeNotifier {
 
   String get serverURL => _authRepository.serverUri?.host ?? "none";
 
+  bool get isAuthenticated => _authRepository.isAuthenticated;
+
+  bool get hasServer => _authRepository.hasServer;
+
   late final Command1<void, LoginData> login;
 
   LoginViewModel({required this._authRepository}) {
