@@ -472,29 +472,19 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                                         ),
                                         bottomNavigationBar:
                                             orientation == Orientation.portrait
-                                            ? BottomNavigationBar(
-                                                type:
-                                                    BottomNavigationBarType.fixed,
-                                                useLegacyColorScheme: false,
-                                                currentIndex:
+                                            ? NavigationBar(
+                                                selectedIndex:
                                                     tabsRouter.activeIndex,
-                                                onTap: switchTab,
-                                                items: [
-                                                  for (
-                                                    var i = 0;
-                                                    i < _tabs.length;
-                                                    i++
-                                                  )
-                                                    BottomNavigationBarItem(
-                                                      icon: Icon(
-                                                        tabsRouter
-                                                                    .activeIndex ==
-                                                                i
-                                                            ? _tabs[i]
-                                                                  .selectedIcon
-                                                            : _tabs[i].icon,
+                                                onDestinationSelected:
+                                                    switchTab,
+                                                destinations: [
+                                                  for (final tab in _tabs)
+                                                    NavigationDestination(
+                                                      icon: Icon(tab.icon),
+                                                      selectedIcon: Icon(
+                                                        tab.selectedIcon,
                                                       ),
-                                                      label: _tabs[i].label,
+                                                      label: tab.label,
                                                     ),
                                                 ],
                                               )
