@@ -9,7 +9,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/routing/router.gr.dart';
 import 'package:crossonic/system_integration.dart';
-import 'package:crossonic/ui/common/adaptive_dialog_action.dart';
 import 'package:crossonic/ui/common/toast.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_system_integration/flutter_system_integration.dart';
@@ -42,41 +41,57 @@ class VersionChecker extends StatelessWidget {
             final canAutoUpdate = AutoUpdateRepository.autoUpdatesSupported(
               systemIntegrationConfig,
             );
-            final actions = [
-              AdaptiveDialogAction(
-                onPressed: () =>
-                    Navigator.pop(context, VersionDialogChoice.ignore),
-                child: const Text("Ignore"),
-              ),
-              AdaptiveDialogAction(
-                onPressed: () =>
-                    Navigator.pop(context, VersionDialogChoice.remind),
-                child: const Text("Later"),
-              ),
-              if (canAutoUpdate)
-                AdaptiveDialogAction(
-                  onPressed: () =>
-                      Navigator.pop(context, VersionDialogChoice.install),
-                  child: const Text("Update & Restart"),
-                )
-              else
-                AdaptiveDialogAction(
-                  onPressed: () =>
-                      Navigator.pop(context, VersionDialogChoice.view),
-                  child: const Text("View Release"),
-                ),
-            ];
             viewModel.isOpen = true;
             showAdaptiveDialog<VersionDialogChoice>(
               context: context,
               barrierDismissible: true,
               builder: (context) {
-                return AlertDialog.adaptive(
-                  title: const Text("Update Available"),
-                  content: Text(
-                    "Crossonic v${viewModel.latest} is available (currently v${viewModel.current}).",
+                final theme = Theme.of(context);
+                return AlertDialog(
+                  icon: Icon(
+                    Icons.system_update_alt,
+                    color: theme.colorScheme.primary,
                   ),
-                  actions: actions,
+                  title: const Text("Update available"),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 6,
+                    children: [
+                      Text(
+                        canAutoUpdate
+                            ? "Crossonic v${viewModel.latest} is ready to install."
+                            : "Crossonic v${viewModel.latest} is available to download.",
+                      ),
+                      Text(
+                        "Installed: v${viewModel.current}",
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () =>
+                          Navigator.pop(context, VersionDialogChoice.ignore),
+                      child: const Text("Skip version"),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          Navigator.pop(context, VersionDialogChoice.remind),
+                      child: const Text("Not now"),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(
+                        context,
+                        canAutoUpdate
+                            ? VersionDialogChoice.install
+                            : VersionDialogChoice.view,
+                      ),
+                      child: Text(canAutoUpdate ? "Update now" : "Download"),
+                    ),
+                  ],
                 );
               },
             ).then((choice) async {

@@ -38,10 +38,10 @@ void main() {
   testWidgets('renders child when no update available', (tester) async {
     await tester.pumpWidget(buildWidget());
     expect(find.text("Child App"), findsOneWidget);
-    expect(find.text("Update Available"), findsNothing);
+    expect(find.text("Update available"), findsNothing);
   });
 
-  testWidgets('shows streamlined dialog with Later or View Release',
+  testWidgets('shows clear dialog with Skip version, Not now, and Download',
       (tester) async {
     when(() => vm.newVersionAvailable).thenReturn(true);
     when(() => vm.isOpen).thenReturn(false);
@@ -53,18 +53,18 @@ void main() {
     await tester.pump();
     await tester.pumpAndSettle();
 
-    expect(find.text("Update Available"), findsOneWidget);
-    expect(find.text("Later"), findsOneWidget);
-    expect(find.text("Ignore"), findsOneWidget);
-    expect(find.text("View Release"), findsOneWidget);
+    expect(find.text("Update available"), findsOneWidget);
+    expect(find.text("Not now"), findsOneWidget);
+    expect(find.text("Skip version"), findsOneWidget);
+    expect(find.text("Download"), findsOneWidget);
 
-    await tester.tap(find.text("Later"));
+    await tester.tap(find.text("Not now"));
     await tester.pumpAndSettle();
 
     verify(() => vm.displayedVersionDialog()).called(1);
   });
 
-  testWidgets('Ignore choice calls ignoreVersion and displayedVersionDialog',
+  testWidgets('Skip version choice calls ignoreVersion and displayedVersionDialog',
       (tester) async {
     when(() => vm.newVersionAvailable).thenReturn(true);
     when(() => vm.isOpen).thenReturn(false);
@@ -77,7 +77,7 @@ void main() {
     await tester.pump();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text("Ignore"));
+    await tester.tap(find.text("Skip version"));
     await tester.pumpAndSettle();
 
     verify(() => vm.ignoreVersion()).called(1);
