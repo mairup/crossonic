@@ -6,12 +6,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:crossonic/config/theme.dart';
 import 'package:crossonic/data/repositories/themeManager/theme_manager.dart';
+import 'package:crossonic/routing/desktop_navigation_history.dart';
 import 'package:crossonic/ui/common/database_recovery_banner.dart';
+import 'package:crossonic/ui/common/desktop_navigation_gestures.dart';
 import 'package:crossonic/ui/common/volume_hud.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:predictive_transition/predictive_transition.dart';
 import 'package:provider/provider.dart';
 
 /// The app shell: theme, router and the global overlays. Built by the
@@ -19,16 +21,13 @@ import 'package:provider/provider.dart';
 /// startup providers are ready.
 class MainApp extends StatelessWidget {
   final RouterConfig<Object> _routerConfig;
+  final DesktopNavigationHistory? _navigationHistory;
 
-  const MainApp({super.key, required this._routerConfig});
-
-  static const _pageTransitions = PageTransitionsTheme(
-    builders: <TargetPlatform, PageTransitionsBuilder>{
-      TargetPlatform.android: PredictiveTransitionPageTransitionsBuilder(),
-    },
-  );
-
-  static const _fontFamily = "Roboto";
+  const MainApp({
+    super.key,
+    required this._routerConfig,
+    this._navigationHistory,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -49,43 +48,46 @@ class MainApp extends StatelessWidget {
             return MaterialApp.router(
               title: "Crossonic",
               restorationScopeId: "crossonic_app",
-              theme: ThemeData(
-                useMaterial3: true,
-                colorScheme: ColorScheme.fromSeed(
-                  seedColor: lightPrimary,
-                  brightness: Brightness.light,
-                ),
-                pageTransitionsTheme: _pageTransitions,
-                fontFamily: _fontFamily,
+              theme: buildCrossonicTheme(
+                seedColor: lightPrimary,
+                brightness: Brightness.light,
               ),
-              darkTheme: ThemeData(
-                useMaterial3: true,
-                colorScheme: ColorScheme.fromSeed(
-                  seedColor: darkPrimary,
-                  brightness: Brightness.dark,
-                ),
-                pageTransitionsTheme: _pageTransitions,
-                fontFamily: _fontFamily,
+              darkTheme: buildCrossonicTheme(
+                seedColor: darkPrimary,
+                brightness: Brightness.dark,
               ),
               themeMode: themeManager.themeMode,
               debugShowCheckedModeBanner: false,
               routerConfig: _routerConfig,
-              builder: (context, child) => Stack(
-                children: [
-                  // needed for audio_video_progress_bar and month_picker_dialog
-                  // ignore: deprecated_member_use
-                  MaterialUiCompatibilityBridge(child: child!),
-                  const Positioned.fill(child: VolumeHud()),
-                  // reports a database rebuild/failure after startup; renders
-                  // nothing when the database opened normally
-                  const Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: DatabaseRecoveryBanner(),
-                  ),
-                ],
-              ),
+              builder: (context, child) {
+                Widget content = Stack(
+                  children: [
+                    // needed for audio_video_progress_bar and month_picker_dialog
+                    // ignore: deprecated_member_use
+                    MaterialUiCompatibilityBridge(child: child!),
+                    const Positioned.fill(child: VolumeHud()),
+                    // reports a database rebuild/failure after startup; renders
+                    // nothing when the database opened normally
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: DatabaseRecoveryBanner(),
+                    ),
+                  ],
+                );
+                final history = _navigationHistory;
+                if (history != null) {
+                  content = DesktopNavigationGestures(
+                    onBack: history.back,
+                    onForward: history.forward,
+                    canGoBack: () => history.canGoBack,
+                    canGoForward: () => history.canGoForward,
+                    child: content,
+                  );
+                }
+                return content;
+              },
             );
           },
         );

@@ -17,6 +17,7 @@ import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
 import 'package:crossonic/data/repositories/logger/log_repository.dart';
 import 'package:crossonic/data/services/methodchannel/method_channel_service.dart';
+import 'package:crossonic/routing/desktop_navigation_history.dart';
 import 'package:crossonic/routing/router.dart';
 import 'package:crossonic/ui/common/boot_screens.dart';
 import 'package:crossonic/ui/main/main_app.dart';
@@ -179,6 +180,7 @@ class _RouterAppShell extends StatefulWidget {
 class _RouterAppShellState extends State<_RouterAppShell> {
   late final AppRouter _router;
   late final RouterConfig<Object> _routerConfig;
+  DesktopNavigationHistory? _navigationHistory;
   StreamSubscription<Uri>? _shareSub;
 
   @override
@@ -193,6 +195,10 @@ class _RouterAppShellState extends State<_RouterAppShell> {
       reevaluateListenable: auth,
       deepLinkBuilder: _router.deepLink,
     );
+    if (!kIsWeb &&
+        (Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+      _navigationHistory = DesktopNavigationHistory(router: _router);
+    }
     if (!kIsWeb && Platform.isAndroid) {
       _shareSub = listenShareLinks(
         AppLinks().uriLinkStream,
@@ -204,13 +210,17 @@ class _RouterAppShellState extends State<_RouterAppShell> {
   @override
   void dispose() {
     _shareSub?.cancel();
+    _navigationHistory?.dispose();
     _router.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return MainApp(routerConfig: _routerConfig);
+    return MainApp(
+      routerConfig: _routerConfig,
+      navigationHistory: _navigationHistory,
+    );
   }
 }
 
