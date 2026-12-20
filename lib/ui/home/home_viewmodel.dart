@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/logger/log.dart';
@@ -17,6 +18,7 @@ import 'package:crossonic/data/repositories/settings/home_page_layout.dart';
 import 'package:crossonic/data/repositories/subsonic/music_folders_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/home/home_refresh_coordinator.dart';
+import 'package:crossonic/utils/result.dart';
 import 'package:flutter/foundation.dart';
 
 class HomeViewModel extends ChangeNotifier {
@@ -24,6 +26,7 @@ class HomeViewModel extends ChangeNotifier {
   final SubsonicRepository _subsonic;
   final LocalLibrarySource _library;
   final SongDownloader _downloader;
+  final AuthRepository? _auth;
 
   final StreamController<bool> _refreshStream = StreamController.broadcast();
   Stream<bool> get refreshStream => _refreshStream.stream;
@@ -41,6 +44,19 @@ class HomeViewModel extends ChangeNotifier {
   final Set<Future<void>> _pendingSections = {};
 
   bool _disposed = false;
+  bool _localBusy = false;
+  String? _lastServerId;
+  bool _wasLocalScanning = false;
+  String? _lastLocalFolder;
+
+  /// Whether the on-device personal library is currently selected as active.
+  bool get isLocalActive =>
+      !kIsWeb && _auth?.activeServerId == AuthRepository.localServerId;
+
+  bool get localHasFolder => _library.hasFolder;
+  bool get localScanning => _library.scanning;
+  String get localFolderDisplay => _library.folderDisplay;
+  bool get localBusy => _localBusy;
 
   /// Registers a running section reload so `refresh()` can wait for it. The
   /// page's refresh indicator must stay up until the sections that the event
@@ -58,8 +74,10 @@ class HomeViewModel extends ChangeNotifier {
     required MusicFoldersRepository musicFolders,
     required LocalLibrarySource localLibrary,
     required this._downloader,
+    AuthRepository? authRepository,
   }) : _subsonic = subsonicRepository,
-       _library = localLibrary {
+       _library = localLibrary,
+       _auth = authRepository {
     _refreshCoordinator = HomeRefreshCoordinator(
       sections: () => refresh(true),
       local: _scanLocalLibrary,
@@ -68,12 +86,64 @@ class HomeViewModel extends ChangeNotifier {
     if (_subsonic.supports.randomSeed) {
       _seed = Random().nextDouble().toString();
     }
+    _lastServerId = _auth?.activeServerId;
+    _lastLocalFolder = _library.folder;
+    _wasLocalScanning = _library.scanning;
     _settings.addListener(_onChanged);
+    _auth?.addListener(_onAuthChanged);
+    _library.addListener(_onLibraryChanged);
     _onChanged();
 
     _musicFolderSub = musicFolders.debounced.listen((_) {
       refresh(false);
     });
+  }
+
+  void _onAuthChanged() {
+    if (_disposed) return;
+    final current = _auth?.activeServerId;
+    if (current == _lastServerId) return;
+    _lastServerId = current;
+    notifyListeners();
+    unawaited(refresh(false));
+  }
+
+  void _onLibraryChanged() {
+    if (_disposed) return;
+    final folderChanged = _library.folder != _lastLocalFolder;
+    final scanFinished = _wasLocalScanning && !_library.scanning;
+    _lastLocalFolder = _library.folder;
+    _wasLocalScanning = _library.scanning;
+    if (isLocalActive) {
+      notifyListeners();
+      if (folderChanged || scanFinished) {
+        unawaited(refresh(false));
+      }
+    }
+  }
+
+  Future<Result<bool>> pickLocalFolder() async {
+    if (_localBusy) return const Result.ok(false);
+    _localBusy = true;
+    notifyListeners();
+    try {
+      return await _library.pickFolder();
+    } finally {
+      _localBusy = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> rescanLocalFolder() async {
+    if (!_library.hasFolder) return;
+    try {
+      await _library.scan();
+    } on Exception catch (e, st) {
+      Log.warn("local library rescan failed", e: e, st: st);
+    }
+    if (!_disposed) {
+      await refresh(false);
+    }
   }
 
   /// Regenerates the random seed when asked, then waits for every section the
@@ -155,6 +225,8 @@ class HomeViewModel extends ChangeNotifier {
     _disposed = true;
     _musicFolderSub?.cancel();
     _settings.removeListener(_onChanged);
+    _auth?.removeListener(_onAuthChanged);
+    _library.removeListener(_onLibraryChanged);
     _refreshStream.close();
     super.dispose();
   }

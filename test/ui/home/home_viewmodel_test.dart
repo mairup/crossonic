@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_scanner.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -9,8 +10,14 @@ import 'package:crossonic/data/repositories/subsonic/server_support.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
 import 'package:crossonic/ui/home/home_viewmodel.dart';
 import 'package:crossonic/ui/settings/pages/sync_viewmodel.dart';
+import 'package:crossonic/utils/result.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+
+class MockAuthRepository extends Mock
+    with ChangeNotifier
+    implements AuthRepository {}
 
 class MockHomeLayoutSettings extends Mock implements HomeLayoutSettings {}
 
@@ -52,6 +59,9 @@ void main() {
     when(() => musicFolders.debounced)
         .thenAnswer((_) => debouncedController.stream);
     when(() => library.folder).thenReturn(null);
+    when(() => library.scanning).thenReturn(false);
+    when(() => library.hasFolder).thenReturn(false);
+    when(() => library.folderDisplay).thenReturn('Not set');
     when(() => downloader.retryFailedDownloads()).thenAnswer((_) async => 0);
   });
 
@@ -381,6 +391,59 @@ void main() {
       final settled = await vm.refresh(true);
 
       expect(settled, 0);
+    });
+  });
+
+  group('server switch and local controls', () {
+    test(
+      'switching active server notifies and triggers a Home refresh',
+      () async {
+        final auth = MockAuthRepository();
+        var activeId = 'srv1';
+        when(() => auth.activeServerId).thenAnswer((_) => activeId);
+
+        final vm = HomeViewModel(
+          settings: settings,
+          subsonicRepository: subsonic,
+          musicFolders: musicFolders,
+          localLibrary: library,
+          downloader: downloader,
+          authRepository: auth,
+        );
+        expect(vm.isLocalActive, isFalse);
+
+        final emitted = <bool>[];
+        final sub = vm.refreshStream.listen(emitted.add);
+        var notified = 0;
+        vm.addListener(() => notified++);
+
+        activeId = AuthRepository.localServerId;
+        auth.notifyListeners();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(vm.isLocalActive, isTrue);
+        expect(notified, greaterThanOrEqualTo(1));
+        expect(emitted, [false]);
+        await sub.cancel();
+        vm.dispose();
+      },
+    );
+
+    test('pickLocalFolder and rescanLocalFolder delegate to LocalLibrarySource', () async {
+      when(() => library.hasFolder).thenReturn(true);
+      when(() => library.pickFolder())
+          .thenAnswer((_) async => const Result.ok(true));
+      when(() => library.scan()).thenAnswer((_) async => const ScanReport());
+
+      final vm = buildViewModel();
+
+      final picked = await vm.pickLocalFolder();
+      expect(picked, const Result.ok(true));
+      verify(() => library.pickFolder()).called(1);
+
+      await vm.rescanLocalFolder();
+      verify(() => library.scan()).called(1);
+      vm.dispose();
     });
   });
 }

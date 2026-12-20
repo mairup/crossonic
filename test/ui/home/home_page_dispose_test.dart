@@ -81,6 +81,9 @@ void main() {
       () => musicFolders.debounced,
     ).thenAnswer((_) => musicFolderEvents.stream);
     when(() => library.folder).thenReturn(null);
+    when(() => library.scanning).thenReturn(false);
+    when(() => library.hasFolder).thenReturn(false);
+    when(() => library.folderDisplay).thenReturn('Not set');
     when(() => downloader.retryFailedDownloads()).thenAnswer((_) async => 0);
   });
 

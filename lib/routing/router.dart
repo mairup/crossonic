@@ -274,21 +274,6 @@ class AppRouter extends RootStackRouter {
           ],
           restorationId: (match) => match.fullPath,
         ),
-        if (!kIsWeb)
-          AutoRoute(
-            path: "local",
-            page: const EmptyShellRoute("LocalTab"),
-            title: (context, data) => "",
-            children: [
-              AutoRoute(
-                page: LocalRoute.page,
-                path: "",
-                title: (context, data) => "Local",
-              ),
-              ..._childRoutes,
-            ],
-            restorationId: (match) => match.fullPath,
-          ),
       ],
     ),
     AutoRoute(
@@ -613,7 +598,6 @@ const Map<String, String> _tabRootRouteNames = {
   "HomeTab": HomeRoute.name,
   "BrowseTab": BrowseRoute.name,
   "PlaylistTab": PlaylistsRoute.name,
-  "LocalTab": LocalRoute.name,
 };
 
 /// Maps a tabless share URL path to the home-tab router path.

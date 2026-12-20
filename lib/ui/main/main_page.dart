@@ -8,6 +8,7 @@
 
 import 'package:auto_route/auto_route.dart';
 import 'package:crossonic/data/repositories/audio/player_manager.dart';
+import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
 import 'package:crossonic/data/repositories/playlist/playlist_repository.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
@@ -23,6 +24,7 @@ import 'package:crossonic/ui/main/now_playing/now_playing_desktop.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_expanded.dart';
 import 'package:crossonic/ui/main/now_playing/now_playing_viewmodel.dart';
 import 'package:crossonic/ui/main/queue_fab.dart';
+import 'package:crossonic/ui/main/server_picker_button.dart';
 import 'package:crossonic/version_checker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -63,6 +65,7 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
       musicFolders: context.read(),
       localLibrary: context.read<LocalLibrarySource>(),
       downloader: context.read<SongDownloader>(),
+      authRepository: context.read<AuthRepository>(),
     );
     _layoutModeManager = LayoutModeManager();
     WidgetsBinding.instance.addObserver(this);
@@ -130,14 +133,6 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
       icon: Icons.queue_music_outlined,
       selectedIcon: Icons.queue_music,
     ),
-    if (!kIsWeb)
-      _MainTab(
-        route: LocalRoute(),
-        routeName: LocalRoute.name,
-        label: "Local",
-        icon: Icons.folder_outlined,
-        selectedIcon: Icons.folder,
-      ),
   ];
 
   Widget _buildContent(BuildContext context, ThemeData theme) {
@@ -315,9 +310,16 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                                             enabled: _collapsedVisible,
                                             child: Scaffold(
                                               appBar: AppBar(
-                                                title: PageTitle(
-                                                  router: tabsRouter,
-                                                ),
+                                                title:
+                                                    !tabsRouter
+                                                            .activeRouterCanPop() &&
+                                                        tabsRouter
+                                                                .activeIndex ==
+                                                            0
+                                                    ? const ServerPickerButton()
+                                                    : PageTitle(
+                                                        router: tabsRouter,
+                                                      ),
                                                 leading:
                                                     tabsRouter
                                                         .activeRouterCanPop()
@@ -364,7 +366,11 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
                                   _closePanelIfAttached();
                                   body = Scaffold(
                                     appBar: AppBar(
-                                      title: PageTitle(router: tabsRouter),
+                                      title:
+                                          !tabsRouter.activeRouterCanPop() &&
+                                              tabsRouter.activeIndex == 0
+                                          ? const ServerPickerButton()
+                                          : PageTitle(router: tabsRouter),
                                       forceMaterialTransparency: true,
                                       leading: tabsRouter.activeRouterCanPop()
                                           ? const AutoLeadingButton()

@@ -128,6 +128,7 @@ AuthRepository _auth({required bool authenticated, bool hasServer = true}) {
   final auth = MockAuthRepository();
   when(() => auth.hasServer).thenReturn(hasServer);
   when(() => auth.isAuthenticated).thenReturn(authenticated);
+  when(() => auth.servers).thenReturn(const []);
   when(() => auth.serverUri).thenReturn(Uri.parse('https://music.example.com'));
   when(() => auth.serverFeatures).thenReturn(
     ValueNotifier(

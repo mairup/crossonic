@@ -10,7 +10,6 @@ import 'dart:io';
 
 import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/local_library/local_library_source.dart';
-import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
 import 'package:crossonic/data/services/database/database.dart';
 import 'package:crossonic/main.dart' as app;
 import 'package:crossonic/ui/auth/login/login_page.dart';
