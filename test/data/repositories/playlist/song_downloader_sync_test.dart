@@ -14,6 +14,7 @@ import 'package:crossonic/data/repositories/auth/auth_repository.dart';
 import 'package:crossonic/data/repositories/keyvalue/key_value_repository.dart';
 import 'package:crossonic/data/repositories/playlist/downloader_storage.dart';
 import 'package:crossonic/data/repositories/playlist/song_downloader.dart';
+import 'package:crossonic/data/repositories/playlist/sync_store.dart';
 import 'package:crossonic/data/repositories/subsonic/favorites_repository.dart';
 import 'package:crossonic/data/repositories/subsonic/models/song.dart';
 import 'package:crossonic/data/repositories/subsonic/subsonic_repository.dart';
@@ -139,9 +140,15 @@ void main() {
   // the downloader does not act on.
 
   final storageDelegate = _DelegatingStorage();
+  var fileDownloaderInitialized = false;
 
   setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+          (call) async => ['wifi'],
+        );
     registerFallbackValue(MockSubsonicAuth());
     registerFallbackValue(
       Connection(
@@ -163,6 +170,10 @@ void main() {
   setUp(() {
     database = db.Database(NativeDatabase.memory());
     storageDelegate.delegate = DownloaderStorage(db: database);
+    if (!fileDownloaderInitialized) {
+      FileDownloader(persistentStorage: storageDelegate);
+      fileDownloaderInitialized = true;
+    }
     keyValue = KeyValueRepository(database: database);
     auth = MockAuthRepository();
     subsonic = MockSubsonicService();
@@ -197,6 +208,7 @@ void main() {
     FavoritesRepository? favoritesRepository,
     Future<bool> Function(DownloadTask)? enqueue,
     Future<String> Function()? defaultDir,
+    void Function()? syncPass,
   }) => SongDownloader(
     db: database,
     auth: auth,
@@ -206,6 +218,7 @@ void main() {
     favorites: favoritesRepository ?? favorites,
     enqueue: enqueue,
     defaultDir: defaultDir,
+    syncPass: syncPass,
     taskLocation: defaultDir != null
         ? () async => (
             base: BaseDirectory.applicationSupport,
@@ -737,14 +750,7 @@ void main() {
             const MethodChannel('com.bbflight.background_downloader'),
             null,
           );
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            const MethodChannel('dev.fluttercommunity.plus/connectivity'),
-            null,
-          );
     });
-
-    FileDownloader(persistentStorage: storageDelegate);
 
     when(() => auth.connectionFor('srvGone'))
         .thenThrow(UnauthenticatedException());
@@ -780,4 +786,104 @@ void main() {
     expect(enqueuedTaskIds, ['srvOk:s2']);
     expect(downloader.getStatus('srvOk:s2'), DownloadStatus.enqueued);
   });
+
+  test(
+    'setSyncOnMobileData persists, flips requiresWiFi, and re-enqueues pending Wi-Fi tasks',
+    () async {
+      final temp = Directory.systemTemp.createTempSync('sync-mobile-data');
+      addTearDown(() => temp.deleteSync(recursive: true));
+
+      final enqueued = <Map<String, dynamic>>[];
+      final canceled = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('com.bbflight.background_downloader'),
+            (call) async {
+              if (call.method == 'enqueueAll') {
+                final args = call.arguments as List<dynamic>;
+                final list = jsonDecode(args[0] as String) as List<dynamic>;
+                for (final item in list) {
+                  enqueued.add(Map<String, dynamic>.from(item as Map));
+                }
+                return List<bool>.filled(list.length, true);
+              }
+              if (call.method == 'cancelTasksWithIds') {
+                final ids = (call.arguments as List<dynamic>).cast<String>();
+                canceled.addAll(ids);
+                return true;
+              }
+              return true;
+            },
+          );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('com.bbflight.background_downloader'),
+              null,
+            );
+      });
+
+      const songId = 'srv1:m1';
+      await addSong(songId);
+      when(() => auth.connectionFor('srv1')).thenReturn(
+        Connection(
+          baseUri: Uri.parse('http://music.example:4533'),
+          auth: MockSubsonicAuth(),
+          supportsPost: false,
+        ),
+      );
+      when(() => repo.getSong(songId)).thenAnswer(
+        (_) async => Result.ok(
+          makeSong(songId, contentType: 'audio/mpeg', bitRate: 192),
+        ),
+      );
+      await database.managers.songDownloadTable.create(
+        (o) => o(songId: songId, added: DateTime.now()),
+      );
+
+      // Existing paused Wi-Fi-only task in the plugin DB.
+      await storageDelegate.storeTaskRecord(
+        TaskRecord(
+          DownloadTask(
+            group: 'song_download',
+            url: 'http://music.example:4533/rest/stream?id=m1&format=mp3&maxBitRate=320',
+            filename: syncStagingFilename(songId),
+            requiresWiFi: true,
+            taskId: songId,
+          ),
+          TaskStatus.paused,
+          0.0,
+          -1,
+        ),
+      );
+
+      final downloader = makeDownloader(
+        defaultDir: () async => temp.path,
+        syncPass: () {},
+      );
+      await downloader.reconcileSyncFolder(const []);
+      expect(downloader.syncOnMobileData, isFalse);
+      expect(downloader.hasCustomSettings, isFalse);
+
+      final res = await downloader.setSyncOnMobileData(true);
+      expect(res, isA<Ok>());
+      expect(downloader.syncOnMobileData, isTrue);
+      expect(downloader.hasCustomSettings, isTrue);
+      expect(await keyValue.loadBool(SongDownloader.syncOnMobileDataKey), isTrue);
+
+      await downloader.updateNow();
+
+      expect(canceled, [songId]);
+      expect(enqueued, hasLength(1));
+      expect(enqueued.single['taskId'], songId);
+      expect(enqueued.single['requiresWiFi'], isFalse);
+
+      await downloader.resetSyncSettings();
+      expect(downloader.syncOnMobileData, isFalse);
+      expect(
+        await keyValue.loadBool(SongDownloader.syncOnMobileDataKey),
+        isFalse,
+      );
+    },
+  );
 }

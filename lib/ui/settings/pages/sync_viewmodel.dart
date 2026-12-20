@@ -45,6 +45,9 @@ class SyncViewModel extends ChangeNotifier {
   /// Whether every favorite song is kept in the offline library.
   bool get favoritesDownload => _downloader.downloadFavorites;
 
+  /// Whether background sync may transfer over mobile data.
+  bool get syncOnMobileData => _downloader.syncOnMobileData;
+
   /// Whether any local synchronization setting differs from its default.
   bool get hasCustomSettings => _downloader.hasCustomSettings;
 
@@ -120,6 +123,10 @@ class SyncViewModel extends ChangeNotifier {
   /// page only shows the state and reports a failure.
   Future<Result<void>> setFavoritesDownload(bool download) =>
       _downloader.setFavoritesDownload(download);
+
+  /// Turns "allow background sync on mobile data" on or off.
+  Future<Result<void>> setSyncOnMobileData(bool allow) =>
+      _downloader.setSyncOnMobileData(allow);
 
   /// Resets all local synchronization settings to their defaults.
   Future<Result<void>> resetDefaults() async {

@@ -33,11 +33,14 @@ void main() {
     downloader = MockSongDownloader();
     when(() => downloader.syncQuality).thenReturn(SyncQuality.best);
     when(() => downloader.downloadFavorites).thenReturn(false);
+    when(() => downloader.syncOnMobileData).thenReturn(false);
     when(() => downloader.localSyncSupported).thenReturn(true);
     when(() => downloader.hasCustomSettings).thenReturn(false);
     when(() => downloader.setSyncQuality(any()))
         .thenAnswer((_) async => const Result.ok(null));
     when(() => downloader.setFavoritesDownload(any()))
+        .thenAnswer((_) async => const Result.ok(null));
+    when(() => downloader.setSyncOnMobileData(any()))
         .thenAnswer((_) async => const Result.ok(null));
     when(() => downloader.resetSyncSettings())
         .thenAnswer((_) async => const Result.ok(null));
@@ -132,6 +135,20 @@ void main() {
       final result = await vm.setFavoritesDownload(true);
 
       expect(result, isA<Err>());
+      vm.dispose();
+    });
+  });
+
+  group('setSyncOnMobileData', () {
+    test('reads and writes through to the downloader', () async {
+      when(() => downloader.syncOnMobileData).thenReturn(true);
+      final vm = buildViewModel();
+
+      expect(vm.syncOnMobileData, isTrue);
+      final result = await vm.setSyncOnMobileData(false);
+
+      expect(result, isA<Ok>());
+      verify(() => downloader.setSyncOnMobileData(false)).called(1);
       vm.dispose();
     });
   });

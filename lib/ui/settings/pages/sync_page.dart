@@ -59,6 +59,12 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
+  Future<void> _setSyncOnMobileData(BuildContext context, bool allow) async {
+    final result = await _viewModel.setSyncOnMobileData(allow);
+    if (!context.mounted) return;
+    toastResult(context, result);
+  }
+
   Future<void> _updateQuality(BuildContext context, SyncQuality quality) async {
     final result = await _viewModel.updateQuality(quality);
     if (!context.mounted) return;
@@ -129,6 +135,16 @@ class _SyncPageState extends State<SyncPage> {
                                   ? null
                                   : (value) =>
                                       _setFavoritesDownload(context, value),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text("Sync on mobile data"),
+                          value: _viewModel.syncOnMobileData,
+                          onChanged:
+                              _viewModel.busy
+                                  ? null
+                                  : (value) =>
+                                      _setSyncOnMobileData(context, value),
                         ),
                         if (_viewModel.status != SyncStatus.hidden) ...[
                           const SectionHeader(text: "Sync status"),

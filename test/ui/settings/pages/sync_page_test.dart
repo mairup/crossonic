@@ -197,7 +197,11 @@ void main() {
       findsNothing,
     );
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Sync favorite songs'),
+          )
+          .value,
       isFalse,
     );
   });
@@ -207,15 +211,39 @@ void main() {
   ) async {
     await pumpPage(tester, downloader);
 
-    await tester.tap(find.byType(SwitchListTile));
+    await tester.tap(
+      find.widgetWithText(SwitchListTile, 'Sync favorite songs'),
+    );
     await tester.pumpAndSettle();
 
     expect(downloader.downloadFavorites, isTrue);
     expect(await keyValue.loadBool(SongDownloader.favoritesDownloadKey), isTrue);
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Sync favorite songs'),
+          )
+          .value,
       isTrue,
     );
+  });
+
+  testWidgets('toggling Sync on mobile data stores the setting', (
+    tester,
+  ) async {
+    await pumpPage(tester, downloader);
+    final mobileTile = find.widgetWithText(
+      SwitchListTile,
+      'Sync on mobile data',
+    );
+    expect(tester.widget<SwitchListTile>(mobileTile).value, isFalse);
+
+    await tester.tap(mobileTile);
+    await tester.pumpAndSettle();
+
+    expect(downloader.syncOnMobileData, isTrue);
+    expect(await keyValue.loadBool(SongDownloader.syncOnMobileDataKey), isTrue);
+    expect(tester.widget<SwitchListTile>(mobileTile).value, isTrue);
   });
 
   testWidgets('turning it off asks first and a declined dialog keeps it on', (
@@ -224,7 +252,9 @@ void main() {
     await downloader.setFavoritesDownload(true);
     await pumpPage(tester, downloader);
 
-    await tester.tap(find.byType(SwitchListTile));
+    await tester.tap(
+      find.widgetWithText(SwitchListTile, 'Sync favorite songs'),
+    );
     await tester.pumpAndSettle();
 
     expect(
@@ -246,14 +276,20 @@ void main() {
     await downloader.setFavoritesDownload(true);
     await pumpPage(tester, downloader);
 
-    await tester.tap(find.byType(SwitchListTile));
+    await tester.tap(
+      find.widgetWithText(SwitchListTile, 'Sync favorite songs'),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Yes'));
     await tester.pumpAndSettle();
 
     expect(downloader.downloadFavorites, isFalse);
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Sync favorite songs'),
+          )
+          .value,
       isFalse,
     );
   });
@@ -277,7 +313,9 @@ void main() {
       }
       await tester.pump();
       await pumpPage(tester, source);
-      await tester.tap(find.byType(SwitchListTile));
+      await tester.tap(
+        find.widgetWithText(SwitchListTile, 'Sync favorite songs'),
+      );
       await tester.pumpAndSettle();
       for (final id in ids) {
         source.taskStatusUpdate(
@@ -364,6 +402,7 @@ void main() {
     when(() => browser.localSyncSupported).thenReturn(false);
     when(() => browser.syncQuality).thenReturn(SyncQuality.compressed);
     when(() => browser.downloadFavorites).thenReturn(false);
+    when(() => browser.syncOnMobileData).thenReturn(false);
     when(() => browser.hasCustomSettings).thenReturn(false);
     when(
       () => browser.syncProgress(),
@@ -430,7 +469,13 @@ void main() {
 
         expect(resetButton().onPressed, isNull);
 
-        await tester.tap(find.byType(SwitchListTile));
+        await tester.tap(
+          find.widgetWithText(SwitchListTile, 'Sync favorite songs'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(SwitchListTile, 'Sync on mobile data'),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('Original'));
         await tester.pumpAndSettle();
@@ -445,6 +490,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(source.downloadFavorites, isTrue);
+        expect(source.syncOnMobileData, isTrue);
         expect(source.syncQuality, SyncQuality.best);
 
         await tester.tap(find.byIcon(Icons.settings_backup_restore));
@@ -453,6 +499,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(source.downloadFavorites, isFalse);
+        expect(source.syncOnMobileData, isFalse);
         expect(source.syncQuality, SyncQuality.compressed);
         expect(resetButton().onPressed, isNull);
       },

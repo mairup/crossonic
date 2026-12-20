@@ -84,6 +84,9 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   /// Key the offline-library storage quality is stored under.
   static const syncQualityKey = "sync.quality";
 
+  /// Key controlling whether background sync may transfer over mobile data.
+  static const syncOnMobileDataKey = "sync.mobile_data";
+
   /// Legacy key from older builds that stored a custom sync folder. Never
   /// written or deleted by the downloader — kept as a constant only so
   /// [LocalLibrarySource] can optionally adopt it read-only on upgrade.
@@ -137,6 +140,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
   String? _dir;
   SyncQuality _syncQuality = defaultSyncQuality;
   bool _downloadFavorites = false;
+  bool _syncOnMobileData = false;
   bool _disposed = false;
   Timer? _updateDebounce;
   Future<void>? _runningUpdate;
@@ -190,9 +194,14 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
 
   bool get downloadFavorites => _downloadFavorites;
 
+  /// Whether background sync may run over metered / mobile connections.
+  bool get syncOnMobileData => _syncOnMobileData;
+
   /// Whether any sync setting differs from its default.
   bool get hasCustomSettings =>
-      _downloadFavorites || _syncQuality != defaultSyncQuality;
+      _downloadFavorites ||
+      _syncQuality != defaultSyncQuality ||
+      _syncOnMobileData;
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -206,6 +215,8 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     _syncQuality = syncQualityFromStored(
       await _keyValue.loadString(syncQualityKey),
     );
+    _syncOnMobileData =
+        await _keyValue.loadBool(syncOnMobileDataKey) ?? false;
     loadSyncedCollections(await _db.managers.collectionDownloadTable.get());
     _dir = await _defaultDir();
     ensureHiddenSyncDirSync(_dir!);
@@ -415,6 +426,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
         }
       }
 
+      final mismatchedNetworkTasks = <Task>[];
       for (final id in songIds.toList()) {
         if (_finalizing.contains(id)) {
           songIds.remove(id);
@@ -425,9 +437,19 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
           if (record.status.isFinalState) {
             await FileDownloader().database.deleteRecordWithId(id);
             if (_downloadStatus.remove(id) != null) changed = true;
+          } else if (record.task.requiresWiFi != !_syncOnMobileData) {
+            mismatchedNetworkTasks.add(record.task);
+            _paused.remove(id);
+            if (_downloadStatus.remove(id) != null) changed = true;
           } else {
             songIds.remove(id);
           }
+        }
+      }
+      if (mismatchedNetworkTasks.isNotEmpty) {
+        await FileDownloader().cancelAll(tasks: mismatchedNetworkTasks);
+        for (final task in mismatchedNetworkTasks) {
+          await FileDownloader().database.deleteRecordWithId(task.taskId);
         }
       }
 
@@ -481,7 +503,7 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
       baseDirectory: location.base,
       directory: location.directory,
       filename: syncStagingFilename(id),
-      requiresWiFi: true,
+      requiresWiFi: !_syncOnMobileData,
       taskId: id,
       updates: Updates.status,
       retries: 5,
@@ -502,16 +524,32 @@ class SongDownloader extends ChangeNotifier implements LocalSongSource {
     return const Result.ok(null);
   }
 
+  Future<Result<void>> setSyncOnMobileData(bool allow) async {
+    if (kIsWeb) return const Result.ok(null);
+    if (_syncOnMobileData == allow) return const Result.ok(null);
+    try {
+      await _keyValue.store(syncOnMobileDataKey, allow);
+    } on Exception catch (e) {
+      return Result.error(e);
+    }
+    _syncOnMobileData = allow;
+    notifyListeners();
+    _syncPass();
+    return const Result.ok(null);
+  }
+
   Future<Result<void>> resetSyncSettings() async {
     if (kIsWeb) return const Result.ok(null);
     try {
       await _keyValue.store(favoritesDownloadKey, false);
       await _keyValue.store(syncQualityKey, defaultSyncQuality.name);
+      await _keyValue.store(syncOnMobileDataKey, false);
     } on Exception catch (e) {
       return Result.error(e);
     }
     _downloadFavorites = false;
     _syncQuality = defaultSyncQuality;
+    _syncOnMobileData = false;
     notifyListeners();
     _syncPass();
     return const Result.ok(null);
